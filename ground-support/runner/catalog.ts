@@ -9,8 +9,12 @@ export type Station = {
   readonly baseBranch: string;
   readonly env: readonly string[];
   readonly setup: readonly Step[];
-  readonly checks: readonly Step[];
+  readonly checks: readonly CatalogCheck[];
 };
+
+export type Argv = readonly [string, ...string[]];
+
+export type CatalogCheck = Step & { readonly cases?: Argv };
 
 const DEFAULT_OUTPUT_CAP = 1024 * 1024;
 
@@ -29,25 +33,35 @@ export function readStation(catalogDir: string, name: string): Station {
     baseBranch: text_(raw, "baseBranch", file),
     env: list(raw, "env", file).map((value) => (typeof value === "string" ? value : fail(file, "env"))),
     setup: list(raw, "setup", file).map((value) => step(value, file)),
-    checks: list(raw, "checks", file).map((value) => step(value, file)),
+    checks: list(raw, "checks", file).map((value) => catalogCheck(value, file)),
   };
+}
+
+function catalogCheck(value: unknown, file: string): CatalogCheck {
+  const raw = value as Record<string, unknown>;
+  const base = step(value, file);
+  return raw.cases === undefined ? base : { ...base, cases: argvOf(raw.cases, file, "cases") };
 }
 
 function step(value: unknown, file: string): Step {
   const raw = value as Record<string, unknown>;
-  const argv = raw.argv;
-  if (!Array.isArray(argv) || argv.length === 0 || !argv.every((part) => typeof part === "string")) {
-    return fail(file, "argv");
-  }
+  const argv = argvOf(raw.argv, file, "argv");
   if (typeof raw.timeoutMs !== "number") {
     return fail(file, "timeoutMs");
   }
   return {
     name: text_(raw, "name", file),
-    argv: argv as [string, ...string[]],
+    argv,
     timeoutMs: raw.timeoutMs,
     outputCapBytes: typeof raw.outputCapBytes === "number" ? raw.outputCapBytes : DEFAULT_OUTPUT_CAP,
   };
+}
+
+function argvOf(value: unknown, file: string, key: string): [string, ...string[]] {
+  if (!Array.isArray(value) || value.length === 0 || !value.every((part) => typeof part === "string")) {
+    return fail(file, key);
+  }
+  return value as [string, ...string[]];
 }
 
 function text_(raw: Record<string, unknown>, key: string, file: string): string {
