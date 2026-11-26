@@ -76,7 +76,7 @@ function record(request: VerifyRequest, startedAt: string, steps: readonly StepR
     verdict: ranEverything && allClean ? "passed" : "failed",
     steps,
   };
-  const directory = join(request.evidenceRoot, request.missionId);
+  const directory = join(request.evidenceRoot, request.missionId, "evidence");
   mkdirSync(directory, { recursive: true });
   const name = `${evidence.finishedAt.replace(/[:.]/g, "-")}-${randomBytes(4).toString("hex")}.json`;
   const evidencePath = join(directory, name);

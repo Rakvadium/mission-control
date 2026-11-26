@@ -139,7 +139,7 @@ The core principle: **scripts enforce, agents propose.** Agents draft, build and
 - Factory: a section of an Outpost's Catalog entry in MC that holds what Crews learned there. Only a Refit can write it.
 
 **Flight Records** [FACTORY] · MVP
-- Factory: a sibling folder of plain files beside MC, never inside it. Records go in `flight-records/<mission-id>/`, with Sim runs kept separate. Only the runner writes here, at Archive, after scanning the records for secrets. Crews never write here. A database and dashboard are Deferred.
+- Factory: a sibling folder of plain files beside MC, never inside it. Records go in `flight-records/<mission-id>/`, with Sim runs kept separate. From Dock onward it holds what only the runner may write: `state.json`, the evidence records and the Mission Log's anchor. At Archive, Recovery copies `.mission/` into `flight-records/<mission-id>/mission/`. Scanning records for secrets before Archive is planned for when the secret scanner exists. Crews never write here. A database and dashboard are Deferred.
 
 **Phase** [FACTORY] · MVP
 - Factory: one of the fixed lifecycle phases, P0 to P7. Every Stage belongs to exactly one Phase, and a Profile chooses which Stages run inside each Phase. Whether P6 stays a numbered Phase is open.
@@ -217,10 +217,10 @@ The core principle: **scripts enforce, agents propose.** Agents draft, build and
 - Command: `/dock`, `/undock`
 
 **`.mission/`** [FACTORY] · MVP
-- Factory: in-flight records inside the Dock, excluded from git. It holds `state.json`, the Brief, the pre-launch packet, the Mission Log, evidence pointers and review verdicts. Where mission-level records live when a mission has several Docks is open.
+- Factory: the shared working documents inside the Dock, excluded from git: the Brief, the pre-launch packet, the Mission Log and the Mission Report. The Crew can write here, so nothing the runner must trust lives here; that goes in Flight Records. Where mission-level records live when a mission has several Docks is open.
 
 **`state.json`** [FACTORY] · MVP
-- Factory: the per-mission state file, written only by the runner. It holds the mission ID, Station, base SHA, Dock, branch, Crew thread ID, PR number, current step, retry counts, verified SHA and any active hold. It is what makes crash recovery, resume and retry caps possible.
+- Factory: the per-mission state file in `flight-records/<mission-id>/`, written only by the runner. Today it holds the mission ID, Station, Brief digest, allowed files, Dock (path, branch, base SHA) and PR number. The Crew thread ID, retry counts and active hold arrive with the units that need them. It is what makes crash recovery, resume and retry caps possible.
 
 **Flight Kit** [ADAPTED] · MVP
 - Real: NASA's onboard procedures are the Flight Data File. "Flight Kit" is a plain-English container name.

@@ -42,9 +42,9 @@ test("Recovery after Land archives the records and anchor, confirms the copy, th
 
   const { archive } = await recover(s.request("landed"));
 
-  assert.deepEqual(readdirSync(archive).sort(), ["brief.md", "evidence", "mission-report.md", "mission.anchor", "mission.log"]);
+  assert.deepEqual(readdirSync(archive).sort(), ["brief.md", "evidence", "mission-report.md", "mission.log"]);
   assert.equal(readFileSync(join(archive, "evidence", "run.json"), "utf8"), "{}");
-  const archivedLog = readLog({ log: join(archive, "mission.log"), anchor: join(archive, "mission.anchor"), lock: join(s.root, "x.lock") });
+  const archivedLog = readLog({ ...s.request("landed").log, log: join(archive, "mission.log") });
   assert.deepEqual(archivedLog.map((entry) => entry.kind), ["docked", "recovery"]);
   assert.equal(existsSync(s.dock.path), false);
   assert.equal(existsSync(join(s.request("landed").docksRoot, "site.lock")), false);
@@ -80,7 +80,7 @@ test("a Scrub before any PR deletes the branch without trying to close a PR", as
 test("an archive that doesn't match the Dock's records stops Recovery before undocking", async () => {
   const s = setUp();
   writeReport(s.dock);
-  const archive = join(s.root, "flight-records", "m-1");
+  const archive = join(s.root, "flight-records", "m-1", "mission");
   mkdirSync(archive, { recursive: true });
   writeFileSync(join(archive, "stray.txt"), "left over");
 
@@ -95,5 +95,5 @@ test("rerunning Recovery after it crashed past undocking finishes cleanly", asyn
 
   await recover(s.request("discard", { pullRequest: 7 }));
 
-  assert.equal(existsSync(join(s.root, "flight-records", "m-1", "mission-report.md")), true);
+  assert.equal(existsSync(join(s.root, "flight-records", "m-1", "mission", "mission-report.md")), true);
 });

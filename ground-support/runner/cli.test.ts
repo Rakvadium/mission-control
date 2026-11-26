@@ -1,0 +1,144 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { type Context, main } from "./cli.ts";
+import type { Forge } from "./forge.ts";
+import { commit, makeStation, sh } from "./test-station.ts";
+
+type Harness = {
+  readonly run: (...argv: string[]) => Promise<number>;
+  readonly output: string[];
+  readonly calls: string[];
+  readonly root: string;
+  readonly stationPath: string;
+  readonly dockPath: string;
+};
+
+function harness(): Harness {
+  const { root, stationPath } = makeStation({ ".gitignore": "dist/\n", "app/page.txt": "page" });
+  const catalogDir = join(root, "stations");
+  mkdirSync(catalogDir);
+  const config = {
+    repository: "owner/site",
+    path: stationPath,
+    baseBranch: "main",
+    setup: [],
+    checks: [
+      {
+        name: "fixed",
+        argv: [process.execPath, "-e", "require('fs').existsSync('app/fix.txt') || process.exit(1)"],
+        timeoutMs: 20000,
+      },
+    ],
+  };
+  writeFileSync(join(catalogDir, "site.md"), `# site\n\n\`\`\`json\n${JSON.stringify(config, null, 2)}\n\`\`\`\n`);
+  writeFileSync(join(root, "brief.md"), "Fix the page\n\nDone when: app/fix.txt exists.\n");
+  const output: string[] = [];
+  const calls: string[] = [];
+  const forge: Forge = {
+    openPullRequest: async (branch) => (calls.push(`open ${branch}`), 5),
+    merge: async (pullRequest, headSha) => (calls.push(`merge ${pullRequest} ${headSha}`), "f".repeat(40)),
+    closePullRequest: async (pullRequest) => void calls.push(`close ${pullRequest}`),
+    deleteRemoteBranch: async (branch) => void calls.push(`delete ${branch}`),
+  };
+  const context: Context = {
+    catalogDir,
+    docksRoot: join(root, "docks"),
+    flightRecordsRoot: join(root, "flight-records"),
+    scratchRoot: join(root, "scratch"),
+    env: process.env,
+    forge: () => forge,
+    print: (line) => void output.push(line),
+  };
+  return {
+    run: (...argv) => main(argv, context),
+    output,
+    calls,
+    root,
+    stationPath,
+    dockPath: join(root, "docks", "site-m-1"),
+  };
+}
+
+async function dockAndFix(h: Harness): Promise<string> {
+  assert.equal(await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md"), "--allow", "app/**"), 0, h.output.join("\n"));
+  return commit(h.dockPath, "app/fix.txt");
+}
+
+function writeReview(h: Harness, sha: string, blocking: unknown[] = []): string {
+  const file = join(h.root, "review.json");
+  writeFileSync(file, JSON.stringify({ sha, blocking, nonBlocking: [] }));
+  return file;
+}
+
+test("a full mission by hand: dock, push, verify, land, recover", async () => {
+  const h = harness();
+  const head = await dockAndFix(h);
+
+  assert.equal(await h.run("push", "m-1"), 0, h.output.join("\n"));
+  assert.equal(sh(h.stationPath, "ls-remote", "origin", "mission/m-1").split("\t")[0], head);
+  assert.equal(await h.run("verify", "m-1"), 0, h.output.join("\n"));
+  assert.equal(await h.run("land", "m-1", "--review", writeReview(h, head), "--go"), 0, h.output.join("\n"));
+  assert.deepEqual(h.calls, ["open mission/m-1", `merge 5 ${head}`]);
+
+  writeFileSync(join(h.dockPath, ".mission", "mission-report.md"), "Outcome: met");
+  assert.equal(await h.run("recover", "m-1", "landed"), 0, h.output.join("\n"));
+  const archive = join(h.root, "flight-records", "m-1");
+  assert.equal(existsSync(join(archive, "mission", "brief.md")), true);
+  assert.equal(existsSync(join(archive, "state.json")), true);
+  const kinds = readFileSync(join(archive, "mission", "mission.log"), "utf8")
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line.slice(line.indexOf(" ") + 1)).kind);
+  assert.deepEqual(kinds, ["docked", "pushed", "verified", "landed", "recovery"]);
+  assert.equal(existsSync(h.dockPath), false);
+});
+
+test("Land is refused without a Go, and after any commit that wasn't verified", async () => {
+  const h = harness();
+  const head = await dockAndFix(h);
+  await h.run("push", "m-1");
+  await h.run("verify", "m-1");
+
+  assert.equal(await h.run("land", "m-1", "--review", writeReview(h, head)), 1);
+  assert.match(h.output.join("\n"), /has not given a Go/);
+
+  const later = commit(h.dockPath, "app/extra.txt");
+  assert.equal(await h.run("land", "m-1", "--review", writeReview(h, later), "--go"), 1);
+  assert.match(h.output.join("\n"), /no passing evidence/);
+  assert.deepEqual(h.calls, ["open mission/m-1"]);
+});
+
+test("a change outside the allowed files can't Land", async () => {
+  const h = harness();
+  await dockAndFix(h);
+  const head = commit(h.dockPath, "package.json", "{}");
+  await h.run("push", "m-1");
+  await h.run("verify", "m-1");
+
+  assert.equal(await h.run("land", "m-1", "--review", writeReview(h, head), "--go"), 1);
+  assert.match(h.output.join("\n"), /outside the allowed files: package\.json/);
+});
+
+test("an aborted mission leaves no Dock, no local branch and no lock behind", async () => {
+  const h = harness();
+  await dockAndFix(h);
+  await h.run("push", "m-1");
+  writeFileSync(join(h.dockPath, ".mission", "mission-report.md"), "Outcome: aborted");
+
+  assert.equal(await h.run("recover", "m-1", "discard"), 0, h.output.join("\n"));
+
+  assert.deepEqual(h.calls, ["open mission/m-1", "close 5", "delete mission/m-1"]);
+  assert.equal(existsSync(h.dockPath), false);
+  assert.equal(sh(h.stationPath, "branch", "--list", "mission/m-1"), "");
+  assert.equal(sh(h.stationPath, "worktree", "list").split("\n").length, 1);
+  assert.equal(existsSync(join(h.root, "docks", "site.lock")), false);
+  assert.equal(await h.run("dock", "site", "m-2", "--brief", join(h.root, "brief.md"), "--allow", "app/**"), 0);
+});
+
+test("an unknown command prints usage", async () => {
+  const h = harness();
+  assert.equal(await h.run("launch"), 2);
+  assert.match(h.output.join("\n"), /usage:/);
+});

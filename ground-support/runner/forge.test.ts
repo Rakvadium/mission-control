@@ -18,6 +18,17 @@ test("merge squash-merges with the head commit pinned and returns the merged SHA
   assert.equal(merge[merge.indexOf("--match-head-commit") + 1], HEAD);
 });
 
+test("opening a draft PR returns the number from the URL GitHub prints", async () => {
+  const gh = fakeGh(`process.stdout.write("https://github.com/owner/site/pull/17\\n");`);
+
+  const number = await ghForge("owner/site", tmpdir(), gh.env).openPullRequest("mission/m-1", "main", "Fix it", "body");
+
+  assert.equal(number, 17);
+  const create = gh.calls()[0] ?? [];
+  assert.ok(create.includes("--draft"));
+  assert.equal(create[create.indexOf("--head") + 1], "mission/m-1");
+});
+
 test("a refused merge throws with GitHub's reason", async () => {
   const gh = fakeGh(`process.stderr.write("head commit changed");process.exit(1);`);
   await assert.rejects(ghForge("owner/site", tmpdir(), gh.env).merge(42, HEAD), /head commit changed/);

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { type Dock, removeDock } from "./dock.ts";
 import type { Forge } from "./forge.ts";
@@ -21,11 +21,10 @@ export type RecoverRequest = {
 export class RecoveryRefused extends Error {}
 
 const REPORT = "mission-report.md";
-const ANCHOR = "mission.anchor";
 
 export async function recover(request: RecoverRequest): Promise<{ readonly archive: string }> {
   const missionDir = join(request.dock.path, ".mission");
-  const archive = join(request.flightRecordsRoot, request.dock.missionId);
+  const archive = join(request.flightRecordsRoot, request.dock.missionId, "mission");
 
   if (existsSync(missionDir)) {
     if (!existsSync(join(missionDir, REPORT))) {
@@ -34,8 +33,7 @@ export async function recover(request: RecoverRequest): Promise<{ readonly archi
     appendEntry(request.log, request.dock.missionId, "recovery", { exit: request.exit });
     mkdirSync(archive, { recursive: true });
     cpSync(missionDir, archive, { recursive: true, force: true });
-    copyFileSync(request.log.anchor, join(archive, ANCHOR));
-    const expected = { ...fingerprint(missionDir), [ANCHOR]: hashFile(request.log.anchor) };
+    const expected = fingerprint(missionDir);
     const actual = fingerprint(archive);
     if (JSON.stringify(sorted(expected)) !== JSON.stringify(sorted(actual))) {
       throw new RecoveryRefused(`the archive at ${archive} does not match the Dock's records; the Dock was kept`);

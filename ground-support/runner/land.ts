@@ -116,7 +116,7 @@ export function gatherLandFacts(input: GatherInput): LandFacts {
 }
 
 export function readEvidence(evidenceRoot: string, missionId: string): StoredEvidence[] {
-  const directory = join(evidenceRoot, missionId);
+  const directory = join(evidenceRoot, missionId, "evidence");
   if (!existsSync(directory)) {
     return [];
   }
