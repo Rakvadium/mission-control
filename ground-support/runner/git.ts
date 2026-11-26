@@ -1,11 +1,13 @@
 import { execFileSync } from "node:child_process";
 
+const LONG_PATHS = ["-c", "core.longpaths=true"];
+
 export function git(cwd: string, args: readonly string[]): string {
-  return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  return execFileSync("git", [...LONG_PATHS, ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
 
 export function changedPaths(cwd: string): string[] {
-  const output = execFileSync("git", ["status", "--porcelain=v1", "-z", "--untracked-files=all"], {
+  const output = execFileSync("git", [...LONG_PATHS, "status", "--porcelain=v1", "-z", "--untracked-files=all"], {
     cwd,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],

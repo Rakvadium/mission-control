@@ -121,7 +121,7 @@ async function runVerify(context: Context, missionId: string): Promise<number> {
   const state = readState(context, missionId);
   const station = readStation(context.catalogDir, state.station);
   const sha = git(state.dock.path, ["rev-parse", "HEAD"]);
-  const { evidence, evidencePath } = await verify({
+  const { evidence, evidencePath, cleanupError } = await verify({
     missionId,
     briefDigest: state.briefDigest,
     stationPath: station.path,
@@ -139,6 +139,9 @@ async function runVerify(context: Context, missionId: string): Promise<number> {
     context.print(`${entry.result.outcome.padEnd(11)} ${entry.result.name}${changed}`);
   }
   context.print(`${evidence.verdict} at ${sha}; evidence: ${evidencePath}`);
+  if (cleanupError !== undefined) {
+    context.print(`warning: ${cleanupError}`);
+  }
   return evidence.verdict === "passed" ? 0 : 1;
 }
 

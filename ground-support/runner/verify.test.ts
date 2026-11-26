@@ -106,6 +106,17 @@ test("checks run against the requested SHA, not a later commit on the branch", a
   assert.equal(evidence.verdict, "passed");
 });
 
+test("a checkout holding paths past Windows' 260-character limit is still cleaned up", async () => {
+  const s = setUp();
+  const deep = "const p=require('path').join('dist',...Array(8).fill('n'.repeat(40)));require('fs').mkdirSync(p,{recursive:true});require('fs').writeFileSync(require('path').join(p,'f.txt'),'x')";
+  const outcome = await verify(s.request({ checks: [step("deep", deep)] }));
+
+  assert.equal(outcome.evidence.verdict, "passed");
+  assert.equal(outcome.cleanupError, undefined);
+  assert.equal(readdirSync(s.request().scratchRoot).length, 0);
+  assert.equal(sh(s.stationPath, "worktree", "list").split("\n").length, 1);
+});
+
 test("every run writes its own record, and the throwaway checkout is removed", async () => {
   const s = setUp();
   const first = await verify(s.request({ checks: [fail("lint")] }));
