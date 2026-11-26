@@ -4,6 +4,7 @@ import { join, relative } from "node:path";
 import { type Dock, removeDock } from "./dock.ts";
 import type { Forge } from "./forge.ts";
 import { git } from "./git.ts";
+import { readLandRecord } from "./land.ts";
 import { appendEntry, type LogPaths } from "./mission-log.ts";
 
 export type Exit = "landed" | "discard" | "scrub";
@@ -25,6 +26,9 @@ const REPORT = "mission-report.md";
 export async function recover(request: RecoverRequest): Promise<{ readonly archive: string }> {
   const missionDir = join(request.dock.path, ".mission");
   const archive = join(request.flightRecordsRoot, request.dock.missionId, "mission");
+  if (request.exit === "landed" && readLandRecord(join(request.flightRecordsRoot, request.dock.missionId)) === undefined) {
+    throw new RecoveryRefused(`mission ${request.dock.missionId} has no recorded Land; recover landed needs one from mc land`);
+  }
 
   if (existsSync(missionDir)) {
     if (!existsSync(join(missionDir, REPORT))) {

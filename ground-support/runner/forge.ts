@@ -1,6 +1,11 @@
 import { runCheck } from "./run-check.ts";
 
+export type PullRequestState =
+  | { readonly state: "open" | "closed"; readonly headSha: string }
+  | { readonly state: "merged"; readonly headSha: string; readonly mergedSha: string };
+
 export type Forge = {
+  readonly readPullRequest: (pullRequest: number) => Promise<PullRequestState>;
   readonly openPullRequest: (branch: string, base: string, title: string, body: string) => Promise<number>;
   readonly merge: (pullRequest: number, headSha: string) => Promise<string>;
   readonly closePullRequest: (pullRequest: number) => Promise<void>;
@@ -20,6 +25,15 @@ export function ghForge(repository: string, cwd: string, env: Readonly<Record<st
     throw new Error(`gh ${args.slice(0, 2).join(" ")} ${result.outcome}: ${detail}`);
   };
   return {
+    readPullRequest: async (pullRequest) => {
+      const view = JSON.parse(
+        await gh(["pr", "view", String(pullRequest), "--repo", repository, "--json", "state,headRefOid,mergeCommit"]),
+      ) as { state: string; headRefOid: string; mergeCommit: { oid: string } | null };
+      if (view.state === "MERGED" && view.mergeCommit !== null) {
+        return { state: "merged", headSha: view.headRefOid, mergedSha: view.mergeCommit.oid };
+      }
+      return { state: view.state === "OPEN" ? "open" : "closed", headSha: view.headRefOid };
+    },
     openPullRequest: async (branch, base, title, body) => {
       const url = await gh(["pr", "create", "--repo", repository, "--head", branch, "--base", base, "--title", title, "--body", body]);
       const number = Number(/\/pull\/(\d+)\s*$/.exec(url)?.[1]);

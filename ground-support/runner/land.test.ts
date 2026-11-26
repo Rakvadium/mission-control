@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { decideLand, gatherLandFacts, land, type LandFacts } from "./land.ts";
@@ -31,7 +32,7 @@ function facts(overrides: Partial<LandFacts> = {}): LandFacts {
     headSha: HEAD,
     baseSha: BASE,
     mergeBase: BASE,
-    evidence: [{ path: "/evidence/run.json", record: evidence() }],
+    evidence: { path: "/evidence/run.json", record: evidence() },
     review: { sha: HEAD, blocking: [], nonBlocking: [{ summary: "style" }] },
     changedPaths: ["app/page.tsx", "app/page.test.ts"],
     allowedFiles: ["app/**"],
@@ -54,7 +55,8 @@ test("no Go from the Flight Director means no Land", () => {
   assert.match(refusal(facts({ flightDirectorGo: false })).join(), /Go/);
 });
 
-test("evidence only counts when it passed, for this exact SHA, mission, Brief and current Scope Lock", () => {
+test("only an accepted Fix's evidence counts, and only when it passed for this exact SHA, mission, Brief and current Scope Lock", () => {
+  assert.match(refusal(facts({ evidence: undefined })).join(), /no accepted Fix/);
   for (const record of [
     evidence({ verdict: "failed" }),
     evidence({ sha: "c".repeat(40) }),
@@ -62,7 +64,7 @@ test("evidence only counts when it passed, for this exact SHA, mission, Brief an
     evidence({ briefDigest: "sha256:other" }),
     evidence({ scopeLockId: 0 }),
   ]) {
-    assert.match(refusal(facts({ evidence: [{ path: "/e.json", record }] })).join(), /no passing evidence/);
+    assert.match(refusal(facts({ evidence: { path: "/e.json", record } })).join(), /no accepted Fix with passing evidence/);
   }
 });
 
@@ -101,7 +103,7 @@ test("gathering facts reads the branch's changes and position against the remote
     missionId: "m-1",
     scopeLockId: 1,
     briefDigest: "sha256:brief",
-    evidenceRoot: join(root, "evidence"),
+    fix: undefined,
     review: undefined,
     allowedFiles: ["app/**"],
     flightDirectorGo: true,
@@ -110,6 +112,11 @@ test("gathering facts reads the branch's changes and position against the remote
   const current = gatherLandFacts(input);
   assert.deepEqual(current.changedPaths, ["app/new.ts"]);
   assert.equal(current.mergeBase, current.baseSha);
+  assert.equal(current.evidence, undefined);
+  const evidencePath = join(root, "fix-evidence.json");
+  writeFileSync(evidencePath, JSON.stringify(evidence({ sha: head })));
+  const withFix = gatherLandFacts({ ...input, fix: { sha: head, reproduceCommit: BASE, testsChanged: false, evidencePath } });
+  assert.deepEqual(withFix.evidence, { path: evidencePath, record: evidence({ sha: head }) });
 
   const pusher = join(root, "pusher");
   sh(root, "clone", "-q", origin, pusher);

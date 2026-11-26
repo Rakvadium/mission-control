@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { join } from "node:path";
 import { test } from "node:test";
 import { createDock, type Dock, removeDock } from "./dock.ts";
+import { writeLandRecord } from "./land.ts";
 import { appendEntry, type LogPaths, readLog } from "./mission-log.ts";
 import { type Exit, recover, RecoveryRefused, type RecoverRequest } from "./recovery.ts";
 import { makeStation, sh } from "./test-station.ts";
@@ -19,6 +20,8 @@ function setUp(): { dock: Dock; request: (exit: Exit, extra?: Partial<RecoverReq
   writeFileSync(join(missionDir, "evidence", "run.json"), "{}");
   const log: LogPaths = { log: join(missionDir, "mission.log"), anchor: join(docksRoot, "m-1.anchor"), lock: join(docksRoot, "m-1.log.lock") };
   appendEntry(log, "m-1", "docked", {});
+  mkdirSync(join(root, "flight-records", "m-1"), { recursive: true });
+  writeLandRecord(join(root, "flight-records", "m-1"), { pullRequest: 5, headSha: "a".repeat(40), mergedSha: "e".repeat(40), evidencePath: "/e.json", mergedBy: "runner" });
   const calls: Call[] = [];
   const forge = {
     closePullRequest: async (pullRequest: number) => void calls.push(["close", pullRequest]),
@@ -56,7 +59,7 @@ test("Recovery refuses without a Mission Report, and leaves the Dock and archive
   const s = setUp();
   await assert.rejects(recover(s.request("landed")), RecoveryRefused);
   assert.equal(existsSync(s.dock.path), true);
-  assert.equal(existsSync(join(s.root, "flight-records")), false);
+  assert.equal(existsSync(join(s.root, "flight-records", "m-1", "mission")), false);
 });
 
 test("Abort --discard closes the PR and deletes the remote and local branches", async () => {

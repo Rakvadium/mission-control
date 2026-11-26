@@ -54,3 +54,15 @@ test("deleting a branch that was never pushed is not an error, but other failure
   const broken = fakeGh(`process.stderr.write("gh: Server Error (HTTP 500)");process.exit(1);`);
   await assert.rejects(ghForge("owner/site", tmpdir(), broken.env).deleteRemoteBranch("mission/m-1"), /500/);
 });
+
+test("reading a PR reports a merge with its merged SHA and head, and any other state without one", async () => {
+  const merged = fakeGh(`process.stdout.write(JSON.stringify({ state: "MERGED", headRefOid: "${HEAD}", mergeCommit: { oid: "${"e".repeat(40)}" } }));`);
+  assert.deepEqual(await ghForge("owner/site", tmpdir(), merged.env).readPullRequest(42), { state: "merged", headSha: HEAD, mergedSha: "e".repeat(40) });
+  assert.deepEqual((merged.calls()[0] ?? []).slice(0, 3), ["pr", "view", "42"]);
+
+  const open = fakeGh(`process.stdout.write(JSON.stringify({ state: "OPEN", headRefOid: "${HEAD}", mergeCommit: null }));`);
+  assert.deepEqual(await ghForge("owner/site", tmpdir(), open.env).readPullRequest(42), { state: "open", headSha: HEAD });
+
+  const closed = fakeGh(`process.stdout.write(JSON.stringify({ state: "CLOSED", headRefOid: "${HEAD}", mergeCommit: null }));`);
+  assert.deepEqual(await ghForge("owner/site", tmpdir(), closed.env).readPullRequest(42), { state: "closed", headSha: HEAD });
+});

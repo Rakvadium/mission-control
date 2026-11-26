@@ -507,14 +507,12 @@ All Deferred. Whether these stay a numbered Phase is open.
 **Land** [NASA] · MVP
 - Real: the vehicle returns to the surface.
 - Factory: the runner merges the Payload only on the Flight Director's command. The gate:
-  - HEAD equals the verified SHA
-  - a passing Evidence record exists for that SHA, mission and Brief
-  - all Checks passed
+  - HEAD passed the Fix gate under the current Scope Lock, and that Fix's Evidence record passed for this SHA, mission and Brief
   - there are no blocking review findings
   - the diff stays within the allowed files
   - the branch is up to date with base, or the base SHA is recorded
 
-  The merge uses `gh pr merge --match-head-commit <sha>` and records the resulting squash SHA.
+  The merge uses `gh pr merge --match-head-commit <sha>`, and the runner writes a Land record with the resulting squash SHA to Flight Records. A PR the Flight Director merged by hand is recorded as landed when its merged head passed the Fix gate, and is a Hold otherwise. `mc recover landed` requires the Land record.
 - Command: `/land`
 
 **Recovery** [NASA] · MVP

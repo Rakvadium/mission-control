@@ -1,8 +1,9 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { git } from "./git.ts";
 import { matchesAny } from "./glob.ts";
 import type { Forge } from "./forge.ts";
+import type { FixRecord } from "./gate.ts";
 import type { Evidence } from "./verify.ts";
 
 export type Finding = { readonly summary: string; readonly file?: string };
@@ -22,7 +23,7 @@ export type LandFacts = {
   readonly headSha: string;
   readonly baseSha: string;
   readonly mergeBase: string;
-  readonly evidence: readonly StoredEvidence[];
+  readonly evidence: StoredEvidence | undefined;
   readonly review: ReviewVerdict | undefined;
   readonly changedPaths: readonly string[];
   readonly allowedFiles: readonly string[];
@@ -42,16 +43,18 @@ export function decideLand(facts: LandFacts): LandDecision {
   if (!facts.flightDirectorGo) {
     reasons.push("the Flight Director has not given a Go");
   }
-  const passing = facts.evidence.find(
-    ({ record }) =>
-      record.verdict === "passed" &&
-      record.sha === facts.headSha &&
-      record.missionId === facts.missionId &&
-      record.scopeLockId === facts.scopeLockId &&
-      record.briefDigest === facts.briefDigest,
-  );
+  const record = facts.evidence?.record;
+  const passing =
+    record !== undefined &&
+    record.verdict === "passed" &&
+    record.sha === facts.headSha &&
+    record.missionId === facts.missionId &&
+    record.scopeLockId === facts.scopeLockId &&
+    record.briefDigest === facts.briefDigest
+      ? facts.evidence
+      : undefined;
   if (passing === undefined) {
-    reasons.push(`no passing evidence for ${facts.headSha} under Scope Lock ${facts.scopeLockId} on this mission and Brief`);
+    reasons.push(`no accepted Fix with passing evidence for ${facts.headSha} under Scope Lock ${facts.scopeLockId} on this mission and Brief; run mc fix`);
   }
   if (facts.mergeBase !== facts.baseSha) {
     reasons.push(`the branch is behind the base: it forks from ${facts.mergeBase}, the base is at ${facts.baseSha}`);
@@ -92,7 +95,7 @@ export type GatherInput = {
   readonly missionId: string;
   readonly scopeLockId: number;
   readonly briefDigest: string;
-  readonly evidenceRoot: string;
+  readonly fix: FixRecord | undefined;
   readonly review: ReviewVerdict | undefined;
   readonly allowedFiles: readonly string[];
   readonly flightDirectorGo: boolean;
@@ -112,7 +115,7 @@ export function gatherLandFacts(input: GatherInput): LandFacts {
     headSha: input.headSha,
     baseSha,
     mergeBase,
-    evidence: readEvidence(input.evidenceRoot, input.missionId),
+    evidence: input.fix === undefined ? undefined : { path: input.fix.evidencePath, record: JSON.parse(readFileSync(input.fix.evidencePath, "utf8")) as Evidence },
     review: input.review,
     changedPaths,
     allowedFiles: input.allowedFiles,
@@ -120,15 +123,21 @@ export function gatherLandFacts(input: GatherInput): LandFacts {
   };
 }
 
-export function readEvidence(evidenceRoot: string, missionId: string): StoredEvidence[] {
-  const directory = join(evidenceRoot, missionId, "evidence");
-  if (!existsSync(directory)) {
-    return [];
-  }
-  return readdirSync(directory)
-    .filter((name) => name.endsWith(".json"))
-    .map((name) => {
-      const path = join(directory, name);
-      return { path, record: JSON.parse(readFileSync(path, "utf8")) as Evidence };
-    });
+export type LandRecord = {
+  readonly pullRequest: number;
+  readonly headSha: string;
+  readonly mergedSha: string;
+  readonly evidencePath: string;
+  readonly mergedBy: "runner" | "outside";
+};
+
+export function readLandRecord(recordsDir: string): LandRecord | undefined {
+  const path = join(recordsDir, "land.json");
+  return existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as LandRecord) : undefined;
+}
+
+export function writeLandRecord(recordsDir: string, record: LandRecord): void {
+  const path = join(recordsDir, "land.json");
+  writeFileSync(`${path}.tmp`, `${JSON.stringify(record, null, 2)}\n`, { flag: "wx" });
+  renameSync(`${path}.tmp`, path);
 }

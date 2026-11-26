@@ -7,15 +7,14 @@ import { createDock, type Dock } from "./dock.ts";
 import { checkEnvironment } from "./environment.ts";
 import type { Forge } from "./forge.ts";
 import { git } from "./git.ts";
-import { gatherLandFacts, land, type ReviewVerdict } from "./land.ts";
+import { gatherLandFacts, land, type LandRecord, readLandRecord, type ReviewVerdict, writeLandRecord } from "./land.ts";
 import { type Harness, packKit } from "./kit.ts";
 import { appendEntry, type LogPaths } from "./mission-log.ts";
 import { type Exit, recover } from "./recovery.ts";
 import { fix } from "./fix.ts";
-import type { GateAttempt, TestTarget } from "./gate.ts";
+import { acceptedFix, type GateAttempt, type TestTarget } from "./gate.ts";
 import { reproduce } from "./reproduce.ts";
 import { approveScope, requireScopeLock } from "./scope-lock.ts";
-import { verify } from "./verify.ts";
 
 export type Context = {
   readonly catalogDir: string;
@@ -36,15 +35,16 @@ type MissionState = {
   readonly pullRequest?: number;
 };
 
+const ARITY: Readonly<Record<string, number>> = { dock: 3, approve: 2, reproduce: 2, fix: 2, push: 2, land: 2, recover: 3 };
+
 const EXIT_FOR = { accepted: 0, refused: 1, infrastructure: 3, hold: 4, "safe-mode": 5 } as const;
 
 const USAGE = `usage:
   mc dock <station> <mission-id> --brief <file>
-  mc approve <mission-id> --allow <path-or-dir/**>...
+  mc approve <mission-id> --allow <path-or-dir/**> [--allow <path-or-dir/**>]...
   mc reproduce <mission-id> --check <check> --file <test file> --name <exact test name>
   mc fix <mission-id>
   mc push <mission-id>
-  mc verify <mission-id>
   mc land <mission-id> --review <verdict.json> --go
   mc recover <mission-id> <landed|discard|scrub>`;
 
@@ -64,6 +64,10 @@ export async function main(argv: readonly string[], context: Context): Promise<n
       },
     });
     const [command, first, second] = positionals;
+    const extra = positionals.slice(ARITY[command ?? ""] ?? positionals.length);
+    if (extra.length > 0) {
+      throw new Error(`unexpected arguments: ${extra.join(" ")}. Each allowed path takes its own --allow.\n${USAGE}`);
+    }
     switch (command) {
       case "dock":
         if (values.allow !== undefined) {
@@ -82,8 +86,6 @@ export async function main(argv: readonly string[], context: Context): Promise<n
         return await runFix(context, need(first, "mission-id"));
       case "push":
         return await push(context, need(first, "mission-id"));
-      case "verify":
-        return await runVerify(context, need(first, "mission-id"));
       case "land":
         return await runLand(context, need(first, "mission-id"), need(values.review, "--review"), values.go);
       case "recover":
@@ -191,11 +193,18 @@ function printAttempt(context: Context, gate: string, attempt: GateAttempt, scop
 async function push(context: Context, missionId: string): Promise<number> {
   const state = readState(context, missionId);
   const station = readStation(context.catalogDir, state.station);
-  requireScopeLock(recordsDir(context, missionId), missionId);
+  const lock = requireScopeLock(recordsDir(context, missionId), missionId);
+  const head = git(state.dock.path, ["rev-parse", "HEAD"]);
+  if (acceptedFix(recordsDir(context, missionId), lock.id, head) === undefined) {
+    throw new Error(`HEAD ${head} has no accepted Fix under Scope Lock ${lock.id}; run mc fix`);
+  }
+  const goal = /^Goal:[ \t]*(\S.*)$/m.exec(readFileSync(join(state.dock.path, ".mission", "brief.md"), "utf8"))?.[1]?.trim();
+  if (goal === undefined) {
+    throw new Error("the Brief has no Goal line to title the pull request");
+  }
   git(state.dock.path, ["push", "--quiet", "--set-upstream", "origin", state.dock.branch]);
   if (state.pullRequest === undefined) {
-    const title = readFileSync(join(state.dock.path, ".mission", "brief.md"), "utf8").split(/\r?\n/).find(Boolean) ?? missionId;
-    const pullRequest = await context.forge(station).openPullRequest(state.dock.branch, station.baseBranch, title, `Mission ${missionId}`);
+    const pullRequest = await context.forge(station).openPullRequest(state.dock.branch, station.baseBranch, goal, `Mission ${missionId}`);
     writeState(context, { ...state, pullRequest });
     appendEntry(logPaths(context, state), missionId, "pushed", { pullRequest });
     context.print(`pushed ${state.dock.branch} and opened PR #${pullRequest}`);
@@ -206,67 +215,76 @@ async function push(context: Context, missionId: string): Promise<number> {
   return 0;
 }
 
-async function runVerify(context: Context, missionId: string): Promise<number> {
-  const state = readState(context, missionId);
-  const station = readStation(context.catalogDir, state.station);
-  const lock = requireScopeLock(recordsDir(context, missionId), missionId);
-  const sha = git(state.dock.path, ["rev-parse", "HEAD"]);
-  const { evidence, evidencePath, cleanupError } = await verify({
-    missionId,
-    scopeLockId: lock.id,
-    briefDigest: lock.briefDigest,
-    stationPath: station.path,
-    sha,
-    baseSha: lock.baseSha,
-    setup: station.setup,
-    checks: station.checks,
-    env: checkEnvironment(context.env, station.env),
-    scratchRoot: context.scratchRoot,
-    evidenceRoot: context.flightRecordsRoot,
-  });
-  appendEntry(logPaths(context, state), missionId, "verified", { sha, verdict: evidence.verdict, evidencePath });
-  for (const entry of evidence.steps) {
-    const changed = entry.checkoutChanged === undefined ? "" : ` (changed the checkout: ${entry.checkoutChanged.paths.join(", ") || "HEAD moved"})`;
-    context.print(`${entry.result.outcome.padEnd(11)} ${entry.result.name}${changed}`);
-  }
-  context.print(`${evidence.verdict} at ${sha}; evidence: ${evidencePath}`);
-  if (cleanupError !== undefined) {
-    context.print(`warning: ${cleanupError}`);
-  }
-  return evidence.verdict === "passed" ? 0 : 1;
-}
-
 async function runLand(context: Context, missionId: string, reviewFile: string, go: boolean): Promise<number> {
   const state = readState(context, missionId);
   const station = readStation(context.catalogDir, state.station);
-  const lock = requireScopeLock(recordsDir(context, missionId), missionId);
+  const records = recordsDir(context, missionId);
+  const lock = requireScopeLock(records, missionId);
   if (state.pullRequest === undefined) {
     throw new Error(`mission ${missionId} has no pull request; run mc push first`);
   }
-  const review = JSON.parse(readFileSync(reviewFile, "utf8")) as ReviewVerdict;
+  const landed = readLandRecord(records);
+  if (landed !== undefined) {
+    throw new Error(`mission ${missionId} already landed as ${landed.mergedSha}`);
+  }
+  const forge = context.forge(station);
+  const pullRequest = await forge.readPullRequest(state.pullRequest);
+  if (pullRequest.state === "merged") {
+    const fixed = acceptedFix(records, lock.id, pullRequest.headSha);
+    if (fixed === undefined) {
+      const reason = `PR #${state.pullRequest} was merged outside the runner at ${pullRequest.headSha}, which has no accepted Fix under Scope Lock ${lock.id}`;
+      appendEntry(logPaths(context, state), missionId, "land-hold", { reason });
+      context.print(`hold: ${reason}; the Flight Director decides what follows`);
+      return EXIT_FOR.hold;
+    }
+    return recordLanded(context, state, {
+      pullRequest: state.pullRequest,
+      headSha: pullRequest.headSha,
+      mergedSha: pullRequest.mergedSha,
+      evidencePath: fixed.evidencePath,
+      mergedBy: "outside",
+    });
+  }
+  if (pullRequest.state === "closed") {
+    throw new Error(`PR #${state.pullRequest} was closed without a merge`);
+  }
+  const headSha = git(state.dock.path, ["rev-parse", "HEAD"]);
   const facts = gatherLandFacts({
     stationPath: station.path,
     baseBranch: station.baseBranch,
-    headSha: git(state.dock.path, ["rev-parse", "HEAD"]),
+    headSha,
     missionId,
     scopeLockId: lock.id,
     briefDigest: lock.briefDigest,
-    evidenceRoot: context.flightRecordsRoot,
-    review,
+    fix: acceptedFix(records, lock.id, headSha),
+    review: JSON.parse(readFileSync(reviewFile, "utf8")) as ReviewVerdict,
     allowedFiles: lock.allowedFiles,
     flightDirectorGo: go,
   });
-  const result = await land(facts, state.pullRequest, context.forge(station));
-  appendEntry(logPaths(context, state), missionId, result.landed ? "landed" : "land-refused", result);
+  const result = await land(facts, state.pullRequest, forge);
   if (result.landed) {
-    context.print(`landed PR #${state.pullRequest} as ${result.mergedSha}`);
-    return 0;
+    return recordLanded(context, state, {
+      pullRequest: state.pullRequest,
+      headSha,
+      mergedSha: result.mergedSha,
+      evidencePath: result.evidencePath,
+      mergedBy: "runner",
+    });
   }
+  appendEntry(logPaths(context, state), missionId, "land-refused", result);
   context.print("land refused:");
   for (const reason of result.reasons) {
     context.print(`  - ${reason}`);
   }
   return 1;
+}
+
+function recordLanded(context: Context, state: MissionState, record: LandRecord): number {
+  writeLandRecord(recordsDir(context, state.missionId), record);
+  appendEntry(logPaths(context, state), state.missionId, "landed", record);
+  const by = record.mergedBy === "runner" ? "" : ", merged outside the runner";
+  context.print(`landed PR #${record.pullRequest} as ${record.mergedSha}${by}`);
+  return 0;
 }
 
 async function runRecover(context: Context, missionId: string, exit: Exit): Promise<number> {
