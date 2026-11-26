@@ -11,7 +11,8 @@ How the Crew flies the [bug-fix Profile](../../profiles/bug-fix.md). Every shipp
    - the Flight Plan
    - the name of the repro test
    - the files you expect to change
-   - questions only the Flight Director can answer
+   - the judgment calls you made, with reasons
+   - blocking questions only, meaning the work can't proceed without the answer. Decide everything else yourself.
 4. Stop. Nothing changes before Scope Lock.
 
 ## Reproduce

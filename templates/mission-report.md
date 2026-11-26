@@ -12,6 +12,7 @@ Attempts:       <one line per attempt: Stage, failure class, summary>
 Flags:          <any diff to tests, CI or verify files>
 Time and cost:  wall <t>, Flight Director <t>, holds <t>, cost <$>
 Known limits:   Crew isolation relies on harness permissions only
+Decisions:      <judgment calls the Crew made, with reasons>
 Friction:       <what slowed the mission or broke>
 Proposals:      <Station Module proposals and Sample Returns>
 ```
