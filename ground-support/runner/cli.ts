@@ -8,6 +8,7 @@ import { checkEnvironment } from "./environment.ts";
 import type { Forge } from "./forge.ts";
 import { git } from "./git.ts";
 import { gatherLandFacts, land, type ReviewVerdict } from "./land.ts";
+import { type Harness, packKit } from "./kit.ts";
 import { appendEntry, type LogPaths } from "./mission-log.ts";
 import { type Exit, recover } from "./recovery.ts";
 import { verify } from "./verify.ts";
@@ -19,6 +20,7 @@ export type Context = {
   readonly scratchRoot: string;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly forge: (station: Station) => Forge;
+  readonly crewHarness: Harness;
   readonly print: (line: string) => void;
 };
 
@@ -87,6 +89,7 @@ function dock(context: Context, stationName: string, missionId: string, briefFil
   });
   mkdirSync(join(created.path, ".mission"), { recursive: true });
   writeFileSync(join(created.path, ".mission", "brief.md"), brief);
+  packKit(created.path, context.crewHarness);
   const state: MissionState = {
     missionId,
     station: station.name,
@@ -95,8 +98,12 @@ function dock(context: Context, stationName: string, missionId: string, briefFil
     dock: created,
   };
   writeState(context, state);
-  appendEntry(logPaths(context, state), missionId, "docked", { baseSha: created.baseSha, branch: created.branch });
-  context.print(`docked ${missionId} at ${created.path} on ${created.branch} from ${created.baseSha}`);
+  appendEntry(logPaths(context, state), missionId, "docked", {
+    baseSha: created.baseSha,
+    branch: created.branch,
+    crewHarness: context.crewHarness,
+  });
+  context.print(`docked ${missionId} at ${created.path} on ${created.branch} from ${created.baseSha}, packed for ${context.crewHarness}`);
   return 0;
 }
 

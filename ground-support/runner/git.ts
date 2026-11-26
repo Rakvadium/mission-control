@@ -1,4 +1,6 @@
 import { execFileSync } from "node:child_process";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { join, resolve } from "node:path";
 
 const LONG_PATHS = ["-c", "core.longpaths=true"];
 
@@ -23,4 +25,27 @@ export function changedPaths(cwd: string): string[] {
     }
   }
   return paths;
+}
+
+export function removeWorktree(stationPath: string, path: string): void {
+  try {
+    git(stationPath, ["worktree", "remove", "--force", path]);
+  } catch (gitError) {
+    try {
+      rmSync(path, { recursive: true, force: true, maxRetries: 3 });
+      git(stationPath, ["worktree", "prune"]);
+    } catch (error) {
+      throw new Error(`could not remove ${path}: ${(gitError as Error).message.split("\n")[0]}; ${(error as Error).message}`);
+    }
+  }
+}
+
+export function excludeFromGit(cwd: string, pattern: string): void {
+  const commonDir = resolve(cwd, git(cwd, ["rev-parse", "--git-common-dir"]));
+  const exclude = join(commonDir, "info", "exclude");
+  mkdirSync(join(commonDir, "info"), { recursive: true });
+  const current = existsSync(exclude) ? readFileSync(exclude, "utf8") : "";
+  if (!current.split(/\r?\n/).includes(pattern)) {
+    appendFileSync(exclude, `${current === "" || current.endsWith("\n") ? "" : "\n"}${pattern}\n`);
+  }
 }

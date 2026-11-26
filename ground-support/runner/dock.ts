@@ -1,6 +1,6 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { git } from "./git.ts";
+import { excludeFromGit, git, removeWorktree } from "./git.ts";
 
 export type DockRequest = {
   readonly missionId: string;
@@ -54,13 +54,13 @@ export function createDock(request: DockRequest): Dock {
   git(request.stationPath, ["fetch", "--quiet", "origin", request.baseBranch]);
   const baseSha = git(request.stationPath, ["rev-parse", `origin/${request.baseBranch}^{commit}`]);
   git(request.stationPath, ["worktree", "add", "--quiet", "-b", branch, path, baseSha]);
-  excludeMissionDir(request.stationPath);
+  excludeFromGit(request.stationPath, MISSION_DIR);
   return { missionId: request.missionId, station: request.station, stationPath: request.stationPath, path, branch, baseSha };
 }
 
 export function removeDock(dock: Dock, docksRoot: string): void {
   if (worktreeAt(dock.stationPath, dock.path) !== undefined) {
-    git(dock.stationPath, ["worktree", "remove", "--force", dock.path]);
+    removeWorktree(dock.stationPath, dock.path);
   }
   const lock = lockPath(docksRoot, dock.station);
   if (existsSync(lock) && readLock(lock) === dock.missionId) {
@@ -116,14 +116,4 @@ function samePath(a: string, b: string): boolean {
     return process.platform === "win32" ? canonical.toLowerCase() : canonical;
   };
   return normalize(a) === normalize(b);
-}
-
-function excludeMissionDir(stationPath: string): void {
-  const commonDir = resolve(stationPath, git(stationPath, ["rev-parse", "--git-common-dir"]));
-  const exclude = join(commonDir, "info", "exclude");
-  mkdirSync(join(commonDir, "info"), { recursive: true });
-  const current = existsSync(exclude) ? readFileSync(exclude, "utf8") : "";
-  if (!current.split(/\r?\n/).includes(MISSION_DIR)) {
-    appendFileSync(exclude, `${current === "" || current.endsWith("\n") ? "" : "\n"}${MISSION_DIR}\n`);
-  }
 }

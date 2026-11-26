@@ -1,9 +1,14 @@
+import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { main } from "./cli.ts";
 import { ghForge } from "./forge.ts";
+import { parseHarness } from "./kit.ts";
 
 const home = resolve(import.meta.dirname, "..", "..");
+const roster = JSON.parse(readFileSync(join(home, "ground-support", "crew-roster.json"), "utf8")) as {
+  crew: { harness: string };
+};
 const env = Object.fromEntries(
   Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined),
 );
@@ -15,5 +20,6 @@ process.exitCode = await main(process.argv.slice(2), {
   scratchRoot: join(tmpdir(), "mission-control-verify"),
   env: process.env,
   forge: (station) => ghForge(station.repository, station.path, env),
+  crewHarness: parseHarness(roster.crew.harness),
   print: (line) => console.log(line),
 });

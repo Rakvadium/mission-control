@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { changedPaths, git } from "./git.ts";
+import { changedPaths, git, removeWorktree } from "./git.ts";
 import { type Check, type CheckResult, runCheck } from "./run-check.ts";
 
 export type Step = Omit<Check, "cwd" | "env">;
@@ -77,16 +77,10 @@ async function runSteps(request: VerifyRequest, checkout: string, startedAt: str
 
 function removeCheckout(stationPath: string, checkout: string): string | undefined {
   try {
-    git(stationPath, ["worktree", "remove", "--force", checkout]);
+    removeWorktree(stationPath, checkout);
     return undefined;
-  } catch (gitError) {
-    try {
-      rmSync(checkout, { recursive: true, force: true, maxRetries: 3 });
-      git(stationPath, ["worktree", "prune"]);
-      return undefined;
-    } catch (error) {
-      return `could not remove ${checkout}: ${(gitError as Error).message.split("\n")[0]}; ${(error as Error).message}`;
-    }
+  } catch (error) {
+    return (error as Error).message;
   }
 }
 

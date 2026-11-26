@@ -49,6 +49,7 @@ function harness(): Harness {
     scratchRoot: join(root, "scratch"),
     env: process.env,
     forge: () => forge,
+    crewHarness: "claude-code",
     print: (line) => void output.push(line),
   };
   return {
