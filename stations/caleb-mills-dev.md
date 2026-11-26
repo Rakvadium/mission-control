@@ -4,7 +4,7 @@ The Flight Director's portfolio site. Next.js and TypeScript. Formerly `Portfoli
 
 **Commissioned:** Yes, on 2026-11-26.
 
-The runner reads this block. Each check runs separately, with its own timeout, so a failure names the check that failed. The Storybook tests need Playwright browsers. `secret-scan` needs `gitleaks` on the PATH. `station-verification` runs `npm run verify`, which serves the build from the `build` check and drives it in Chrome; set `CHROME` where Chrome isn't at its default Windows path.
+The runner reads this block. Each check runs separately, with its own timeout, so a failure names the check that failed. The Storybook tests need Playwright browsers. `secret-scan` needs `gitleaks` on the PATH. `station-verification` runs `npm run verify`, which serves the build from the `build` check and drives it in Chrome; set `CHROME` where Chrome isn't at its default Windows path. `testPaths` lists the files that count as tests for the Reproduce gate, and a check's `cases` command runs one named test through `scripts/test-case.mjs` (exit 0 passed, 10 failed, 11 no match, 12 setup error).
 
 ```json
 {
@@ -12,6 +12,7 @@ The runner reads this block. Each check runs separately, with its own timeout, s
   "path": "C:\\Users\\xenos\\Programming\\caleb-mills-dev",
   "baseBranch": "main",
   "env": ["CHROME", "CHROME_PATH"],
+  "testPaths": ["**/*.stories.tsx", "**/*.test.ts"],
   "setup": [
     { "name": "install", "argv": ["npm", "ci"], "timeoutMs": 600000 }
   ],
@@ -19,8 +20,8 @@ The runner reads this block. Each check runs separately, with its own timeout, s
     { "name": "secret-scan", "argv": ["gitleaks", "git", "--no-banner", "--redact", "--log-opts=origin/main..HEAD", "."], "timeoutMs": 120000 },
     { "name": "typecheck", "argv": ["npm", "run", "typecheck"], "timeoutMs": 300000 },
     { "name": "lint", "argv": ["npm", "run", "lint"], "timeoutMs": 300000 },
-    { "name": "unit-tests", "argv": ["npm", "test"], "timeoutMs": 300000 },
-    { "name": "storybook-tests", "argv": ["npm", "run", "test-storybook"], "timeoutMs": 600000 },
+    { "name": "unit-tests", "argv": ["npm", "test"], "timeoutMs": 300000, "cases": ["node", "scripts/test-case.mjs", "unit"] },
+    { "name": "storybook-tests", "argv": ["npm", "run", "test-storybook"], "timeoutMs": 600000, "cases": ["node", "scripts/test-case.mjs", "storybook"] },
     { "name": "storybook-build", "argv": ["npm", "run", "build-storybook"], "timeoutMs": 600000 },
     { "name": "build", "argv": ["npm", "run", "build"], "timeoutMs": 600000 },
     { "name": "station-verification", "argv": ["npm", "run", "verify"], "timeoutMs": 900000 }

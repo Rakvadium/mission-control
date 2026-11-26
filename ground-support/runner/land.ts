@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { git } from "./git.ts";
+import { matchesAny } from "./glob.ts";
 import type { Forge } from "./forge.ts";
 import type { Evidence } from "./verify.ts";
 
@@ -62,7 +63,7 @@ export function decideLand(facts: LandFacts): LandDecision {
   } else if (facts.review.blocking.length > 0) {
     reasons.push(`the review has ${facts.review.blocking.length} blocking finding(s)`);
   }
-  const outside = facts.changedPaths.filter((path) => !isAllowed(path, facts.allowedFiles));
+  const outside = facts.changedPaths.filter((path) => !matchesAny(path, facts.allowedFiles));
   if (outside.length > 0) {
     reasons.push(`changes outside the allowed files: ${outside.join(", ")}`);
   }
@@ -130,10 +131,4 @@ export function readEvidence(evidenceRoot: string, missionId: string): StoredEvi
       const path = join(directory, name);
       return { path, record: JSON.parse(readFileSync(path, "utf8")) as Evidence };
     });
-}
-
-function isAllowed(path: string, allowedFiles: readonly string[]): boolean {
-  return allowedFiles.some((allowed) =>
-    allowed.endsWith("/**") ? path.startsWith(allowed.slice(0, -2)) : path === allowed,
-  );
 }

@@ -8,6 +8,7 @@ export type Station = {
   readonly path: string;
   readonly baseBranch: string;
   readonly env: readonly string[];
+  readonly testPaths: readonly string[];
   readonly setup: readonly Step[];
   readonly checks: readonly CatalogCheck[];
 };
@@ -32,6 +33,7 @@ export function readStation(catalogDir: string, name: string): Station {
     path: text_(raw, "path", file),
     baseBranch: text_(raw, "baseBranch", file),
     env: list(raw, "env", file).map((value) => (typeof value === "string" ? value : fail(file, "env"))),
+    testPaths: list(raw, "testPaths", file).map((value) => (typeof value === "string" && value !== "" ? value : fail(file, "testPaths"))),
     setup: list(raw, "setup", file).map((value) => step(value, file)),
     checks: list(raw, "checks", file).map((value) => catalogCheck(value, file)),
   };
