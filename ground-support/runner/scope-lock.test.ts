@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -26,11 +26,12 @@ test("a mission has no Scope Lock until the first approval, which is lock 1 stam
 
 test("re-approval adds a new lock instead of rewriting the old one, and the newest is current", () => {
   const dir = records();
-  approveScope(dir, approval);
+  const first = approveScope(dir, approval);
   const second = approveScope(dir, { ...approval, briefDigest: "sha256:amended", allowedFiles: ["app/other.tsx"] });
 
   assert.equal(second.id, 2);
   assert.deepEqual(currentScopeLock(dir), second);
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, "scope-locks", "0001.json"), "utf8")), first);
 });
 
 test("allowed files must be a non-empty list of relative paths inside the Station", () => {

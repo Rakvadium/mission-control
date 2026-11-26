@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { createDock, type Dock } from "./dock.ts";
+import { createDock, type Dock, removeDock } from "./dock.ts";
 import { appendEntry, type LogPaths, readLog } from "./mission-log.ts";
 import { type Exit, recover, RecoveryRefused, type RecoverRequest } from "./recovery.ts";
 import { makeStation, sh } from "./test-station.ts";
@@ -96,4 +96,12 @@ test("rerunning Recovery after it crashed past undocking finishes cleanly", asyn
   await recover(s.request("discard", { pullRequest: 7 }));
 
   assert.equal(existsSync(join(s.root, "flight-records", "m-1", "mission", "mission-report.md")), true);
+});
+
+test("with the Dock gone and no archived Mission Report, Recovery refuses instead of claiming success", async () => {
+  const s = setUp();
+  removeDock(s.dock, s.request("landed").docksRoot);
+
+  await assert.rejects(recover(s.request("landed")), /the Dock's records are gone and .* has no Mission Report/);
+  assert.deepEqual(s.calls, []);
 });

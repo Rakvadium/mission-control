@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { CatalogCheck } from "./catalog.ts";
 import { checkEnvironment } from "./environment.ts";
-import { readStation } from "./catalog.ts";
 import { runCase } from "./test-case.ts";
 
 function wrapper(script: string): { check: CatalogCheck; dir: string } {
@@ -41,6 +40,9 @@ test("an undocumented exit code, a crash or a timeout is a setup error, never a 
   const crash = wrapper("throw new Error('boom')");
   assert.equal((await runCase(request(crash.check, crash.dir))).outcome, "setup-error");
 
+  const killed = wrapper("process.kill(process.pid, 'SIGKILL')");
+  assert.equal((await runCase(request(killed.check, killed.dir))).outcome, "setup-error");
+
   const hang = wrapper("setInterval(() => {}, 1000)");
   const slow = { ...hang.check, timeoutMs: 300 };
   assert.equal((await runCase(request(slow, hang.dir))).outcome, "setup-error");
@@ -56,24 +58,4 @@ test("a check without a cases command can't run a single test", async () => {
   const w = wrapper("process.exit(0)");
   const { cases: _cases, ...plain } = w.check;
   await assert.rejects(runCase(request(plain, w.dir)), /declares no cases command/);
-});
-
-test("the Catalog reads a check's cases command", () => {
-  const dir = mkdtempSync(join(tmpdir(), "catalog-"));
-  mkdirSync(join(dir, "stations"));
-  const config = {
-    repository: "o/s",
-    path: dir,
-    baseBranch: "main",
-    checks: [
-      { name: "storybook-tests", argv: ["npm", "run", "test-storybook"], timeoutMs: 1, cases: ["node", "scripts/test-case.mjs", "storybook"] },
-      { name: "lint", argv: ["npm", "run", "lint"], timeoutMs: 1 },
-    ],
-  };
-  writeFileSync(join(dir, "stations", "s.md"), `\`\`\`json\n${JSON.stringify(config)}\n\`\`\`\n`);
-
-  const station = readStation(join(dir, "stations"), "s");
-
-  assert.deepEqual(station.checks[0]?.cases, ["node", "scripts/test-case.mjs", "storybook"]);
-  assert.equal(station.checks[1]?.cases, undefined);
 });

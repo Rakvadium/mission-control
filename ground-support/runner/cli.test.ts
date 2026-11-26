@@ -22,7 +22,7 @@ function harness(): Harness {
   const wrapper = join(root, "case-wrapper.cjs");
   writeFileSync(
     wrapper,
-    "const fs=require('fs');const [mode,file,name]=process.argv.slice(2);if(!fs.existsSync(file)||!fs.readFileSync(file,'utf8').includes(name))process.exit(11);if(mode==='except')process.exit(0);process.exit(fs.existsSync('app/fix.txt')?0:10);",
+    "const fs=require('fs');const [mode,file,name]=process.argv.slice(2);if(!fs.existsSync(file)||!fs.readFileSync(file,'utf8').includes(name))process.exit(11);if(mode==='except')process.exit(0);if(fs.readFileSync(file,'utf8').includes('INFRA'))process.exit(12);process.exit(fs.existsSync('app/fix.txt')?0:10);",
   );
   const config = {
     repository: "owner/site",
@@ -131,11 +131,15 @@ test("re-approval voids evidence from the earlier Scope Lock until Verify runs a
   assert.equal(await h.run("land", "m-1", "--review", writeReview(h, head), "--go"), 0, h.output.join("\n"));
 });
 
-test("the allowed files come from the approval, so dock no longer takes them", async () => {
+test("the allowed files come from the approval, so dock refuses them and approve requires them", async () => {
   const h = harness();
   assert.equal(await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md"), "--allow", "app/**"), 1);
-  assert.match(h.output.join("\n"), /allow/);
+  assert.match(h.output.join("\n"), /dock doesn't take --allow/);
+
+  assert.equal(await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md")), 0, h.output.join("\n"));
+  h.output.length = 0;
   assert.equal(await h.run("approve", "m-1"), 1);
+  assert.match(h.output.join("\n"), /name at least one allowed file/);
 });
 
 test("Land is refused without a Go, and after any commit that wasn't verified", async () => {
@@ -181,9 +185,37 @@ test("an aborted mission leaves no Dock, no local branch and no lock behind", as
 });
 
 test("an unknown command prints usage", async () => {
+  const output: string[] = [];
+  const context = { print: (line: string) => void output.push(line) } as unknown as Context;
+  assert.equal(await main(["launch"], context), 2);
+  assert.match(output.join("\n"), /usage:/);
+});
+
+test("mc reproduce refuses without a Scope Lock, and exits 3 when the result is infrastructure", async () => {
   const h = harness();
-  assert.equal(await h.run("launch"), 2);
-  assert.match(h.output.join("\n"), /usage:/);
+  assert.equal(await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md")), 0, h.output.join("\n"));
+  const target = ["--check", "fixed", "--file", "tests/page.test.txt", "--name", "keeps the page"];
+  assert.equal(await h.run("reproduce", "m-1", ...target), 1);
+  assert.match(h.output.join("\n"), /no Scope Lock/);
+
+  assert.equal(await h.run("approve", "m-1", "--allow", "**"), 0, h.output.join("\n"));
+  commit(h.dockPath, "tests/page.test.txt", "keeps the page INFRA");
+  h.output.length = 0;
+  assert.equal(await h.run("reproduce", "m-1", ...target), 3, h.output.join("\n"));
+  assert.match(h.output.join("\n"), /Reproduce infrastructure/);
+});
+
+test("pushing again reuses the mission's PR, and land before any push is refused", async () => {
+  const h = harness();
+  const head = await dockAndFix(h);
+  assert.equal(await h.run("land", "m-1", "--review", writeReview(h, head), "--go"), 1);
+  assert.match(h.output.join("\n"), /no pull request; run mc push first/);
+
+  assert.equal(await h.run("push", "m-1"), 0, h.output.join("\n"));
+  commit(h.dockPath, "app/more.txt");
+  assert.equal(await h.run("push", "m-1"), 0, h.output.join("\n"));
+  assert.deepEqual(h.calls, ["open mission/m-1"]);
+  assert.match(h.output.join("\n"), /to PR #5/);
 });
 
 test("mc reproduce accepts a failing test-only commit once, and says why it refuses a second", async () => {

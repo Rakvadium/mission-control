@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createDock, DockRefused, type DockRequest, removeDock } from "./dock.ts";
@@ -55,14 +56,7 @@ test("a second mission can't dock at a locked Station until the first undocks", 
   assert.equal(second.branch, "mission/m-2");
 });
 
-test("docking the same mission again converges on the same Dock", () => {
-  const s = station();
-  const first = createDock(s.request("m-1"));
-  const again = createDock(s.request("m-1"));
-  assert.deepEqual(again, first);
-});
-
-test("a Docks folder reached through a link is still recognized, so re-docking and undocking work", () => {
+test("docking the same mission again converges on the same Dock, even through a linked Docks folder", () => {
   const s = station();
   const real = s.request("m-1").docksRoot;
   mkdirSync(real, { recursive: true });
@@ -84,9 +78,30 @@ test("undocking twice is harmless", () => {
   assert.equal(existsSync(dock.path), false);
 });
 
-test("mission ids that aren't safe as a branch and folder name are refused", () => {
-  const s = station();
+test("mission ids that aren't safe as a branch and folder name are refused before anything is touched", () => {
+  const docksRoot = join(mkdtempSync(join(tmpdir(), "dock-ids-")), "docks");
   for (const bad of ["../escape", "Upper", "has space", "", "a".repeat(41)]) {
-    assert.throws(() => createDock(s.request(bad)), DockRefused, bad);
+    const request = { missionId: bad, station: "site", stationPath: join(docksRoot, "no-station"), baseBranch: "main", docksRoot };
+    assert.throws(() => createDock(request), DockRefused, bad);
   }
+  assert.equal(existsSync(docksRoot), false);
+});
+
+test("one mission undocking can't release another mission's Station Lock", () => {
+  const s = station();
+  const first = createDock(s.request("m-1"));
+  const impostor = { ...first, missionId: "m-2", path: join(first.path, "..", "site-m-2"), branch: "mission/m-2" };
+
+  removeDock(impostor, s.request("m-1").docksRoot);
+
+  assert.throws(() => createDock(s.request("m-2")), /locked by mission m-1/);
+  assert.equal(existsSync(first.path), true);
+});
+
+test("an existing worktree on the wrong branch is refused instead of reused", () => {
+  const s = station();
+  const first = createDock(s.request("m-1"));
+  git(first.path, "checkout", "-q", "-b", "elsewhere");
+
+  assert.throws(() => createDock(s.request("m-1")), /is a worktree on refs\/heads\/elsewhere, not mission\/m-1/);
 });

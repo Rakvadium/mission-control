@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -82,9 +82,9 @@ test("the child sees only the environment it was given", async () => {
 
 test("a timeout kills the whole process tree, grandchildren included", async () => {
   const dir = scratch();
-  const marker = join(dir, "grandchild-survived");
+  const pidFile = join(dir, "grandchild.pid");
   const grandchild = join(dir, "grandchild.cjs");
-  writeFileSync(grandchild, `setTimeout(() => require("fs").writeFileSync(${JSON.stringify(marker)}, "x"), 1500);`);
+  writeFileSync(grandchild, `require("fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000);`);
   const parent = process.platform === "win32" ? join(dir, "parent.cmd") : join(dir, "parent.sh");
   if (process.platform === "win32") {
     writeFileSync(parent, `@"${node}" "${grandchild}"\r\n`);
@@ -93,11 +93,23 @@ test("a timeout kills the whole process tree, grandchildren included", async () 
     chmodSync(parent, 0o755);
   }
 
-  const result = await runCheck(check([parent], { cwd: dir, timeoutMs: 500 }));
+  const result = await runCheck(check([parent], { cwd: dir, timeoutMs: 1500 }));
 
   assert.equal(result.outcome, "timed-out");
-  await sleep(2500);
-  assert.equal(existsSync(marker), false);
+  assert.equal(existsSync(pidFile), true, "the grandchild must have started before the timeout");
+  const pid = Number(readFileSync(pidFile, "utf8"));
+  const alive = (): boolean => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code !== "ESRCH";
+    }
+  };
+  for (let attempt = 0; attempt < 20 && alive(); attempt += 1) {
+    await sleep(100);
+  }
+  assert.equal(alive(), false);
 });
 
 test("a script shim on PATH receives every argument unchanged", async () => {
