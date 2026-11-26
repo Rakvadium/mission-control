@@ -77,7 +77,7 @@ The core principle: **scripts enforce, agents propose.** Agents draft, build and
 - Factory: one config file in `ground-support/` that assigns a provider and model to each role (CAPCOM, Crew, Reviewer and panels). Each model runs in its vendor's harness: Anthropic in Claude Code, OpenAI in Codex, xAI in Grok Build, Google DeepMind in Antigravity. T3 orchestrates them.
 
 **Kit Adapter** [FACTORY] · MVP
-- Factory: Ground Support code that translates harness-neutral Modules into one harness's format when packing a mission. For example, Claude Code reads `CLAUDE.md` and `.claude/skills/`, and Codex reads `AGENTS.md`. Preflight confirms every Module actually loaded. The first adapter is likely for Antigravity, since CAPCOM runs there. The Grok Build and Antigravity formats still need to be confirmed.
+- Factory: Ground Support code that delivers Modules in the form the Crew's harness loads, when packing a mission. Modules are written once, as `SKILL.md` skills in `.agents/skills/` and instructions in `AGENTS.md`, which every harness reads. What each harness loads was measured and is recorded in `ground-support/harnesses.md`. Today only Claude Code needs adapting: the Dock exposes `.agents/skills/` as `.claude/skills/`, excluded from git. Preflight confirms every Module actually loaded.
 
 **Flight Rules** [NASA] · MVP
 - Real: documents that pre-decide what controllers do under nominal and off-nominal conditions.
