@@ -1,0 +1,5 @@
+{
+  "capcom": { "provider": "google", "harness": "antigravity", "model": "gemini-4-neon" },
+  "crew": { "provider": "anthropic", "harness": "claude-code", "model": "claude-opus-5-5" },
+  "reviewer": { "provider": "openai", "harness": "codex", "model": "gpt-6.2-astra" }
+}

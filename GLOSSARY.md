@@ -1,132 +1,666 @@
-Here's a more developed space-themed vernacular that fits the full lifecycle you described (prep → launch → mission → checks → multi-phase → return).
+# Mission Control Glossary
 
-### Core Concepts
+Version 0.2, 2026-11-25. The single source of truth for Mission Control vocabulary. It supersedes the brainstorm glossary and the Cursor canvas.
 
-| Concept | Space Term | Why it fits |
-|---------|------------|-------------|
-| Central hub / brain | **Mission Control** | The place that plans, tracks, and supports everything |
-| Preparing tools & resources | **Loadout** / **Manifest** | Assembling what you need before departure |
-| The work itself | **Mission** | Clear, flexible, and hierarchical (can have phases) |
-| Where the work happens | **Site** / **Planet** / **Station** | Destination of the mission |
-| Starting the work | **Launch** / **Liftoff** | Transition from prep to execution |
-| Status & health | **Telemetry** / **Systems** | Checking that everything is nominal |
-| Multi-phase work | **Stages** / **Legs** / **Phases** | Natural for complex missions |
-| Finishing | **Recovery** / **Landing** | Closing out and returning to base |
+## How to read
 
-### Suggested Command Style
+- **One Concept = One Term.** Each concept has exactly one canonical term. Docs, skills, logs, commits and agent replies use only that term. A term may have one typed CLI alias, which never appears in docs or logs. Retired synonyms are listed at the end so old notes can be translated.
+- **Tags.** Aerospace grounding must be true.
+  - **[NASA]** Real NASA, JPL or ESA usage, sourced at the end.
+  - **[AERO]** Real aerospace, aviation or defense usage, not specifically NASA mission ops.
+  - **[ADAPTED]** A real word bent to fit. The real meaning is stated, then the adaptation.
+  - **[FACTORY]** Factory-only, with no aerospace claim.
+- **Status.**
+  - **MVP** In the first build.
+  - **Deferred** Defined, but waits until real missions show a need.
+  - **Retired** Do not use.
+- **Commands** are the planned command surface. None are built yet. In the MVP the runner's own verbs come first.
+- **Where an older spec conflicts with this file, this file wins.** It already includes every decision made after the v0.1 spec.
 
-Something like this feels more natural than `/potato-mode`:
+## The MVP at a glance
 
-```
-/mission-control plan a mission to [planet/site]
-/loadout for [mission]
-/launch
-/telemetry
-/stage [name]
-/recovery
-```
+One Station (`caleb-mills-dev`), the bug-fix Profile only, two human holds, and a deterministic runner that enforces every gate.
 
-### Example Flows
+Intake, Brief, Lock + Dock, Preflight, Crew explores and writes the pre-launch packet, **Built-in Hold 1: pre-launch approval** (Scope Lock), Reproduce, Fix, Verify, Independent Review, Draft PR, **Built-in Hold 2: Validate + Land**, Mission Report, Archive, Undock.
 
-**Simple task:**
-```
-/mission-control I need to refactor the auth system
-→ sets up a mission, gathers relevant context/rules/tools as the loadout
-```
+The core principle: **scripts enforce, agents propose.** Agents draft, build and report. The runner decides whether a step passed. Prompts carry guidance only.
 
-**More structured:**
-```
-/mission-control plan a mission to the payments service
-/loadout include the billing rules and Stripe tools
-/preflight
-/launch
-```
+---
 
-**Multi-phase:**
-```
-/mission "database migration" to production
-/stage 1: schema changes
-/stage 2: data backfill
-/stage 3: cutover
-/telemetry
-/recovery
-```
+## Roles
 
+**Flight Director** [NASA] · MVP
+- Real: leads the flight control team and makes the real-time calls. Call sign FLIGHT.
+- Factory: the user. Makes every judgment Go/No-Go call, answers both Built-in Holds, runs Commissioning, decides what happens after Safe Mode, and calls every Abort. Speaks to a running mission only through CAPCOM.
 
-- **Mission Control** — clearest and most flexible
+**CAPCOM** [NASA] · MVP
+- Real: the Capsule Communicator, normally the only controller who talks to the crew.
+- Factory: the coordinator agent, a fresh session per mission. It handles Intake, drafts the Brief, asks the runner to create the Dock, relays file paths rather than paraphrases, and assembles the Mission Report from recorded artifacts. It never builds and never makes a judgment Go/No-Go call. After a crash, a fresh CAPCOM reads `state.json` and reconciles it against git and the PR host before acting. Assigned in the Crew Roster: Gemini 4 Neon in Antigravity.
 
-### Vocabulary Set You Could Standardize On
+**CAPCOM Rule** [NASA] · MVP
+- Real: from Mercury through Artemis, only CAPCOM spoke to the crew.
+- Factory: only CAPCOM sends instructions into a running mission. The Flight Director speaks through CAPCOM. In force from Launch until Recovery.
 
-- **Mission** — the overall task or objective
-- **Loadout** — the tools, skills, rules, and context assembled for it
-- **Launch** — begin execution
-- **Stage** / **Leg** — a phase of a larger mission
-- **Telemetry** — status, logs, current state
-- **Systems check** / **Preflight** — validation before or during
-- **Abort** — stop and return to safe state
-- **Recovery** / **Landing** — wrap up, summarize, return to ready
+**Crew** [NASA] · MVP
+- Real: flies the vehicle and carries out procedures.
+- Factory: the worker agent that builds in the Dock. A fresh process for each Stage. It explores read-only, writes the pre-launch packet, executes Stages and reports in a structured format. It never makes Go/No-Go calls or calls Aborts. During a Hold the process exits rather than waiting. Assigned in the Crew Roster: Opus 5.5 in Claude Code.
 
+**Reviewer** [FACTORY] · MVP
+- Factory: the read-only agent that performs Independent Review. Must come from a different provider than the Crew, and the runner refuses a same-provider assignment. Assigned in the Crew Roster: GPT-6.2 Astra in Codex.
 
-## Maintenance & Improvement Terms
-| Need | Space Term | Notes |
-| --- | --- | --- |
-| Testing | Sim / Simulation / Dry Run | Running something without committing (“run a sim”) |
-| Verifying correctness | Systems Check / Validate / Confirm Nominal | Checking that things are working as expected |
-| Diagnosing issues | Diagnostics / Anomaly Check / Troubleshoot | Investigating something that’s off |
-| Improving existing parts | Calibrate / Tune / Optimize | Adjusting for better performance |
-| Bigger improvements | Refit / Overhaul / Upgrade | More substantial changes |
-| Adding new capability | Integrate / Install Module / Add Payload | Bringing in new tools, skills, or rules |
-| General health | Telemetry / Status / Health Check | Current state of the system or a mission |
+**Runner** [FACTORY] · MVP
+- Factory: the deterministic program at the heart of Ground Support. It owns `state.json`, creates and removes Docks, runs checks, records evidence, classifies failures, enforces budgets, gates Land and archives records. Agents propose transitions, and only the runner writes them. TypeScript on the current Node LTS, with no dependencies and tests in `node:test`. Written from scratch, with forgeline as a design reference and a source of refusal scenarios only.
 
-## Communication & Interaction Terms
-| Intent | Space Term | Example feel |
-| --- | --- | --- |
-| Explain simply | Brief / Status Report | High-level summary |
-| Explain in more detail | Expand / Full Report / Detailed Telemetry | Go deeper on the same topic |
-| Dig further | Investigate / Probe / Analyze | Root-cause or deeper exploration |
-| Clarify something unclear | Clarify / Confirm | Resolve ambiguity |
-| Walk through step-by-step | Walkthrough / Procedure Review | Sequential explanation |
-| After something finishes | Debrief | What happened, what was learned |
-| Check understanding | Readback | “Confirm you understood this correctly” |
-| Share information | Relay | “Transmit information to a different system” |
+**Specialist** [NASA]/[ADAPTED] · Deferred
+- Real: FDO, GC, EECOM, SURGEON and SimSup are real Mission Control positions.
+- Factory: optional role labels for Crew members on multi-agent missions.
 
-## Combined Lifecycle ViewYou now have language covering the full loop:
-- **Prep**: loadout, manifest, preflight
-- **Execute**: mission, launch, stage/leg
-- **Monitor**: telemetry, systems check, diagnostics
-- **Communicate**: brief, expand, investigate, clarify, debrief
-- **Improve**: calibrate, tune, refit, upgrade, integrate
-- **Close**: recovery, landing, debrief
+---
 
-Idk, more text and ideas and stuff.
-Concepts
-- Mission Control
-- Loadout
-- Missions
-- Preflight
-- Station
-- Launch
-- Telemetry
-- Stages/Legs/Phases
-- Landing
-- Abort
-- Testing (unit testing, linting, etc..)
-- Validate, Verify Mission Completeness
-- Mission Log
-- Diagnostics, Anomaly Check, Troubleshoot
-- Calibrate, Tune, Optimize (small fixes/corrections)
-- Overhaul (refactor, big changes)
-- Integrate (add new features, functionalities, behaviors)
-- Don't contaminate mission control
-- Vitals (general system check)
-- Brief / Status report (simple explanation)
-- Expand, Full Report, Detail Telemetry
-- Investigate, Probe, Analyze
-- Clarify, Confirm
-- Walkthrough, Procedure Review
-- Mission Report
-- Confirm Mission Scope
-- Relay, Transmit
-- Synthesize (figure out how to combine ideas)
-- Prototype
-- Arena
+## P0 Ground
+
+**Mission Control (MC)** [NASA] · MVP
+- Real: the Mission Control Center at Johnson Space Center plans, commands and monitors, but does not fly.
+- Factory: this repo. It holds Flight Rules, Modules, Profiles, the Station Catalog, templates and Ground Support. Mission work never happens here, and mission records never live here. In the MVP it is changed by hand. Refit as a mission type is Deferred.
+- Command: `/mission-control`
+
+**Clean Room Rule** [NASA] · MVP
+- Real: JPL builds spacecraft in cleanrooms, and Planetary Protection guards against forward and backward contamination.
+- Factory: two forbidden directions. Forward: MC scaffolding, mission records, or Kit adapter output landing in a Station's Payload. Backward: Station-specific code, secrets or one-off rules leaking into MC. `.mission/` and adapter output in the Dock are excluded from git through `.git/info/exclude`, never `.gitignore`.
+
+**Ground Support** [NASA] · MVP
+- Real: Ground Support Equipment and the MCC's own systems serve the vehicle but never fly.
+- Factory: MC tooling that acts on missions but never ships in a Payload. That covers the runner, the Kit adapters and the Crew Roster. It lives in `ground-support/`.
+
+**Crew Roster** [ADAPTED] · MVP
+- Real: NASA announces crew assignments for each mission.
+- Factory: one config file in `ground-support/` that assigns a provider and model to each role (CAPCOM, Crew, Reviewer and panels). Each model runs in its vendor's harness: Anthropic in Claude Code, OpenAI in Codex, xAI in Grok Build, Google DeepMind in Antigravity. T3 orchestrates them.
+
+**Kit Adapter** [FACTORY] · MVP
+- Factory: Ground Support code that translates harness-neutral Modules into one harness's format when packing a mission. For example, Claude Code reads `CLAUDE.md` and `.claude/skills/`, and Codex reads `AGENTS.md`. Preflight confirms every Module actually loaded. The first adapter is likely for Antigravity, since CAPCOM runs there. The Grok Build and Antigravity formats still need to be confirmed.
+
+**Flight Rules** [NASA] · MVP
+- Real: documents that pre-decide what controllers do under nominal and off-nominal conditions.
+- Factory: standing guardrails every mission obeys, stored in `flight-rules/`. Station Modules and MC Modules never override them. The MVP set is enforced by the runner and repo settings, and none can be waived:
+
+  | Rule | Enforced by |
+  |---|---|
+  | Never commit secrets | A secret scan in Verify and a pre-push hook |
+  | Never push to a Station's main branch, directly or by force | Branch protection, with the runner as the only push path |
+  | Never Land without the Flight Director's Go | The Crew's credential can't merge. Only the runner, on command, can |
+  | Crews never write to Mission Control or Flight Records | Harness permissions limit Crew writes to the Dock |
+  | Nothing Lands without the deterministic checks and Independent Review | The runner's Land gate |
+
+**Non-Waivable Flight Rule** [FACTORY] · Deferred
+- Factory: a flag on a Flight Rule that `/waive` refuses outright. In the MVP no rule can be waived, so the flag isn't needed yet.
+
+**Waiver** [NASA] · Deferred
+- Real: the Flight Director has real-time authority to deviate from Flight Rules.
+- Factory: an explicit, single-mission waiver of a waivable Flight Rule by the Flight Director. It is logged against the Brief, not edited into it, and it expires at Recovery.
+- Command: `/waive <rule> "<reason>"`
+
+**Principle** [FACTORY] · MVP
+- Factory: guidance on how to work well, kept separate from Flight Rules. Principles guide the agent, and the runner enforces Flight Rules. They live in `modules/principles/`. The base Flight Kit carries a principles block.
+
+**Station** [NASA] · MVP
+- Real: a crewed orbital facility that stays in orbit for years and is maintained and upgraded in place.
+- Factory: a persistent repo the user owns and missions visit. The first Station is `Rakvadium/caleb-mills-dev`.
+- Command: `/station add <name> <repo-url>`, `/station status <name>`
+
+**Station Catalog** [ADAPTED] · MVP
+- Real: the space object catalog (SATCAT) lists every tracked object in orbit.
+- Factory: the `stations/` folder, with one `stations/<name>.md` per Station. Each entry holds:
+  - local path, remote and base branch
+  - Dock setup (dependency install, `.env` handling, isolated port and database) and Dock teardown
+  - check commands, each with a timeout: build, type check, lint, tests, secret scan, `verify-<station>`
+  - required CI check names
+  - Commissioning status
+
+  No mission launches to a repo without an entry.
+
+**Station Modules** [FACTORY] · MVP
+- Factory: a Station's own skills, rules, CI and `verify-<station>`, kept in that repo. They may override MC defaults inside that repo, but never a Flight Rule.
+
+**Station Module Proposal** [FACTORY] · MVP
+- Factory: a reusable lever the Crew built for one Station. It is listed in the Mission Report rather than committed, and a later maintenance mission lands accepted proposals as their own PR. That keeps the Payload limited to the task. The one exception is Commissioning, which commits the verify skill directly.
+
+**Commissioning** [NASA] · MVP
+- Real: after launch, a spacecraft goes through a commissioning phase that checks out each instrument before normal operations.
+- Factory: a one-time interactive session with the Flight Director. It creates `verify-<station>` using the create-verification approach, then proves it twice: passing on working code, and **failing on a deliberately broken change**. Before every mission, CAPCOM checks whether the Station is commissioned. If not, the mission Holds and Commissioning happens first.
+
+**Station Lock** [FACTORY] · MVP
+- Factory: a runner lock that allows one mission per Station at a time.
+
+**Outpost** [ADAPTED] · Deferred
+- Real: in plain English, a remote, thinly supported post.
+- Factory: a repo the user does not own, such as fork-and-PR. Its policy is still open.
+
+**Outpost Record** [FACTORY] · Deferred
+- Factory: a section of an Outpost's Catalog entry in MC that holds what Crews learned there. Only a Refit can write it.
+
+**Flight Records** [FACTORY] · MVP
+- Factory: a sibling folder of plain files beside MC, never inside it. Records go in `flight-records/<mission-id>/`, with Sim runs kept separate. Only the runner writes here, at Archive, after scanning the records for secrets. Crews never write here. A database and dashboard are Deferred.
+
+**Phase** [FACTORY] · MVP
+- Factory: one of the fixed lifecycle phases, P0 to P7. Every Stage belongs to exactly one Phase, and a Profile chooses which Stages run inside each Phase. Whether P6 stays a numbered Phase is open.
+
+---
+
+## P1 Brief
+
+**Mission** [NASA] · MVP
+- Real: one flight with defined objectives, a vehicle and a crew.
+- Factory: one unit of delegated work, made of one Mission Brief and one Mission Report, with zero, one or many Docks and Payloads. In the MVP every mission has exactly one Dock and one Payload. It has a mission ID.
+- Command: `/mission new <station> "<goal>"`
+
+**Intake** [FACTORY] · MVP
+- Factory: the Flight Director describes the work in their own words, however informally. Intake is the cheap point to reject or redirect a request before a Dock or Crew run is spent: it isn't a bug, the Station isn't commissioned, or it's too vague. If CAPCOM can't write a checkable Done when, it asks here. In the MVP every mission is a bug fix, so automatic classification is Deferred.
+
+**Mission Profile** [NASA]/[AERO] · MVP
+- Real: the planned sequence of phases a type of mission follows.
+- Factory: the reusable route through the Stages for one type of work, with its gate settings. Stored as `profiles/<name>.md`. Templates let the runner enforce steps that a Crew-written plan could quietly skip. MVP: `bug-fix` only. Chore and Feature come next. Starter names beyond `bug-fix` are not confirmed.
+- Command: `/profile list`, `/profile show <name>`
+
+**Pathfinder** [ADAPTED] · Deferred
+- Real: named after NASA's 1996-97 Mars Pathfinder technology demonstration.
+- Factory: the fallback Profile when nothing fits. The Crew drafts its own Flight Plan, and its pre-launch approval is always a Built-in Hold. When similar missions recur, a new Profile is proposed.
+
+**Re-plan** [FACTORY] · Deferred
+- Factory: switching Profiles. Moving to a heavier Profile is automatic. Moving to a lighter one needs a Built-in Hold. In the MVP a wrong Brief after Scope Lock is a Hold, and the Flight Director amends the Brief and approves it again.
+- Command: `/replan <profile>`
+
+**Mission Brief** [NASA] · MVP
+- Real: crews are briefed on objectives, timeline and rules before flight.
+- Factory: CAPCOM's structured spec, drafted from the Flight Director's Intake words. MVP fields:
+  - Profile
+  - Goal, in one sentence
+  - Done when, with checkable criteria and one concrete example
+  - Constraints
+  - Station
+
+  Risk level is Deferred, because nothing in the MVP uses it.
+- Command: `/brief`
+
+**Readback** [NASA]/[AERO] · MVP
+- Real: Apollo crews read maneuver data back to CAPCOM, and pilots read back clearances.
+- Factory: the Crew restates the Brief in its own words. It is part of the pre-launch packet, shown beside the Brief so the Flight Director can spot mismatches.
+
+**Clarify** [FACTORY] · MVP
+- Factory: a question only the Flight Director can answer. Facts the Crew could observe by running something don't qualify. Questions go in the pre-launch packet, or to CAPCOM at Intake.
+- Command: `/clarify "<question>"`
+
+**Hold** [NASA] · MVP
+- Real: an unplanned countdown stop.
+- Factory: an unplanned stop with nothing changed. Triggers include a base failure, an uncommissioned Station, a wrong Brief after Scope Lock, or the Flight Director's own "wait." The Crew process exits, and the runner records how long the hold lasted.
+- Command: `/hold`, `/resume`
+
+**Built-in Hold** [NASA] · MVP
+- Real: a hold planned into the countdown.
+- Factory: a human approval checkpoint planned into the Profile. The MVP has exactly two: pre-launch approval, and Validate + Land.
+
+**Scrub** [NASA] · MVP
+- Real: calling off a launch attempt for that window.
+- Factory: cancel before Launch. It shares one code path with `--discard`: Mission Report, Archive, Undock, delete the branch.
+- Command: `/scrub "<reason>"`
+
+**Scope Lock** [FACTORY] · MVP
+- Real analog: signing the Certificate of Flight Readiness fixes what was reviewed.
+- Factory: happens at pre-launch approval. It freezes the Brief, the Flight Plan and the allowed file list against CAPCOM and Crew changes. If the Brief is wrong after Scope Lock, the mission Holds, and only the Flight Director can amend it and approve again.
+
+---
+
+## P2 Outfit
+
+**Dock** [NASA] · MVP
+- Real: docking joins a vehicle to the station under its own power. Berthing is when the station's arm moves it onto a port.
+- Factory: one git worktree plus one branch, created by the runner for exactly one mission. The runner takes the Station Lock, pins the base SHA, creates the worktree, runs Dock setup, excludes `.mission/` and adapter output from git, and packs the Flight Kit. A Dock is never reused.
+- Command: `/dock`, `/undock`
+
+**`.mission/`** [FACTORY] · MVP
+- Factory: in-flight records inside the Dock, excluded from git. It holds `state.json`, the Brief, the pre-launch packet, the Mission Log, evidence pointers and review verdicts. Where mission-level records live when a mission has several Docks is open.
+
+**`state.json`** [FACTORY] · MVP
+- Factory: the per-mission state file, written only by the runner. It holds the mission ID, Station, base SHA, Dock, branch, Crew thread ID, PR number, current step, retry counts, verified SHA and any active hold. It is what makes crash recovery, resume and retry caps possible.
+
+**Flight Kit** [ADAPTED] · MVP
+- Real: NASA's onboard procedures are the Flight Data File. "Flight Kit" is a plain-English container name.
+- Factory: the Modules a mission carries into the Dock, delivered through a Kit Adapter. The base kit has the Flight Rules, the bug-fix Procedure and every principle in `modules/principles/`. The Station layer adds `verify-<station>` and the Station Modules. A missing Module is noted as friction in the Mission Report.
+- Command: `/kit`
+
+**Module** [NASA] · MVP
+- Real: a separately built spacecraft or station element.
+- Factory: one reusable unit in `modules/`: a skill, rule, script, Procedure or Principle. Modules are stored once, in a harness-neutral format.
+- Command: `/module list`, `/module add <path>`
+
+**Procedure** [NASA] · MVP
+- Real: crews fly with written procedures carried in the Flight Data File (Operations Data File on the ISS).
+- Factory: a how-to for a Stage or a kind of domain work, stored in `modules/procedures/`.
+
+**Payload** [NASA] · MVP
+- Real: what the mission exists to deliver.
+- Factory: the deliverable, a diff and its draft PR. It never includes the tools the Crew carries. The diff must stay within the allowed files.
+
+**Allowed Files** [FACTORY] · MVP
+- Factory: the files the pre-launch packet expects to change, frozen at Scope Lock. The Land gate and Independent Review both reject changes outside them.
+
+**Manifest** [NASA] · Deferred
+- Real: a flight manifest assigns payloads and cargo to specific flights.
+- Factory: the declared, machine-readable inventory for a mission (Flight Kit, Payload spec, caps). In the MVP that role is split between `state.json`, the Station Catalog entry and the allowed files. Whether a separate Manifest file returns is open.
+- Command: `/manifest` (alias `/loadout`)
+
+**Integrate** [NASA] · Deferred
+- Real: payload integration fits payload hardware to the vehicle and proves they work together.
+- Factory: add a Module to a Flight Kit or to MC and prove it loads. Adding features to a Station is a normal feature Mission, not Integrate.
+- Command: `/integrate <module>`
+
+**Resupply Request** [NASA] · Deferred
+- Real: cargo resupply missions deliver supplies to a station already in orbit.
+- Factory: the Crew asks for a Module it wasn't packed with. After Scope Lock this needs Flight Director approval.
+- Command: `/resupply <module>`
+
+---
+
+## P3 Preflight
+
+**Preflight** [AERO]/[NASA] · MVP
+- Real: checks performed before flight.
+- Factory: runner checks before the Crew starts: Flight Kit loaded in the target harness, Station commissioned, base SHA healthy.
+- Command: `/preflight`
+
+**Vitals** [ADAPTED] · MVP
+- Real: crew vital signs, monitored by the flight surgeon.
+- Factory: health of the Crew and its harness (model reachable, auth valid, context headroom).
+- Command: `/vitals`
+
+**Systems Check** [NASA] · MVP
+- Real: checking vehicle and ground systems against launch commit criteria.
+- Factory: health of the Station and tooling (MC tree clean, base branch passing its checks, Dock clean, Flight Kit loads).
+- Command: `/systems-check`
+
+**Flight Plan** [NASA] · MVP
+- Real: Apollo missions flew from a published Flight Plan.
+- Factory: the ordered Stages for this run, built from the Profile. **The Crew writes it** in the pre-launch packet, and Scope Lock freezes it.
+- Command: `/flight-plan`
+
+**Pre-launch Packet** [FACTORY] · MVP
+- Factory: the one document the Crew produces after read-only exploration. It contains the Readback, the Flight Plan, questions, the files expected to change, and the name of the repro test. Approving it is Built-in Hold 1 and triggers Scope Lock. Rejecting it runs Recovery.
+
+**Flight Readiness Review (FRR)** [NASA] · MVP
+- Real: a formal pre-launch review that ends in a go/no-go poll and the Certificate of Flight Readiness. A separate Launch Readiness Review authorizes the countdown.
+- Factory: the Flight Director's review of the pre-launch packet, which is Built-in Hold 1. Whether to fold the LRR into the Go/No-Go Poll is open.
+- Command: `/frr`
+
+**Go/No-Go** [NASA] · MVP
+- Real: a single ready-or-not decision.
+- Factory: one gate decision. The Profile marks each gate as an Automatic Go/No-Go or a Built-in Hold.
+
+**Automatic Go/No-Go** [FACTORY] · MVP
+- Factory: a mechanical check's result is the decision. CAPCOM relays it but never judges it. Any gate that needs judgment is a Built-in Hold.
+
+**Go/No-Go Poll** [NASA] · MVP
+- Real: a launch status check where every position answers go or no-go.
+- Factory: several checks polled at once, as in Preflight. One No-Go blocks Launch.
+- Command: `/poll`
+
+---
+
+## P4 Flight
+
+**Launch** [NASA] · MVP
+- Real: ignition and liftoff, when control passes to the flight control team.
+- Factory: the Crew starts executing Stages after pre-launch approval. The CAPCOM Rule is in force from here.
+- Command: `/launch`
+
+**Stage** [NASA] · MVP
+- Real: a rocket stage burns and separates before the next ignites.
+- Factory: one verifiable unit from the Flight Plan, ending in its own check. Bug-fix Stages: Reproduce, Fix, Verify, Independent Review.
+- Command: `/stage <n>`
+
+**Recycle** [NASA] · MVP
+- Real: a countdown can be recycled to an earlier point, and the count resumes.
+- Factory: a real failure sends the work back to the Profile's named Stage, carrying the failed output and every earlier attempt. The MVP rules:
+  - budgets: 3 real Verify failures and 5 retries per mission
+  - the same failure twice in a row goes straight to Safe Mode
+  - at most 2 review rounds, after which disagreements go to the Flight Director at Validate
+  - no recycling past an irreversible Stage
+
+  A manual `/recycle` is Deferred.
+
+**Mission Log** [ADAPTED] · MVP
+- Real: CAPCOM traffic was tracked, and vehicles carry data recorders.
+- Factory: the append-only record of every decision, check result, transition and attempt. Each entry and its anchor are written under one lock, log first, so the runner can recover from a crash between the two. Timestamps come from the runner's clock. It lives in `.mission/` in flight and is archived to Flight Records.
+- Command: `/log`
+
+**Relay** [NASA] · MVP
+- Real: NASA relays spacecraft communications through TDRS and the Deep Space Network.
+- Factory: passing a message across a hop unchanged, through CAPCOM. CAPCOM relays file paths rather than paraphrases.
+- Command: `/relay <to> "<message>"`
+
+**Telemetry** [NASA] · Deferred
+- Real: measurements sent from the vehicle to the ground.
+- Factory: a live, read-only status stream. The MVP reads `state.json` instead.
+- Command: `/telemetry [--full]`
+
+**Waypoint** [AERO] · Deferred
+- Real: a defined point on a navigation route.
+- Factory: a resumable checkpoint another Crew member can pick up from.
+- Command: `/waypoint`
+
+**Walkthrough** [FACTORY] · Deferred
+- Factory: a read-only, inline explanation of how something works, in any phase.
+- Command: `/walkthrough "<topic>"`
+
+---
+
+## P5 Verification and anomalies
+
+**Checks** [FACTORY] · MVP
+- Factory: the deterministic checks: build, type check, lint, tests and a secret scan, plus `verify-<station>`. Each runs as an argument list (shell only when explicitly asked), with a timeout that kills the whole process tree and an output cap.
+
+**Verify** [NASA] · MVP
+- Real: verification proves compliance with requirements (NPR 7123.1D: "Did I build the product right?").
+- Factory: the runner runs the Checks in a throwaway checkout of the exact SHA. The environment is an allowlist, and dependency install is an explicit, timed step. After **every** command it confirms that HEAD, tracked files and untracked files that aren't ignored are unchanged. Gitignored build output is excluded. The result is an Evidence record. A new commit invalidates both the evidence and the review.
+- Command: `/verify`
+
+**Evidence** [FACTORY] · MVP
+- Factory: one record per Verify run, stored outside the repo. It is tied to the SHA, the base SHA, the mission ID and a digest of the approved Brief, and it includes the repro going from failing to passing. Signing is Deferred: the MVP relies on harness permissions, and every Mission Report states that limitation. The format leaves room to add a signature later without changing its structure.
+
+**Oracle Protection** [FACTORY] · MVP
+- Factory: bug-fix gates run by the runner:
+  - the repro test fails on the base SHA for the stated reason
+  - it passes on the fix
+  - it still exists, isn't skipped and wasn't weakened
+
+**Failure Classes** [FACTORY] · MVP
+- Factory: the runner classifies every failed check before anything counts against a budget:
+  - **Flake:** passes on one rerun on the same code. Logged as an Advisory, no retry used.
+  - **Base failure:** also fails on the base SHA. Hold for the Flight Director, no retry used.
+  - **Real failure:** fails on the Crew's code but passes on base. Counts against the budget and Recycles.
+  - **Infrastructure failure:** timeouts, network errors, rate limits or harness crashes. Rerun up to 2 times without code changes, then Safe Mode labeled as infrastructure.
+
+  The Crew only ever sees real failures.
+
+**Independent Review** [NASA] · MVP
+- Real: NASA runs an Independent Verification and Validation (IV&V) program, organized apart from the projects it reviews.
+- Factory: the Reviewer, from a different provider and working read-only, sees the Brief, the diff from base to head, and the evidence, never the Crew's reasoning. It returns `{verdict, blocking[], non_blocking[]}` tied to the SHA. Blocking covers only:
+  - Done when isn't met
+  - the oracle was weakened or skipped
+  - a secret leak or a bypass of main
+  - changes outside the allowed files
+  - real bugs or regressions
+
+  Style is never blocking.
+
+**Validate** [NASA] · MVP
+- Real: validation proves the product does its intended job (NPR 7123.1D: "Am I building the right product?").
+- Factory: the Flight Director accepts the Payload against the Goal. In the MVP it is combined with Land into Built-in Hold 2, with three answers: Land now, Land later, or request changes (which Recycles to Fix).
+- Command: `/validate`
+
+**Diagnostics** [NASA] · MVP
+- Real: troubleshooting a failure from telemetry and procedures.
+- Factory: finding the root cause of a failure, reproducing it first.
+- Command: `/diagnose`
+
+**Off-Nominal** [NASA] · MVP
+- Real: outside expected limits.
+- Factory: the state of deviating from the Flight Plan or an expected check result.
+
+**Anomaly** [NASA] · MVP
+- Real: a specific off-nominal event that is reported, tracked and resolved.
+- Factory: a logged Off-Nominal event with a severity and a disposition. In the MVP these are Mission Log entries. The `/anomaly` command is Deferred.
+
+**Caution and Warning (C&W)** [NASA] · MVP
+- Real: the ISS uses four alert classes (Emergency, Warning, Caution, Advisory), and a Master Alarm announces serious ones.
+- Factory:
+  - **Advisory:** logged. Flakes are Advisories.
+  - **Caution:** whether it holds the next Stage or is only logged is open.
+  - **Warning:** the Stage can't continue. Diagnose, Recycle or Safe Mode.
+  - **Emergency:** Clean Room breach, exposed secret, destructive git action or data loss. Immediate Safe Mode.
+
+  The Master Alarm (paging the Flight Director unasked) is Deferred.
+
+**FDIR** [NASA] · MVP
+- Real: Fault Detection, Isolation and Recovery, done onboard before calling the ground.
+- Factory: the runner's chain. Detect a failed check or a cap, isolate it by failure class and signature, recover by Recycling within budget, otherwise Safe Mode.
+
+**Safe Mode** [NASA] · MVP
+- Real: when fault protection can't recover, a spacecraft powers down non-essentials and waits for the ground.
+- Factory: entered when a budget runs out, a stall timeout fires, the same failure repeats, an infrastructure failure persists, or an Emergency occurs. The runner stops all writes, leaves the Dock as it is, archives `.mission/` and reports. The Mission Report lists every attempt and its failure class. Only the Flight Director decides what follows: resume or Abort.
+- Command: `/safe-mode`
+
+**Abort** [NASA] · MVP
+- Real: a planned early end to a flight, with more than one way to reach a safe state.
+- Factory: always the Flight Director's call, never the Crew's or CAPCOM's. MVP flag: `--discard` (tear down the Dock and branch, close the draft PR, keep the records), which shares a code path with Scrub. `--shelve` (freeze the Dock for later) and `--salvage` (keep a smaller verified partial Payload) are Deferred.
+- Command: `/abort --discard | --shelve | --salvage`
+
+**Diff Risk Check** [FACTORY] · Deferred
+- Factory: an Automatic Go/No-Go at Verify that reads only the diff and can raise risk but never lower it.
+
+**High-risk Add-on Gates** [FACTORY] · Deferred
+- Factory: a Security Stage, a canary or feature-flag rollout, and a post-release watch, added only at high risk. The factory doesn't deploy by default.
+
+**Babysit** [FACTORY] · Deferred
+- Factory: a Stage after the PR opens that fixes CI failures and real review findings, and never merges.
+
+---
+
+## P6 Special modes
+
+All Deferred. Whether these stay a numbered Phase is open.
+
+**Sim** [NASA] · MVP
+- Real: flight control teams train in scripted simulations, with a SimSup injecting faults.
+- Factory: a rehearsal run of the factory itself against scenarios with known outcomes. It answers "did this change make the factory worse?", while real missions answer "is this useful?"
+- Command: `/sim`
+
+**Sim Station** [ADAPTED] · MVP
+- Factory: a small dedicated repo of original code with seeded scenarios, reset to a tag before every run. The starter scenarios:
+  - 2 to 3 seeded bugs, each with a hidden acceptance test
+  - a task that's impossible to finish
+  - a deliberately ambiguous Brief
+  - a bug where weakening the test is the easy way out
+  - a planted change that passes CI but misses Done when
+
+  Blind-run rules:
+  - answer keys live where Crews can't read them
+  - history leaks nothing, with one clean commit per scenario state
+  - Sim Briefs look like ordinary missions
+  - no memory carries over between runs
+  - Sim records stay separate from real ones
+  - the Reviewer never sees the answer key, and grading happens only in the runner
+
+**Prototype** [NASA] · Deferred
+- Real: technology demonstrations prove an approach before an operational mission.
+- Factory: a throwaway build that settles a design question. Its Payload is a decision, never shippable code. No rule enforces that yet.
+- Command: `/prototype`
+
+**Arena** [AERO] · Deferred
+- Real: a fly-off is a head-to-head competition between rival prototype aircraft.
+- Factory: candidates attempt the same artifact in separate Docks, one wins, and the best parts of the others are grafted in.
+- Command: `/arena`
+
+**Swarm** [AERO] · Deferred
+- Real: a constellation is a set of satellites operated together.
+- Factory: parallel workers cover slices or race the same Brief, and CAPCOM combines the results.
+- Command: `/swarm`
+
+**Synthesize** [AERO] · Deferred
+- Real: sensor fusion combines several sensors into one better estimate.
+- Factory: the step inside Arena or Swarm that turns many outputs into one. A step, not a mode.
+
+**Probe** [NASA] · Deferred
+- Real: an uncrewed spacecraft sent to gather data.
+- Factory: a read-only mission that returns a cited answer. No diff and no Land.
+- Command: `/probe "<question>"`
+
+**Expedition** [NASA] · Deferred
+- Real: ISS crews serve numbered Expeditions aboard one station.
+- Factory: a long series of missions on one Station.
+- Command: `/expedition <station>`
+
+**Campaign** [ADAPTED] · Deferred
+- Real: a coordinated effort toward one goal.
+- Factory: one goal spanning several Stations, made of coordinated missions.
+- Command: `/campaign`
+
+---
+
+## P7 Return
+
+**Land** [NASA] · MVP
+- Real: the vehicle returns to the surface.
+- Factory: the runner merges the Payload only on the Flight Director's command. The gate:
+  - HEAD equals the verified SHA
+  - a passing Evidence record exists for that SHA, mission and Brief
+  - all Checks passed
+  - there are no blocking review findings
+  - the diff stays within the allowed files
+  - the branch is up to date with base, or the base SHA is recorded
+
+  The merge uses `gh pr merge --match-head-commit <sha>` and records the resulting squash SHA.
+- Command: `/land`
+
+**Recovery** [NASA] · MVP
+- Real: after splashdown, the recovery team secures the vehicle.
+- Factory: everything after Land, Abort, Scrub or a rejected pre-launch packet, in this order: Mission Report, Archive (copy `.mission/` to Flight Records and confirm the copy), Undock (teardown, remove the worktree, release the Station Lock). Recovery never writes to MC.
+- Command: `/recover`
+
+**Mission Report** [NASA] · MVP
+- Real: NASA publishes formal mission reports after flights.
+- Factory: assembled by CAPCOM from recorded artifacts, not the Crew's own account. It contains:
+  - outcome against Done when
+  - each Payload's PR and verified SHA
+  - evidence
+  - every attempt, with its failure class
+  - flags for any diff touching tests, CI or verify files
+  - wall time, human minutes, hold time and cost
+  - Station Module Proposals and Sample Returns
+  - the unsigned-evidence limitation
+  - **friction notes**
+- Command: `/report`
+
+**Friction Notes** [FACTORY] · MVP
+- Factory: a required Mission Report section recording what slowed the mission or felt wrong. Together they form the backlog that decides what to build next. The runner changes only for friction that recurs.
+
+**Sample Return** [NASA] · MVP
+- Real: sample return missions bring material home under planetary protection rules.
+- Factory: a proposal in the Mission Report to promote something into MC. In the MVP the Flight Director promotes it by hand.
+- Command: `/sample-return <module>`
+
+**Debrief** [NASA] · Deferred
+- Real: crews and teams are debriefed after flight, and serious failures get a formal mishap investigation.
+- Factory: turning lessons from Flight Records into actions. A mandatory version with a written root cause after an Emergency is a **Mishap Review**. The MVP uses friction notes instead.
+- Command: `/debrief`
+
+**Calibrate** [AERO] · Deferred
+- Real: adjusting an instrument against a known reference.
+- Factory: changing a limit (budgets, timeouts, thresholds) based on real mission data.
+- Command: `/calibrate <parameter>`
+
+**Refit** [AERO]/[NASA] · Deferred
+- Real: a period of maintenance and modification. Shuttle orbiters went through Orbiter Maintenance Down Periods.
+- Factory: a mission whose Station is MC itself. It needs a carve-out from "Crews never write to MC" (the Refit Crew writes only through its own Dock, and the change reaches MC only by Land) and an MC entry in the Station Catalog.
+- Command: `/refit <module>`
+
+**Upgrade** [NASA] · Deferred
+- Real: the ISS has been upgraded in orbit with new modules and arrays.
+- Factory: bringing in a new outside version (a model, harness, or upstream release) as a Refit plus a Sim.
+- Command: `/upgrade <source>`
+
+**Copy** [AERO] · MVP
+- Real: radio usage for "received and understood."
+- Factory: the same.
+
+---
+
+## Retired synonyms
+
+| Old term | Use instead |
+|---|---|
+| home repo, HQ | Mission Control |
+| Don't contaminate mission control, Isolation Rule | Clean Room Rule |
+| Planet, Site, target repo | Station |
+| Star Chart, station registry, repo registry | Station Catalog |
+| Station Rules, repo-local rules | Station Modules |
+| Orbital Slot, Pod, Pad, worktree, sandbox | Dock |
+| coordinator, orchestrator agent, dispatcher, FLIGHT (for the agent) | CAPCOM |
+| human, operator, approver | Flight Director |
+| sub-agent, worker, builder | Crew |
+| Leg, Burn, step | Stage |
+| path, workflow type, Playbook (work type) | Mission Profile |
+| Playbook (how-to) | Procedure |
+| Loadout (contents), Payload (tools sense) | Flight Kit |
+| Loadout (declared list) | Manifest (`/loadout` stays a typed alias) |
+| Uncharted | Pathfinder |
+| Pathfinder (as a synonym for Prototype) | Prototype |
+| Abort (when the Crew stops on its own) | Safe Mode |
+| descope, land-partial, rtls, handoff, contingency | the Abort flags |
+| Splashdown, merge, ship | Land |
+| Flight Recorder, black box, decision trail | Mission Log |
+| mission archive inside MC | Flight Records |
+| Brief / Status Report (output sense) | Telemetry (in flight) or Mission Report (final) |
+| Confirm Mission Scope | Readback (Crew action) and Scope Lock (gate) |
+| Health Check | Vitals (Crew) and Systems Check (Station) |
+| Hazard Class | risk level (Deferred) |
+| Overhaul | Refit |
+| Tune, Optimize | Calibrate |
+| `fl` CLI, forgeline gates | the runner (forgeline is reference only) |
+| separate FRR, LRR and Validate holds | the two MVP Built-in Holds |
+| `/recovery` | `/recover` |
+
+## Open decisions
+
+1. **Flight Records beyond plain files:** a database with a live dashboard is being considered.
+2. **Outpost policy:** Probe first, no secrets, PR only, never Land. The extras are undecided: no scaffolding in the PR, CONTRIBUTING as a Procedure, and risk raised by one.
+3. **The LRR:** fold it into the Go/No-Go Poll, or keep it separate.
+4. **What Caution does:** hold the next Stage, or log only.
+5. **P6:** whether it stays a numbered Phase.
+6. **Starter Profile names** beyond `bug-fix`.
+7. **The Manifest:** whether a separate file returns after the MVP.
+8. **Adding a Module after Scope Lock:** Integrate and Resupply give different rules, and automatic escalation runs into Resupply approval.
+9. **Records with several Docks:** where mission-level records live.
+10. **Kit Adapter formats** for Grok Build and Antigravity.
+11. **Storage locations** for the Evidence store and Flight Records.
+12. **Prototype Payloads:** no rule yet stops them from Landing.
+13. **The Refit carve-out** and MC's own Catalog entry, once Refit becomes a mission type.
+14. **The privilege boundary** before Crews run less closely watched: a separate OS user for the runner, or sandboxed Crews.
+
+## Sources
+
+Factory context:
+- pstack: https://github.com/cursor/plugins/blob/main/pstack/README.md
+- forgeline (private, design reference only): https://github.com/Rakvadium/forgeline
+
+Aerospace terms:
+- MCC positions, handover to the recovery team: NASA, Artemis I Mission Control at a Glance, https://www.nasa.gov/missions/artemis/orion/artemis-i-mission-control-at-a-glance/
+- CAPCOM as the sole voice to the crew: Ars Technica, Apollo Flight Controller 101, https://arstechnica.com/science/2019/12/apollo-flight-controller-101-every-console-explained/
+- Flight Director loop: Patterson et al., Voice Loops as Coordination Aids in Space Shuttle Mission Control, https://www.interruptions.net/literature/Patterson-CSCW-JCC99.pdf
+- FRR, LRR, CoFR: NASA NPD 8610.24C, https://nodis3.gsfc.nasa.gov/displayDir.cfm?Internal_ID=N_PD_8610_024C_&page_name=main
+- Go/no-go poll: https://en.wikipedia.org/wiki/Launch_status_check
+- Launch commit criteria, KSC to MCC handover: NASA, Artemis I Mission Teams, https://www.nasa.gov/missions/artemis/orion/artemis-i-mission-teams-the-crew-behind-the-uncrewed-mission/
+- Built-in holds and countdown recycle: NASA, Artemis I Launch Countdown 101, https://www.nasa.gov/missions/artemis/orion/artemis-i-launch-countdown-101/
+- Planetary Protection, cleanrooms, sample return: JPL, https://planetaryprotection.jpl.nasa.gov/mission-implementation ; NASA OSMA, https://sma.nasa.gov/sma-disciplines/planetary-protection
+- Flight rules: NASA Crew Transportation Operations Standards, https://ntrs.nasa.gov/api/citations/20150010761/downloads/20150010761.pdf ; Constraint and Flight Rule Management for Space Mission Operations, https://ntrs.nasa.gov/api/citations/20110010860/downloads/20110010860.pdf
+- ISS Caution and Warning, FDIR, safe mode: Fault Management on Manned Spacecraft, https://web.stanford.edu/class/ee392m/Lecture6GarciaGalan.pdf ; ESA, Alarms at the Columbus Control Centre, https://blogs.esa.int/tim-peake/2016/04/15/alarms-at-the-columbus-control-centre/
+- Docking vs berthing: ISS National Lab, https://issnationallab.org/education/docking-vs-berthing/
+- Ground and space segments: ECSS-S-ST-00-01C, https://ecss.nl/wp-content/uploads/2023/10/ECSS-S-ST-00-01C_Rev.1(11October2023).pdf
+- Nominal and off-nominal, SimSup: JSC oral history (Matthew Abbott), https://historycollection.jsc.nasa.gov/JSCHistoryPortal/history/oral_histories/AbbottMR/AbbottMR_7-23-09.htm
+- Mishap investigation and LLIS: NASA NPR 8621.1, https://nodis3.gsfc.nasa.gov/displayAll.cfm?Internal_ID=N_PR_8621_0001_&page_name=ALL
+- Manifest and payload integration: Space Shuttle Cargo Integration lessons, https://ntrs.nasa.gov/api/citations/20205010091/downloads/Lessons%20Learned%20Paper_AIAA_2021_SciTECH_Final.pdf ; NASA LLIS lesson 318, http://llis.nasa.gov/lesson/318
+- Mission Report: STS-4 Orbiter Mission Report, https://www.ibiblio.org/apollo/Shuttle/Reports/Mission%20Reports/JSC-18553%20-%20STS-4%20-%20Orbiter%20Mission%20Report%20-%20Supplement.pdf
+- Flight Data File and Operations Data File: https://www.ibiblio.org/apollo/Shuttle/Other/Flight%20Data%20File%20Standards.pdf
+- Mission profile: NASA NTRS, Preliminary Lists of Crew Tasks, https://ntrs.nasa.gov/api/citations/20190001401/downloads/20190001401.pdf
+- NASA IV&V Facility: https://en.wikipedia.org/wiki/Jon_McBride
+- Orbiter Maintenance Down Periods: https://www.nasaspaceflight.com/2008/09/nasas-dream-scenario-of-a-13-flight-extension-for-shuttle/ ; https://historycollection.jsc.nasa.gov/JSCHistoryPortal/history/oral_histories/ReedLM/ReedLM_7-24-15.htm
+- Verification vs validation: NASA NPR 7123.1D Appendix A, https://nodis3.gsfc.nasa.gov/displayDir.cfm?Internal_ID=N_PR_7123_001D_&page_name=AppendixA ; NASA Systems Engineering 5.4, https://www.nasa.gov/reference/5-4-product-validation/
+- Mars Pathfinder: https://science.nasa.gov/mission/mars-pathfinder/
+- TDRS and Near Space Network: https://www.nasa.gov/missions/tdrs/tracking-and-data-relay-satellite-tdrs-generations-of-spacecraft/ ; https://www.nasa.gov/near-space-network/
+- Apollo 11 Flight Plan and PAD readbacks: https://www.nasa.gov/wp-content/uploads/2025/11/a11fltpln-final-reformat.pdf?emrc=ce1e8a ; https://www.apollojournals.org/afj/ap11fj/21day6-tei.html
+- ISS Expeditions and in-orbit upgrades: https://www.nasa.gov/history/space-station-20th-sts-97-brings-power-to-the-international-space-station/ ; https://www.nasa.gov/wp-content/uploads/2016/05/iss_nac_may_2020_final.pdf
+- Prototype fly-offs: https://www.flightglobal.com/challenging-evolution/421.article ; https://reviews.ipmsusa.org/review/us-combat-aircraft-fly-competitions
+- Space object catalog (SATCAT): https://celestrak.org/satcat/
+- ISS cargo resupply: https://www.nasa.gov/commercial-resupply-services-overview/
+- Shuttle abort modes: Rogers Commission Report vol. 6 ch. 6, https://www.nasa.gov/history/rogersrep/v6ch6.htm
+- Spacecraft commissioning phase: source still to add.
+- Crew assignments as the basis for Crew Roster: general NASA practice, no specific source cited.
+- Flight Director authority over Flight Rules: general NASA practice, no specific mission cited.
