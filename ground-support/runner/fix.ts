@@ -8,6 +8,8 @@ import {
   isAncestor,
   probe,
   recordAttempt,
+  safeModeReason,
+  settleSuspects,
   type Tree,
   testFiles,
   verdictOf,
@@ -26,6 +28,7 @@ export type FixRequest = {
   readonly dockPath: string;
   readonly env: Readonly<Record<string, string>>;
   readonly scratchRoot: string;
+  readonly retryBudget: number;
 };
 
 export async function fix(request: FixRequest): Promise<FixAttempt> {
@@ -33,7 +36,12 @@ export async function fix(request: FixRequest): Promise<FixAttempt> {
   const head = git(dockPath, ["rev-parse", "HEAD"]);
   const attempt = { gate: "fix" as const, missionId: request.missionId, scopeLockId: lock.id, head };
   const refuse = (reasons: string[]): FixAttempt =>
-    recordAttempt(request.recordsDir, { ...attempt, verdict: "refused" as const, reasons, steps: [] });
+    recordAttempt(request.recordsDir, { ...attempt, verdict: "refused" as const, reasons, steps: [], charged: false, flakes: [] });
+
+  const exhausted = safeModeReason(request.recordsDir, request.retryBudget);
+  if (exhausted !== undefined) {
+    return recordAttempt(request.recordsDir, { ...attempt, verdict: "safe-mode" as const, reasons: [exhausted], steps: [], charged: false, flakes: [] });
+  }
 
   const reproduced = acceptedReproduce(request.recordsDir, lock.id);
   if (reproduced === undefined) {
@@ -94,7 +102,7 @@ export async function fix(request: FixRequest): Promise<FixAttempt> {
 
   let evidencePath: string | undefined;
   if (verdictOf(run) === "accepted") {
-    const outcome = await verify({
+    const verifyHead = () => verify({
       missionId: request.missionId,
       scopeLockId: lock.id,
       briefDigest: lock.briefDigest,
@@ -107,14 +115,30 @@ export async function fix(request: FixRequest): Promise<FixAttempt> {
       scratchRoot: request.scratchRoot,
       evidenceRoot: request.evidenceRoot,
     });
-    evidencePath = outcome.evidencePath;
+    const tampered = (outcome: Awaited<ReturnType<typeof verifyHead>>) => outcome.evidence.steps.some((step) => step.checkoutChanged !== undefined);
+    let outcome = await verifyHead();
     run.steps.push({ name: "full Verify at HEAD", outcome: outcome.evidence.verdict, expected: "passed" });
-    if (outcome.evidence.verdict !== "passed") {
-      const infrastructure = outcome.evidence.steps.some(
-        (step) => step.result.outcome === "timed-out" || step.result.outcome === "not-started",
-      );
-      (infrastructure ? run.infrastructure : run.refusals).push(`full Verify at HEAD failed; evidence: ${outcome.evidencePath}`);
+    if (outcome.evidence.verdict !== "passed" && !tampered(outcome)) {
+      outcome = await verifyHead();
+      run.steps.push({ name: "full Verify at HEAD (rerun)", outcome: outcome.evidence.verdict, expected: "passed" });
+      if (outcome.evidence.verdict === "passed") {
+        run.flakes.push("full Verify at HEAD");
+      }
     }
+    evidencePath = outcome.evidencePath;
+    if (outcome.evidence.verdict !== "passed") {
+      const failedSetup = outcome.evidence.steps.some((step) => step.phase === "setup" && step.result.outcome !== "passed");
+      const stalled = outcome.evidence.steps.some((step) => step.result.outcome === "timed-out" || step.result.outcome === "not-started");
+      const failing = new Set(outcome.evidence.steps.filter((step) => step.result.outcome === "failed").map((step) => step.result.name));
+      if (tampered(outcome)) {
+        run.refusals.push(`a check changed the checkout during the full Verify at HEAD; evidence: ${outcome.evidencePath}`);
+      } else if (failedSetup || stalled) {
+        run.infrastructure.push(`the full Verify at HEAD hit a setup error or timeout; evidence: ${outcome.evidencePath}`);
+      } else {
+        run.suspects.push(...station.checks.filter((check) => failing.has(check.name)));
+      }
+    }
+    await settleSuspects(run, station, request.scratchRoot, `${request.missionId}-fix-base`, lock.baseSha, request.env, `; evidence: ${evidencePath}`);
   }
 
   const verdict = verdictOf(run);
@@ -125,6 +149,8 @@ export async function fix(request: FixRequest): Promise<FixAttempt> {
     verdict,
     reasons: [...run.refusals, ...run.holds, ...run.infrastructure],
     steps: run.steps,
+    charged: verdict === "refused",
+    flakes: run.flakes,
     ...(record === undefined ? {} : { record }),
   });
 }

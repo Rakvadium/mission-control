@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { CatalogCheck, Station } from "./catalog.ts";
-import { changedPaths, git } from "./git.ts";
+import { changedPaths, git, removeWorktree } from "./git.ts";
 import { matchesAny } from "./glob.ts";
 import { runCheck } from "./run-check.ts";
 import { type CaseMode, type CaseOutcome, runCase } from "./test-case.ts";
@@ -27,7 +27,7 @@ export type FixRecord = {
 
 export type GateStep = { readonly name: string; readonly outcome: string; readonly expected: string };
 
-export type Verdict = "accepted" | "refused" | "hold" | "infrastructure";
+export type Verdict = "accepted" | "refused" | "hold" | "infrastructure" | "safe-mode";
 
 type AttemptBase = {
   readonly missionId: string;
@@ -37,6 +37,8 @@ type AttemptBase = {
   readonly verdict: Verdict;
   readonly reasons: readonly string[];
   readonly steps: readonly GateStep[];
+  readonly charged: boolean;
+  readonly flakes: readonly string[];
 };
 
 export type GateAttempt =
@@ -156,6 +158,8 @@ export function probe(env: Readonly<Record<string, string>>) {
   const refusals: string[] = [];
   const holds: string[] = [];
   const infrastructure: string[] = [];
+  const flakes: string[] = [];
+  const suspects: CatalogCheck[] = [];
 
   const untouched = (tree: Tree, name: string): boolean => {
     const moved = git(tree.checkout, ["rev-parse", "HEAD"]) !== tree.sha;
@@ -172,6 +176,8 @@ export function probe(env: Readonly<Record<string, string>>) {
     refusals,
     holds,
     infrastructure,
+    flakes,
+    suspects,
     async setup(tree: Tree, setup: readonly Step[]): Promise<boolean> {
       for (const step of setup) {
         const result = await runCheck({ ...step, cwd: tree.checkout, env });
@@ -196,10 +202,19 @@ export function probe(env: Readonly<Record<string, string>>) {
       onMismatch: "refuse" | "hold" = "refuse",
     ): Promise<boolean> {
       const label = mode === "only" ? `${target.name} (only)` : `${check.name} without ${target.name}`;
-      const { outcome } = await runCase({ check, mode, file: target.file, name: target.name, cwd: tree.checkout, env });
-      steps.push({ name: label, outcome, expected });
-      if (!untouched(tree, label)) {
-        return false;
+      let outcome: CaseOutcome = "setup-error";
+      for (const pass of [1, 2]) {
+        outcome = (await runCase({ check, mode, file: target.file, name: target.name, cwd: tree.checkout, env })).outcome;
+        steps.push({ name: pass === 1 ? label : `${label} (rerun)`, outcome, expected });
+        if (!untouched(tree, label)) {
+          return false;
+        }
+        if (outcome === expected || outcome === "setup-error") {
+          if (pass === 2 && outcome === expected) {
+            flakes.push(label);
+          }
+          break;
+        }
       }
       if (outcome === "setup-error") {
         infrastructure.push(`${label} hit a setup error`);
@@ -209,17 +224,81 @@ export function probe(env: Readonly<Record<string, string>>) {
       return true;
     },
     async check(tree: Tree, check: CatalogCheck): Promise<boolean> {
-      const result = await runCheck({ ...check, cwd: tree.checkout, env });
-      steps.push({ name: check.name, outcome: result.outcome, expected: "passed" });
-      if (!untouched(tree, check.name)) {
-        return false;
+      let outcome = "not-started";
+      for (const pass of [1, 2]) {
+        outcome = (await runCheck({ ...check, cwd: tree.checkout, env })).outcome;
+        steps.push({ name: pass === 1 ? check.name : `${check.name} (rerun)`, outcome, expected: "passed" });
+        if (!untouched(tree, check.name)) {
+          return false;
+        }
+        if (outcome !== "failed") {
+          if (pass === 2 && outcome === "passed") {
+            flakes.push(check.name);
+          }
+          break;
+        }
       }
-      if (result.outcome === "timed-out" || result.outcome === "not-started") {
-        infrastructure.push(`${check.name} ${result.outcome}`);
-      } else if (result.outcome !== "passed") {
-        refusals.push(`${check.name} must pass, but it failed`);
+      if (outcome === "timed-out" || outcome === "not-started") {
+        infrastructure.push(`${check.name} ${outcome}`);
+      } else if (outcome === "failed") {
+        suspects.push(check);
       }
       return true;
     },
   };
+}
+
+export async function settleSuspects(
+  run: Probe,
+  station: Station,
+  scratchRoot: string,
+  label: string,
+  baseSha: string,
+  env: Readonly<Record<string, string>>,
+  evidence = "",
+): Promise<void> {
+  if (run.suspects.length === 0) {
+    return;
+  }
+  const tree = buildTree(station, scratchRoot, label, baseSha, { dir: station.path, sha: baseSha }, []);
+  try {
+    const base = probe(env);
+    if (!(await base.setup(tree, station.setup))) {
+      run.infrastructure.push(`couldn't set up the base to compare ${run.suspects.map((check) => check.name).join(", ")}`);
+      return;
+    }
+    for (const check of run.suspects) {
+      const outcome = (await runCheck({ ...check, cwd: tree.checkout, env })).outcome;
+      run.steps.push({ name: `${check.name} on the base`, outcome, expected: "passed" });
+      if (outcome === "passed") {
+        run.refusals.push(`${check.name} must pass, but it failed twice, and it passes on the base${evidence}`);
+      } else if (outcome === "failed") {
+        run.holds.push(`${check.name} also fails on the base, so the Station is broken there: a base failure for the Flight Director${evidence}`);
+      } else {
+        run.infrastructure.push(`${check.name} ${outcome} on the base`);
+      }
+    }
+  } finally {
+    removeWorktree(station.path, tree.checkout);
+  }
+}
+
+export function safeModeReason(recordsDir: string, retryBudget: number): string | undefined {
+  const attempts = gateAttempts(recordsDir).filter((attempt) => attempt.verdict !== "safe-mode");
+  const charged = attempts.filter((attempt) => attempt.charged);
+  if (charged.length >= retryBudget) {
+    return `the mission has used its retry budget: ${charged.length} real failures of ${retryBudget}`;
+  }
+  if (attempts.length >= retryBudget * 3) {
+    return `the mission has made ${attempts.length} gate attempts, the ceiling of ${retryBudget * 3}`;
+  }
+  const [previous, last] = attempts.slice(-2);
+  if (previous?.charged === true && last?.charged === true && sameReasons(previous, last)) {
+    return "the same real failure happened twice in a row";
+  }
+  return undefined;
+}
+
+function sameReasons(a: GateAttempt, b: GateAttempt): boolean {
+  return a.gate === b.gate && JSON.stringify(a.reasons) === JSON.stringify(b.reasons);
 }

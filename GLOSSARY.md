@@ -319,7 +319,7 @@ The core principle: **scripts enforce, agents propose.** Agents draft, build and
 **Recycle** [NASA] · MVP
 - Real: a countdown can be recycled to an earlier point, and the count resumes.
 - Factory: a real failure sends the work back to the Profile's named Stage, carrying the failed output and every earlier attempt. The MVP rules:
-  - budgets: 3 real Verify failures and 5 retries per mission
+  - budgets: 3 charged real failures and 9 gate attempts of any kind per mission, set in the Profile
   - the same failure twice in a row goes straight to Safe Mode
   - at most 2 review rounds, after which disagreements go to the Flight Director at Validate
   - no recycling past an irreversible Stage
@@ -373,7 +373,7 @@ The core principle: **scripts enforce, agents propose.** Agents draft, build and
   - **Flake:** passes on one rerun on the same code. Logged as an Advisory, no retry used.
   - **Base failure:** also fails on the base SHA. Hold for the Flight Director, no retry used.
   - **Real failure:** fails on the Crew's code but passes on base. Counts against the budget and Recycles.
-  - **Infrastructure failure:** timeouts, network errors, rate limits or harness crashes. Rerun up to 2 times without code changes, then Safe Mode labeled as infrastructure.
+  - **Infrastructure failure:** timeouts, network errors, rate limits or harness crashes. Not charged. Rerun without code changes; one that persists reaches the attempt ceiling, then Safe Mode.
 
   The Crew only ever sees real failures.
 

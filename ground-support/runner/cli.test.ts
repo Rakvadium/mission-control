@@ -57,6 +57,7 @@ function harness(): Harness {
     env: process.env,
     forge: () => forge,
     crewHarness: "claude-code",
+    profile: { name: "bug-fix", retryBudget: 3 },
     print: (line) => void output.push(line),
   };
   return {
@@ -203,6 +204,20 @@ test("mc reproduce refuses without a Scope Lock, and exits 3 when the result is 
   h.output.length = 0;
   assert.equal(await h.run("reproduce", "m-1", ...target), 3, h.output.join("\n"));
   assert.match(h.output.join("\n"), /Reproduce infrastructure/);
+});
+
+test("mc reproduce exits 5 in Safe Mode after the same real failure twice in a row", async () => {
+  const h = harness();
+  assert.equal(await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md")), 0, h.output.join("\n"));
+  assert.equal(await h.run("approve", "m-1", "--allow", "**"), 0, h.output.join("\n"));
+  commit(h.dockPath, "tests/page.test.txt", "a different test");
+  const target = ["--check", "fixed", "--file", "tests/page.test.txt", "--name", "keeps the page"];
+  assert.equal(await h.run("reproduce", "m-1", ...target), 1, h.output.join("\n"));
+  assert.equal(await h.run("reproduce", "m-1", ...target), 1, h.output.join("\n"));
+
+  h.output.length = 0;
+  assert.equal(await h.run("reproduce", "m-1", ...target), 5, h.output.join("\n"));
+  assert.match(h.output.join("\n"), /Reproduce safe-mode/);
 });
 
 test("pushing again reuses the mission's PR, and land before any push is refused", async () => {

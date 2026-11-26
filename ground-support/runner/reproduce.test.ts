@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { acceptedReproduce, gateAttempts } from "./gate.ts";
@@ -74,20 +75,37 @@ test("a name that doesn't match exactly one test is refused, not counted as a fa
   assert.match(attempt.reasons.join(), /but it was no-match/);
 });
 
-test("other failures in the owning check, or in any other check, are refused", async () => {
+test("other failures in the owning check, or a test file that breaks another check, are refused and charged", async () => {
   const inSuite = setUp({ "src/other-broken.txt": "x" });
   const lockA = inSuite.approve();
   commit(inSuite.dock.path, "tests/bug.test.txt", `test: ${NAME}`);
   const suiteAttempt = await inSuite.run(lockA);
   assert.equal(suiteAttempt.verdict, "refused");
+  assert.equal(suiteAttempt.charged, true);
   assert.match(suiteAttempt.reasons.join(), /rest of tests must pass, but it was failed/);
 
-  const elsewhere = setUp({ "src/lint-broken.txt": "x" });
+  const elsewhere = setUp();
   const lockB = elsewhere.approve();
+  mkdirSync(join(elsewhere.dock.path, "tests"));
+  writeFileSync(join(elsewhere.dock.path, "tests", "lint-broken.test.txt"), "x");
+  sh(elsewhere.dock.path, "add", "tests/lint-broken.test.txt");
   commit(elsewhere.dock.path, "tests/bug.test.txt", `test: ${NAME}`);
   const lintAttempt = await elsewhere.run(lockB);
   assert.equal(lintAttempt.verdict, "refused");
-  assert.match(lintAttempt.reasons.join(), /lint must pass, but it failed/);
+  assert.equal(lintAttempt.charged, true);
+  assert.match(lintAttempt.reasons.join(), /lint must pass, but it failed twice, and it passes on the base/);
+});
+
+test("a check that also fails on the base is a base failure, held for the Flight Director and not charged", async () => {
+  const s = setUp({ "src/lint-broken.txt": "x" });
+  const lock = s.approve();
+  commit(s.dock.path, "tests/bug.test.txt", `test: ${NAME}`);
+
+  const attempt = await s.run(lock);
+
+  assert.equal(attempt.verdict, "hold");
+  assert.equal(attempt.charged, false);
+  assert.match(attempt.reasons.join(), /lint also fails on the base/);
 });
 
 test("a setup error, or another check timing out, is infrastructure, not a refusal or an acceptance", async () => {
@@ -201,4 +219,18 @@ test("every attempt is recorded, whatever its verdict", async () => {
   await s.run(s.approve(["src/**"]));
   await s.run(s.approve());
   assert.deepEqual(gateAttempts(s.recordsDir).map((attempt) => attempt.verdict), ["refused", "accepted"]);
+});
+
+test("a check that fails once and passes on its rerun is a flake: accepted, recorded and not charged", async () => {
+  const counter = join(mkdtempSync(join(tmpdir(), "flaky-")), "runs");
+  const script = `const fs = require("fs"); const p = ${JSON.stringify(counter)}; const n = fs.existsSync(p) ? Number(fs.readFileSync(p, "utf8")) + 1 : 1; fs.writeFileSync(p, String(n)); process.exit(n === 1 ? 1 : 0);`;
+  const s = setUp({}, { checks: [{ name: "flaky", ...node(script) }] });
+  const lock = s.approve();
+  commit(s.dock.path, "tests/bug.test.txt", `test: ${NAME}`);
+
+  const attempt = await s.run(lock);
+
+  assert.equal(attempt.verdict, "accepted", attempt.reasons.join("; "));
+  assert.deepEqual(attempt.flakes, ["flaky"]);
+  assert.equal(attempt.charged, false);
 });

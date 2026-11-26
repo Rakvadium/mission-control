@@ -19,14 +19,20 @@ export type CatalogCheck = Step & { readonly cases?: Argv };
 
 const DEFAULT_OUTPUT_CAP = 1024 * 1024;
 
+export type Profile = { readonly name: string; readonly retryBudget: number };
+
+export function readProfile(profilesDir: string, name: string): Profile {
+  const file = join(profilesDir, `${name}.md`);
+  const budget = jsonBlock(file).retryBudget;
+  return {
+    name,
+    retryBudget: typeof budget === "number" && Number.isInteger(budget) && budget > 0 ? budget : fail(file, "retryBudget"),
+  };
+}
+
 export function readStation(catalogDir: string, name: string): Station {
   const file = join(catalogDir, `${name}.md`);
-  const text = readFileSync(file, "utf8").replace(/\r\n/g, "\n");
-  const block = /```json\n([\s\S]*?)\n```/.exec(text)?.[1];
-  if (block === undefined) {
-    throw new Error(`${file} has no json block for the runner`);
-  }
-  const raw = JSON.parse(block) as Record<string, unknown>;
+  const raw = jsonBlock(file);
   return {
     name,
     repository: text_(raw, "repository", file),
@@ -37,6 +43,15 @@ export function readStation(catalogDir: string, name: string): Station {
     setup: list(raw, "setup", file).map((value) => step(value, file)),
     checks: list(raw, "checks", file).map((value) => catalogCheck(value, file)),
   };
+}
+
+function jsonBlock(file: string): Record<string, unknown> {
+  const text = readFileSync(file, "utf8").replace(/\r\n/g, "\n");
+  const block = /```json\n([\s\S]*?)\n```/.exec(text)?.[1];
+  if (block === undefined) {
+    throw new Error(`${file} has no json block for the runner`);
+  }
+  return JSON.parse(block) as Record<string, unknown>;
 }
 
 function catalogCheck(value: unknown, file: string): CatalogCheck {

@@ -8,6 +8,8 @@ import {
   recordAttempt,
   type ReproduceAttempt,
   type ReproduceRecord,
+  safeModeReason,
+  settleSuspects,
   type TestTarget,
   testFiles,
   verdictOf,
@@ -25,6 +27,7 @@ export type ReproduceRequest = {
   readonly target: TestTarget;
   readonly env: Readonly<Record<string, string>>;
   readonly scratchRoot: string;
+  readonly retryBudget: number;
 };
 
 export async function reproduce(request: ReproduceRequest): Promise<ReproduceAttempt> {
@@ -32,8 +35,12 @@ export async function reproduce(request: ReproduceRequest): Promise<ReproduceAtt
   const head = git(dockPath, ["rev-parse", "HEAD"]);
   const attempt = { gate: "reproduce" as const, missionId: request.missionId, scopeLockId: lock.id, head };
   const refuse = (reasons: string[]): ReproduceAttempt =>
-    recordAttempt(request.recordsDir, { ...attempt, verdict: "refused" as const, reasons, steps: [] });
+    recordAttempt(request.recordsDir, { ...attempt, verdict: "refused" as const, reasons, steps: [], charged: false, flakes: [] });
 
+  const exhausted = safeModeReason(request.recordsDir, request.retryBudget);
+  if (exhausted !== undefined) {
+    return recordAttempt(request.recordsDir, { ...attempt, verdict: "safe-mode" as const, reasons: [exhausted], steps: [], charged: false, flakes: [] });
+  }
   if (acceptedReproduce(request.recordsDir, lock.id) !== undefined) {
     return refuse([`Scope Lock ${lock.id} already has an accepted Reproduce; only a new mc approve clears it`]);
   }
@@ -74,6 +81,7 @@ export async function reproduce(request: ReproduceRequest): Promise<ReproduceAtt
   } finally {
     removeWorktree(station.path, tree.checkout);
   }
+  await settleSuspects(run, station, request.scratchRoot, `${request.missionId}-reproduce-base`, lock.baseSha, request.env);
   const verdict = verdictOf(run);
   const record: ReproduceRecord = {
     ...target,
@@ -84,9 +92,11 @@ export async function reproduce(request: ReproduceRequest): Promise<ReproduceAtt
   };
   return recordAttempt(request.recordsDir, {
     ...attempt,
-    verdict: verdict as ReproduceAttempt["verdict"],
-    reasons: [...run.refusals, ...run.infrastructure],
+    verdict,
+    reasons: [...run.refusals, ...run.holds, ...run.infrastructure],
     steps: run.steps,
+    charged: verdict === "refused",
+    flakes: run.flakes,
     ...(verdict === "accepted" ? { record } : {}),
   });
 }

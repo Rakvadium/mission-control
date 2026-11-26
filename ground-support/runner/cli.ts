@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { readStation, type Station } from "./catalog.ts";
+import { type Profile, readStation, type Station } from "./catalog.ts";
 import { createDock, type Dock } from "./dock.ts";
 import { checkEnvironment } from "./environment.ts";
 import type { Forge } from "./forge.ts";
@@ -25,6 +25,7 @@ export type Context = {
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly forge: (station: Station) => Forge;
   readonly crewHarness: Harness;
+  readonly profile: Profile;
   readonly print: (line: string) => void;
 };
 
@@ -35,7 +36,7 @@ type MissionState = {
   readonly pullRequest?: number;
 };
 
-const EXIT_FOR = { accepted: 0, refused: 1, infrastructure: 3, hold: 4 } as const;
+const EXIT_FOR = { accepted: 0, refused: 1, infrastructure: 3, hold: 4, "safe-mode": 5 } as const;
 
 const USAGE = `usage:
   mc dock <station> <mission-id> --brief <file>
@@ -150,6 +151,7 @@ async function runReproduce(context: Context, missionId: string, target: TestTar
     target,
     env: checkEnvironment(context.env, station.env),
     scratchRoot: context.scratchRoot,
+    retryBudget: context.profile.retryBudget,
   });
   appendEntry(logPaths(context, state), missionId, "reproduce", { verdict: attempt.verdict, head: attempt.head, reasons: attempt.reasons });
   printAttempt(context, "Reproduce", attempt, lock.id);
@@ -169,6 +171,7 @@ async function runFix(context: Context, missionId: string): Promise<number> {
     dockPath: state.dock.path,
     env: checkEnvironment(context.env, station.env),
     scratchRoot: context.scratchRoot,
+    retryBudget: context.profile.retryBudget,
   });
   appendEntry(logPaths(context, state), missionId, "fix", { verdict: attempt.verdict, head: attempt.head, reasons: attempt.reasons });
   printAttempt(context, "Fix", attempt, lock.id);

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { acceptedFix } from "./gate.ts";
+import { acceptedFix, recordAttempt } from "./gate.ts";
 import { gateStation, NAME } from "./gate-fixture.ts";
 import { commit, sh } from "./test-station.ts";
 
@@ -96,7 +96,8 @@ test("a fix that breaks another check fails the full Verify and is refused, with
   const attempt = await s.runFix(s.lock);
 
   assert.equal(attempt.verdict, "refused");
-  const named = /full Verify at HEAD failed; evidence: (.+\.json)/.exec(attempt.reasons.join("\n"))?.[1];
+  assert.match(attempt.reasons.join(), /lint must pass, but it failed twice, and it passes on the base/);
+  const named = /evidence: (.+\.json)/.exec(attempt.reasons.join("\n"))?.[1];
   assert.ok(named !== undefined && existsSync(named), attempt.reasons.join("; "));
 });
 
@@ -119,4 +120,19 @@ test("a dirty Dock or a change outside the allowed files is refused before anyth
   assert.equal(scopedAttempt.verdict, "refused");
   assert.match(scopedAttempt.reasons.join(), /outside the allowed files: src\/extra\.txt/);
   assert.deepEqual(scopedAttempt.steps, []);
+});
+
+test("in Safe Mode the Fix gate refuses before running anything, and the refusal isn't charged", async () => {
+  const s = await reproduced();
+  const head = commit(s.dock.path, "src/fixed.txt", "fix");
+  const failed = { gate: "fix", missionId: "m-1", scopeLockId: s.lock.id, head, verdict: "refused", reasons: ["lint must pass"], steps: [], charged: true, flakes: [] } as const;
+  recordAttempt(s.recordsDir, failed);
+  recordAttempt(s.recordsDir, failed);
+
+  const attempt = await s.runFix(s.lock);
+
+  assert.equal(attempt.verdict, "safe-mode");
+  assert.equal(attempt.charged, false);
+  assert.deepEqual(attempt.steps, []);
+  assert.match(attempt.reasons.join(), /same real failure happened twice in a row/);
 });

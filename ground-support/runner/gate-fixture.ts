@@ -44,7 +44,7 @@ export function gateStation(seed: Record<string, string> = {}, extra: { setup?: 
     setup: extra.setup ?? [],
     checks: [
       { name: "tests", ...node(""), cases: [process.execPath, join(tools, "wrapper.cjs")] },
-      { name: "lint", ...node("process.exit(require('fs').existsSync('src/lint-broken.txt') ? 1 : 0)") },
+      { name: "lint", ...node("const fs = require('fs'); process.exit(fs.existsSync('src/lint-broken.txt') || fs.existsSync('tests/lint-broken.test.txt') ? 1 : 0)") },
       ...(extra.checks ?? []),
     ],
   };
@@ -52,7 +52,7 @@ export function gateStation(seed: Record<string, string> = {}, extra: { setup?: 
   const dock = createDock({ missionId: "m-1", station: "site", stationPath, baseBranch: "main", docksRoot });
   const evidenceRoot = join(root, "flight-records");
   const recordsDir = join(evidenceRoot, "m-1");
-  const common = { missionId: "m-1", recordsDir, station, dockPath: dock.path, env: checkEnvironment(process.env, []), scratchRoot: join(root, "scratch") };
+  const common = { missionId: "m-1", recordsDir, station, dockPath: dock.path, env: checkEnvironment(process.env, []), scratchRoot: join(root, "scratch"), retryBudget: 3 };
   const approve = (allowedFiles: string[] = ["**"], baseSha = sh(dock.path, "merge-base", "HEAD", "origin/main")) =>
     approveScope(recordsDir, { briefDigest: "sha256:b", baseSha, allowedFiles });
   const run = (lock: ScopeLock, target = { check: "tests", file: "tests/bug.test.txt", name: NAME }) => reproduce({ ...common, lock, target });

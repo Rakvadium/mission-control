@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { readProfile } from "./catalog.ts";
 import { main } from "./cli.ts";
 import { ghForge } from "./forge.ts";
 import { parseHarness } from "./kit.ts";
@@ -21,5 +22,6 @@ process.exitCode = await main(process.argv.slice(2), {
   env: process.env,
   forge: (station) => ghForge(station.repository, station.path, env),
   crewHarness: parseHarness(roster.crew.harness),
+  profile: readProfile(join(home, "profiles"), "bug-fix"),
   print: (line) => console.log(line),
 });

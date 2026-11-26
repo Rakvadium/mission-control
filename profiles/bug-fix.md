@@ -27,16 +27,22 @@ The runner classifies each failure before anything counts against a budget.
 1. **Flake:** the check passes when rerun on the same code. Logged as an Advisory, and no retry is used.
 2. **Base failure:** the check also fails on the base SHA. The mission goes into a Hold for the Flight Director, and no retry is used.
 3. **Real failure:** it fails on the Crew's code but passes on the base. It counts against the budget and recycles.
-4. **Infrastructure:** a timeout, network error, rate limit or harness crash. Rerun up to 2 times with no code changes, then Safe Mode, labeled as infrastructure.
+4. **Infrastructure:** a setup error, timeout, network error, rate limit or harness crash. Not charged. CAPCOM reruns the gate with no code changes, and an infrastructure failure that persists reaches the attempt ceiling, then Safe Mode.
 
 ## Budgets
 
 | Limit | Value |
 |---|---|
-| Real Verify failures | 3 |
-| Retries across the mission | 5 |
+| Real failures (charged) | 3, then Safe Mode |
+| Gate attempts of any kind | 9 (three times the budget), then Safe Mode |
+| The same real failure twice in a row | Safe Mode |
 | Review rounds | 2. Unresolved disagreements go to the Flight Director at Validate |
-| The same failure twice in a row | Safe Mode |
 | Wall-clock and cost per Stage, and the stall timeout | Not set yet |
 
-These values are starting points to tune as real missions come in.
+Only real failures are charged: a named test that ran with the wrong result, or a check that failed by exit code on the mission's code but passed on the base. A failure that passes when rerun once is a flake, logged and not charged. A check that also fails on the base is a base failure: a Hold for the Flight Director, not charged. Setup errors, timeouts and refusals before anything runs aren't charged either. These values are starting points to tune as real missions come in.
+
+The runner reads this block:
+
+```json
+{ "retryBudget": 3 }
+```

@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { readStation } from "./catalog.ts";
+import { readProfile, readStation } from "./catalog.ts";
 
 const valid = {
   repository: "o/s",
@@ -46,5 +46,12 @@ test("an entry with no json block, or a missing or mistyped field, is rejected b
   ];
   for (const [label, entry, message] of broken) {
     assert.throws(() => readStation(catalog(entry), "s"), message, label);
+  }
+});
+
+test("a Profile's retry budget must be a positive integer", () => {
+  assert.equal(readProfile(catalog(block({ retryBudget: 3 })), "s").retryBudget, 3);
+  for (const retryBudget of [0, 2.5, "3", undefined]) {
+    assert.throws(() => readProfile(catalog(block({ retryBudget })), "s"), /"retryBudget"/, String(retryBudget));
   }
 });
