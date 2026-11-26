@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { type Context, main } from "./cli.ts";
 import type { Forge, PullRequestState } from "./forge.ts";
+import type { Harness as CrewHarness } from "./kit.ts";
 import { commit, makeStation, sh } from "./test-station.ts";
 
 type Harness = {
@@ -16,7 +17,7 @@ type Harness = {
   pullRequest: PullRequestState;
 };
 
-function harness(reviewerProvider = "openai"): Harness {
+function harness(reviewerProvider = "openai", crewHarness: CrewHarness = "claude-code"): Harness {
   const { root, stationPath } = makeStation({ ".gitignore": "dist/\n", "app/page.txt": "page" });
   const catalogDir = join(root, "stations");
   mkdirSync(catalogDir);
@@ -61,13 +62,14 @@ function harness(reviewerProvider = "openai"): Harness {
     deleteRemoteBranch: async (branch) => void calls.push(`delete ${branch}`),
   };
   const context: Context = {
+    missionControl: join(root, "mission-control"),
     catalogDir,
     docksRoot: join(root, "docks"),
     flightRecordsRoot: join(root, "flight-records"),
     scratchRoot: join(root, "scratch"),
     env: process.env,
     forge: () => forge,
-    roster: { crew: { provider: "anthropic", harness: "claude-code" }, reviewer: { provider: reviewerProvider } },
+    roster: { crew: { provider: "anthropic", harness: crewHarness }, reviewer: { provider: reviewerProvider } },
     profile: { name: "bug-fix", retryBudget: 3 },
     print: (line) => void output.push(line),
   };
@@ -410,4 +412,46 @@ test("a review that requests changes goes back to the Crew once, then the second
 
   assert.equal(await review(h, head), 0, h.output.join("\n"));
   assert.equal(await h.run("land", "m-1", "--go"), 0, h.output.join("\n"));
+});
+
+test("submit runs Reproduce until one is accepted under the Scope Lock, then the Fix gate", async () => {
+  const h = harness();
+  assert.equal(await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md")), 0, h.output.join("\n"));
+  assert.equal(await h.run("approve", "m-1", "--allow", "app/**", "--allow", "tests/**"), 0, h.output.join("\n"));
+  commit(h.dockPath, "tests/page.test.txt", "keeps the page");
+  assert.equal(await h.run("submit", "m-1"), 1);
+  assert.match(h.output.join("\n"), /missing --check/);
+
+  const test = ["--check", "fixed", "--file", "tests/page.test.txt", "--name", "keeps the page"];
+  assert.equal(await h.run("submit", "m-1", ...test), 0, h.output.join("\n"));
+  assert.match(h.output.join("\n"), /Reproduce accepted/);
+
+  commit(h.dockPath, "app/fix.txt");
+  h.output.length = 0;
+  assert.equal(await h.run("submit", "m-1", ...test), 1);
+  assert.match(h.output.join("\n"), /already has an accepted Reproduce, so submit runs the Fix gate and takes no test/);
+  assert.equal(await h.run("submit", "m-1"), 0, h.output.join("\n"));
+  assert.match(h.output.join("\n"), /Fix accepted/);
+  assert.equal(await h.run("submit", "m-1", "land"), 1);
+  assert.match(h.output.join("\n"), /unexpected arguments: land/);
+});
+
+test("once the Crew's permission settings change, every gated command refuses", async () => {
+  const h = harness();
+  const head = await dockAndFix(h);
+  writeFileSync(join(h.dockPath, ".claude", "settings.local.json"), JSON.stringify({ permissions: { deny: [] } }));
+
+  for (const argv of [["submit", "m-1"], ["fix", "m-1"], ["push", "m-1"], ["review", "m-1", "--verdict", writeReview(h, head), "--thread", "thread-1"], ["land", "m-1", "--go"]]) {
+    h.output.length = 0;
+    assert.equal(await h.run(...argv), 1, argv.join(" "));
+    assert.match(h.output.join("\n"), /permission settings in .* changed since Dock/, argv.join(" "));
+  }
+  assert.deepEqual(h.calls, []);
+});
+
+test("dock refuses a Crew harness without measured permission denies, before any Dock exists", async () => {
+  const h = harness("openai", "codex");
+  assert.equal(await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md")), 1);
+  assert.match(h.output.join("\n"), /codex has no measured permission denies/);
+  assert.equal(existsSync(h.dockPath), false);
 });

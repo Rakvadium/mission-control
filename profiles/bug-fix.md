@@ -37,7 +37,8 @@ The runner classifies each failure before anything counts against a budget.
 | Gate attempts of any kind | 9 (three times the budget), then Safe Mode |
 | The same real failure twice in a row | Safe Mode |
 | Review rounds | 2. Unresolved disagreements go to the Flight Director at Validate |
-| Wall-clock and cost per Stage, and the stall timeout | Not set yet |
+| Stall timeout | 60 minutes without a submission, checked by a T3 deadline CAPCOM schedules at Launch |
+| Wall-clock and cost per Stage | Not set yet |
 
 Only real failures are charged: a named test that ran with the wrong result, or a check that failed by exit code on the mission's code but passed on the base. A failure that passes when rerun once is a flake, logged and not charged. A check that also fails on the base is a base failure: a Hold for the Flight Director, not charged. Setup errors, timeouts and refusals before anything runs aren't charged either. These values are starting points to tune as real missions come in.
 

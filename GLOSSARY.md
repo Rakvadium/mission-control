@@ -77,7 +77,7 @@ The core principle: **scripts enforce, agents propose.** Agents draft, build and
 - Factory: one config file in `ground-support/` that assigns a provider and model to each role (CAPCOM, Crew, Reviewer and panels). Each model runs in its vendor's harness: Anthropic in Claude Code, OpenAI in Codex, xAI in Grok Build, Google DeepMind in Antigravity. T3 orchestrates them.
 
 **Kit Adapter** [FACTORY] · MVP
-- Factory: Ground Support code that delivers Modules in the form the Crew's harness loads, when packing a mission. Modules are written once, as `SKILL.md` skills in `.agents/skills/` and instructions in `AGENTS.md`, which every harness reads. What each harness loads was measured and is recorded in `ground-support/harnesses.md`. Today only Claude Code needs adapting: the Dock exposes `.agents/skills/` as `.claude/skills/`, excluded from git. Preflight confirms every Module actually loaded.
+- Factory: Ground Support code that delivers Modules in the form the Crew's harness loads, when packing a mission. Modules are written once, as `SKILL.md` skills in `.agents/skills/` and instructions in `AGENTS.md`, which every harness reads. What each harness loads was measured and is recorded in `ground-support/harnesses.md`. Today only Claude Code needs adapting: the Dock exposes `.agents/skills/` as `.claude/skills/`, excluded from git. The adapter also writes the Crew's permission denies, from Mission Control, into the Dock's `.claude/settings.local.json`, and the runner records its digest. `mc dock` refuses a Crew harness whose denies haven't been measured. Preflight confirms every Module actually loaded.
 
 **Flight Rules** [NASA] · MVP
 - Real: documents that pre-decide what controllers do under nominal and off-nominal conditions.
@@ -308,7 +308,10 @@ The core principle: **scripts enforce, agents propose.** Agents draft, build and
 
 **Launch** [NASA] · MVP
 - Real: ignition and liftoff, when control passes to the flight control team.
-- Factory: the Crew starts executing Stages after pre-launch approval. The CAPCOM Rule is in force from here.
+- Factory: the Crew starts executing Stages after pre-launch approval. The CAPCOM Rule is in force from here. From Launch until the Fix gate accepts, the Crew submits its own work to the runner, and CAPCOM steps back in only for a hold, Safe Mode or a missed deadline.
+
+**Submit** [FACTORY] · MVP
+- Factory: the Crew's only runner command, `node <Mission Control>/ground-support/runner/submit.ts <mission-id>`. It runs Reproduce until one is accepted under the current Scope Lock, then the Fix gate. It can't reach any other verb, and like every gated command it refuses once the Kit's permission settings have changed.
 - Command: `/launch`
 
 **Stage** [NASA] · MVP

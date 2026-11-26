@@ -8,16 +8,17 @@ import { checkEnvironment } from "./environment.ts";
 import type { Forge } from "./forge.ts";
 import { git } from "./git.ts";
 import { gatherLandFacts, land, type LandRecord, readLandRecord, writeLandRecord } from "./land.ts";
-import { type Harness, packKit } from "./kit.ts";
+import { type Harness, kitDigest, packKit, requireMeasuredDenies } from "./kit.ts";
 import { appendEntry, type LogPaths } from "./mission-log.ts";
 import { type Exit, recover } from "./recovery.ts";
 import { fix } from "./fix.ts";
-import { acceptedFix, type GateAttempt, type TestTarget } from "./gate.ts";
+import { acceptedFix, acceptedReproduce, type GateAttempt, type TestTarget } from "./gate.ts";
 import { reproduce } from "./reproduce.ts";
 import { parseVerdict, recordReview, storedReviews } from "./review.ts";
 import { approveScope, requireScopeLock } from "./scope-lock.ts";
 
 export type Context = {
+  readonly missionControl: string;
   readonly catalogDir: string;
   readonly docksRoot: string;
   readonly flightRecordsRoot: string;
@@ -33,10 +34,11 @@ type MissionState = {
   readonly missionId: string;
   readonly station: string;
   readonly dock: Dock;
+  readonly kitDigest: string;
   readonly pullRequest?: number;
 };
 
-const ARITY: Readonly<Record<string, number>> = { dock: 3, approve: 2, reproduce: 2, fix: 2, push: 2, review: 2, land: 2, recover: 3 };
+const ARITY: Readonly<Record<string, number>> = { dock: 3, approve: 2, submit: 2, reproduce: 2, fix: 2, push: 2, review: 2, land: 2, recover: 3 };
 
 const REVIEW_ROUNDS = 2;
 
@@ -45,6 +47,7 @@ const EXIT_FOR = { accepted: 0, refused: 1, infrastructure: 3, hold: 4, "safe-mo
 const USAGE = `usage:
   mc dock <station> <mission-id> --brief <file>
   mc approve <mission-id> --allow <path-or-dir/**> [--allow <path-or-dir/**>]...
+  mc submit <mission-id> [--check <check> --file <test file> --name <exact test name>]
   mc reproduce <mission-id> --check <check> --file <test file> --name <exact test name>
   mc fix <mission-id>
   mc push <mission-id>
@@ -71,7 +74,8 @@ export async function main(argv: readonly string[], context: Context): Promise<n
     const [command, first, second] = positionals;
     const extra = positionals.slice(ARITY[command ?? ""] ?? positionals.length);
     if (extra.length > 0) {
-      throw new Error(`unexpected arguments: ${extra.join(" ")}. Each allowed path takes its own --allow.\n${USAGE}`);
+      const hint = command === "approve" ? ". Each allowed path takes its own --allow." : "";
+      throw new Error(`unexpected arguments: ${extra.join(" ")}${hint}\n${USAGE}`);
     }
     switch (command) {
       case "dock":
@@ -81,6 +85,8 @@ export async function main(argv: readonly string[], context: Context): Promise<n
         return dock(context, need(first, "station"), need(second, "mission-id"), need(values.brief, "--brief"));
       case "approve":
         return approve(context, need(first, "mission-id"), values.allow ?? []);
+      case "submit":
+        return await submit(context, need(first, "mission-id"), values);
       case "reproduce":
         return await runReproduce(context, need(first, "mission-id"), {
           check: need(values.check, "--check"),
@@ -110,6 +116,7 @@ export async function main(argv: readonly string[], context: Context): Promise<n
 function dock(context: Context, stationName: string, missionId: string, briefFile: string): number {
   const station = readStation(context.catalogDir, stationName);
   const brief = readFileSync(briefFile, "utf8");
+  requireMeasuredDenies(context.roster.crew.harness);
   const created = createDock({
     missionId,
     station: station.name,
@@ -119,13 +126,17 @@ function dock(context: Context, stationName: string, missionId: string, briefFil
   });
   mkdirSync(join(created.path, ".mission"), { recursive: true });
   writeFileSync(join(created.path, ".mission", "brief.md"), brief);
-  packKit(created.path, context.roster.crew.harness);
-  const state: MissionState = { missionId, station: station.name, dock: created };
+  const digest = packKit(created.path, context.roster.crew.harness, {
+    missionControl: context.missionControl,
+    flightRecords: context.flightRecordsRoot,
+  });
+  const state: MissionState = { missionId, station: station.name, dock: created, kitDigest: digest };
   writeState(context, state);
   appendEntry(logPaths(context, state), missionId, "docked", {
     baseSha: created.baseSha,
     branch: created.branch,
     crewHarness: context.roster.crew.harness,
+    kitDigest: digest,
   });
   context.print(`docked ${missionId} at ${created.path} on ${created.branch} from ${created.baseSha}, packed for ${context.roster.crew.harness}`);
   return 0;
@@ -147,8 +158,20 @@ function approve(context: Context, missionId: string, allowedFiles: readonly str
   return 0;
 }
 
+async function submit(context: Context, missionId: string, test: { readonly check?: string; readonly file?: string; readonly name?: string }): Promise<number> {
+  const records = recordsDir(context, missionId);
+  const lock = requireScopeLock(records, missionId);
+  if (acceptedReproduce(records, lock.id) === undefined) {
+    return runReproduce(context, missionId, { check: need(test.check, "--check"), file: need(test.file, "--file"), name: need(test.name, "--name") });
+  }
+  if (test.check !== undefined || test.file !== undefined || test.name !== undefined) {
+    throw new Error(`Scope Lock ${lock.id} already has an accepted Reproduce, so submit runs the Fix gate and takes no test`);
+  }
+  return runFix(context, missionId);
+}
+
 async function runReproduce(context: Context, missionId: string, target: TestTarget): Promise<number> {
-  const state = readState(context, missionId);
+  const state = readGatedState(context, missionId);
   const station = readStation(context.catalogDir, state.station);
   const lock = requireScopeLock(recordsDir(context, missionId), missionId);
   const attempt = await reproduce({
@@ -168,7 +191,7 @@ async function runReproduce(context: Context, missionId: string, target: TestTar
 }
 
 async function runFix(context: Context, missionId: string): Promise<number> {
-  const state = readState(context, missionId);
+  const state = readGatedState(context, missionId);
   const station = readStation(context.catalogDir, state.station);
   const lock = requireScopeLock(recordsDir(context, missionId), missionId);
   const attempt = await fix({
@@ -198,7 +221,7 @@ function printAttempt(context: Context, gate: string, attempt: GateAttempt, scop
 }
 
 async function push(context: Context, missionId: string): Promise<number> {
-  const state = readState(context, missionId);
+  const state = readGatedState(context, missionId);
   const station = readStation(context.catalogDir, state.station);
   const lock = requireScopeLock(recordsDir(context, missionId), missionId);
   const head = git(state.dock.path, ["rev-parse", "HEAD"]);
@@ -223,7 +246,7 @@ async function push(context: Context, missionId: string): Promise<number> {
 }
 
 function runReview(context: Context, missionId: string, verdictFile: string, threadId: string): number {
-  const state = readState(context, missionId);
+  const state = readGatedState(context, missionId);
   const records = recordsDir(context, missionId);
   const lock = requireScopeLock(records, missionId);
   const { crew, reviewer } = context.roster;
@@ -272,7 +295,7 @@ function runReview(context: Context, missionId: string, verdictFile: string, thr
 }
 
 async function runLand(context: Context, missionId: string, go: boolean): Promise<number> {
-  const state = readState(context, missionId);
+  const state = readGatedState(context, missionId);
   const station = readStation(context.catalogDir, state.station);
   const records = recordsDir(context, missionId);
   const lock = requireScopeLock(records, missionId);
@@ -373,6 +396,14 @@ function logPaths(context: Context, state: MissionState): LogPaths {
 
 function readState(context: Context, missionId: string): MissionState {
   return JSON.parse(readFileSync(join(recordsDir(context, missionId), "state.json"), "utf8")) as MissionState;
+}
+
+function readGatedState(context: Context, missionId: string): MissionState {
+  const state = readState(context, missionId);
+  if (kitDigest(state.dock.path) !== state.kitDigest) {
+    throw new Error(`the Crew's permission settings in ${state.dock.path} changed since Dock; the Flight Director decides what follows`);
+  }
+  return state;
 }
 
 function writeState(context: Context, state: MissionState): void {

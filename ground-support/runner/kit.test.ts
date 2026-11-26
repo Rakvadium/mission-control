@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 import { createDock, removeDock } from "./dock.ts";
-import { packKit, parseHarness } from "./kit.ts";
+import { kitDigest, packKit, parseHarness, requireMeasuredDenies } from "./kit.ts";
 import { makeStation, sh } from "./test-station.ts";
 
 function text(path: string): string {
@@ -13,59 +12,89 @@ function text(path: string): string {
 
 const SKILL = "---\nname: verify\ndescription: Verify the site.\n---\n";
 
-function dockAt(seed: Record<string, string>): { dockPath: string; stationPath: string; remove: () => void } {
+function dockAt(seed: Record<string, string>) {
   const { root, stationPath } = makeStation(seed);
   const docksRoot = join(root, "docks");
   const dock = createDock({ missionId: "m-1", station: "site", stationPath, baseBranch: "main", docksRoot });
-  return { dockPath: dock.path, stationPath, remove: () => removeDock(dock, docksRoot) };
+  const paths = { missionControl: join(root, "mission-control"), flightRecords: join(root, "flight-records") };
+  return { dockPath: dock.path, stationPath, paths, remove: () => removeDock(dock, docksRoot) };
 }
 
-function folder(files: Record<string, string>): string {
-  const dir = mkdtempSync(join(tmpdir(), "kit-"));
-  for (const [path, content] of Object.entries(files)) {
-    mkdirSync(dirname(join(dir, path)), { recursive: true });
-    writeFileSync(join(dir, path), content);
-  }
-  return dir;
+function denies(dockPath: string): string[] {
+  return JSON.parse(text(join(dockPath, ".claude", "settings.local.json"))).permissions.deny;
 }
 
 test("a Claude Code Crew sees the Station's .agents/skills as .claude/skills, and git sees nothing new", () => {
   const d = dockAt({ "a.txt": "a", ".agents/skills/verify/SKILL.md": SKILL });
 
-  packKit(d.dockPath, "claude-code");
+  packKit(d.dockPath, "claude-code", d.paths);
 
   assert.equal(text(join(d.dockPath, ".claude", "skills", "verify", "SKILL.md")), SKILL);
   assert.equal(sh(d.dockPath, "status", "--porcelain"), "");
 });
 
-test("other harnesses load .agents/skills natively, so nothing is added for them", () => {
+test("the Kit denies edits to the Crew's settings, Mission Control and Flight Records, and blocks writes outside the Dock", () => {
+  const d = dockAt({ "a.txt": "a" });
+
+  const digest = packKit(d.dockPath, "claude-code", d.paths);
+
+  const settings = JSON.parse(text(join(d.dockPath, ".claude", "settings.local.json")));
+  assert.equal(settings.permissions.blockWritesOutsideWorkingDirectories, true);
+  const rules = denies(d.dockPath);
+  assert.ok(rules.includes("Edit(/.claude/**)"));
+  for (const [folder, path] of [["mission-control", d.paths.missionControl], ["flight-records", d.paths.flightRecords]] as const) {
+    const rule = rules.find((candidate) => candidate.endsWith(`/${folder}/**)`)) ?? "";
+    assert.match(rule, /^Edit\(\/\/[^\\]+\)$/, folder);
+    assert.ok(rule.includes(path.split(/[\\/]/).slice(-2).join("/")), rule);
+    if (process.platform === "win32") {
+      assert.match(rule, /^Edit\(\/\/[a-z]\//, rule);
+    }
+  }
+  assert.ok(rules.includes("Bash(git push *)") && rules.includes("Bash(gh *)"));
+  assert.equal(digest, kitDigest(d.dockPath));
+  assert.match(digest, /^sha256:[0-9a-f]{64}$/);
+  assert.equal(sh(d.dockPath, "status", "--porcelain"), "");
+});
+
+test("the digest changes when the Crew's settings change, and is undefined when they're gone", () => {
+  const d = dockAt({ "a.txt": "a" });
+  const digest = packKit(d.dockPath, "claude-code", d.paths);
+
+  writeFileSync(join(d.dockPath, ".claude", "settings.local.json"), "{}");
+
+  assert.notEqual(kitDigest(d.dockPath), digest);
+  assert.equal(kitDigest(join(d.dockPath, "missing")), undefined);
+});
+
+test("a harness whose denies haven't been measured is refused", () => {
   for (const harness of ["codex", "antigravity", "grok-build", "cursor"] as const) {
-    const dir = folder({ ".agents/skills/verify/SKILL.md": SKILL });
-    packKit(dir, harness);
-    assert.equal(existsSync(join(dir, ".claude")), false, harness);
+    assert.throws(() => requireMeasuredDenies(harness), /no measured permission denies/, harness);
+    const d = dockAt({ "a.txt": "a" });
+    assert.throws(() => packKit(d.dockPath, harness, d.paths), /no measured permission denies/, harness);
+    assert.equal(existsSync(join(d.dockPath, ".claude")), false, harness);
   }
 });
 
 test("a Station that already has .claude/skills keeps its own folder", () => {
   const own = "---\nname: own\ndescription: The Station's own Claude skill.\n---\n";
-  const dir = folder({ ".agents/skills/verify/SKILL.md": SKILL, ".claude/skills/own/SKILL.md": own });
+  const d = dockAt({ ".agents/skills/verify/SKILL.md": SKILL, ".claude/skills/own/SKILL.md": own });
 
-  packKit(dir, "claude-code");
+  packKit(d.dockPath, "claude-code", d.paths);
 
-  assert.equal(text(join(dir, ".claude", "skills", "own", "SKILL.md")), own);
-  assert.equal(existsSync(join(dir, ".claude", "skills", "verify")), false);
+  assert.equal(text(join(d.dockPath, ".claude", "skills", "own", "SKILL.md")), own);
+  assert.equal(existsSync(join(d.dockPath, ".claude", "skills", "verify")), false);
 });
 
-test("a Station without .agents/skills gets nothing", () => {
-  const dir = folder({ "a.txt": "a" });
-  packKit(dir, "claude-code");
-  assert.equal(existsSync(join(dir, ".claude")), false);
+test("a Station without .agents/skills gets no skills link", () => {
+  const d = dockAt({ "a.txt": "a" });
+  packKit(d.dockPath, "claude-code", d.paths);
+  assert.equal(existsSync(join(d.dockPath, ".claude", "skills")), false);
 });
 
-test("packing twice keeps one working link, and undocking leaves no worktree behind", () => {
+test("packing twice keeps one working link and the same digest, and undocking leaves no worktree behind", () => {
   const d = dockAt({ "a.txt": "a", ".agents/skills/verify/SKILL.md": SKILL });
-  packKit(d.dockPath, "claude-code");
-  packKit(d.dockPath, "claude-code");
+  const first = packKit(d.dockPath, "claude-code", d.paths);
+  assert.equal(packKit(d.dockPath, "claude-code", d.paths), first);
 
   assert.equal(text(join(d.dockPath, ".claude", "skills", "verify", "SKILL.md")), SKILL);
   assert.equal(sh(d.dockPath, "status", "--porcelain"), "");
@@ -76,7 +105,7 @@ test("packing twice keeps one working link, and undocking leaves no worktree beh
   assert.equal(sh(d.stationPath, "worktree", "list").split("\n").length, 1);
 });
 
-test("exactly the five measured harnesses are accepted", () => {
+test("exactly the five known harnesses are accepted as names", () => {
   for (const harness of ["claude-code", "codex", "antigravity", "grok-build", "cursor"]) {
     assert.equal(parseHarness(harness), harness);
   }
