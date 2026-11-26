@@ -10,7 +10,7 @@ Use for behavior that is wrong and can be reproduced. The Crew proves the bug wi
 |---|---|---|---|---|
 | 1 | **Explore + plan** | Crew | Read-only. Produces the pre-launch packet | — |
 | 2 | **Pre-launch approval** | Flight Director | Built-in Hold. Approval triggers Scope Lock | Rejection → Recovery |
-| 3 | **Reproduce** | Crew → runner | Automatic: the repro test fails on the base SHA, for the stated reason | Recycle to Reproduce |
+| 3 | **Reproduce** | Crew → runner | Automatic (`mc reproduce`): the first Reproduce is a test-only commit whose parent is the Scope Lock base, and the named test runs and fails on the base code while the rest of its check and every other check pass. Whether it fails for the stated reason is judged by the Independent Review and the Flight Director | Recycle to Reproduce |
 | 4 | **Fix** | Crew | — | — |
 | 5 | **Verify** | Runner | Automatic: checks and `verify-<station>` pass, the repro test passes, and the test passes Oracle Protection | Recycle to Fix |
 | 6 | **Independent Review** | Runner → Reviewer | Automatic: no blocking findings | Recycle to Fix |

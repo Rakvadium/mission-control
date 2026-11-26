@@ -4,7 +4,7 @@ The Crew writes this after read-only exploration. The Flight Director reads it n
 
 ```text
 Readback:        <the Brief restated in the Crew's own words>
-Repro:           <how the bug was observed, and the repro test's name>
+Repro:           <how the bug was observed, and the repro test as check, file and exact name>
 Flight Plan:     <the Profile's Stages, with what each one will do>
 Allowed files:   <the paths this mission may change>
 Decisions:       <judgment calls the Crew made, each with its reason, or "none">

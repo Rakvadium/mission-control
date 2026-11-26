@@ -11,6 +11,7 @@ import { gatherLandFacts, land, type ReviewVerdict } from "./land.ts";
 import { type Harness, packKit } from "./kit.ts";
 import { appendEntry, type LogPaths } from "./mission-log.ts";
 import { type Exit, recover } from "./recovery.ts";
+import { reproduce, type TestTarget } from "./reproduce.ts";
 import { approveScope, requireScopeLock } from "./scope-lock.ts";
 import { verify } from "./verify.ts";
 
@@ -35,6 +36,7 @@ type MissionState = {
 const USAGE = `usage:
   mc dock <station> <mission-id> --brief <file>
   mc approve <mission-id> --allow <path-or-dir/**>...
+  mc reproduce <mission-id> --check <check> --file <test file> --name <exact test name>
   mc push <mission-id>
   mc verify <mission-id>
   mc land <mission-id> --review <verdict.json> --go
@@ -49,6 +51,9 @@ export async function main(argv: readonly string[], context: Context): Promise<n
         brief: { type: "string" },
         allow: { type: "string", multiple: true },
         review: { type: "string" },
+        check: { type: "string" },
+        file: { type: "string" },
+        name: { type: "string" },
         go: { type: "boolean", default: false },
       },
     });
@@ -61,6 +66,12 @@ export async function main(argv: readonly string[], context: Context): Promise<n
         return dock(context, need(first, "station"), need(second, "mission-id"), need(values.brief, "--brief"));
       case "approve":
         return approve(context, need(first, "mission-id"), values.allow ?? []);
+      case "reproduce":
+        return await runReproduce(context, need(first, "mission-id"), {
+          check: need(values.check, "--check"),
+          file: need(values.file, "--file"),
+          name: need(values.name, "--name"),
+        });
       case "push":
         return await push(context, need(first, "mission-id"));
       case "verify":
@@ -117,6 +128,31 @@ function approve(context: Context, missionId: string, allowedFiles: readonly str
   appendEntry(logPaths(context, state), missionId, "approved", lock);
   context.print(`Scope Lock ${lock.id} for ${missionId}: base ${baseSha}, allowed ${allowedFiles.join(", ")}`);
   return 0;
+}
+
+async function runReproduce(context: Context, missionId: string, target: TestTarget): Promise<number> {
+  const state = readState(context, missionId);
+  const station = readStation(context.catalogDir, state.station);
+  const lock = requireScopeLock(recordsDir(context, missionId), missionId);
+  const attempt = await reproduce({
+    missionId,
+    lock,
+    recordsDir: recordsDir(context, missionId),
+    station,
+    dockPath: state.dock.path,
+    target,
+    env: checkEnvironment(context.env, station.env),
+    scratchRoot: context.scratchRoot,
+  });
+  appendEntry(logPaths(context, state), missionId, "reproduce", { verdict: attempt.verdict, head: attempt.head, reasons: attempt.reasons });
+  for (const step of attempt.steps) {
+    context.print(`${step.outcome === step.expected ? "ok  " : "FAIL"} ${step.name}: ${step.outcome} (expected ${step.expected})`);
+  }
+  for (const reason of attempt.reasons) {
+    context.print(`  - ${reason}`);
+  }
+  context.print(`Reproduce ${attempt.verdict} at ${attempt.head} under Scope Lock ${lock.id}`);
+  return { accepted: 0, refused: 1, infrastructure: 3 }[attempt.verdict];
 }
 
 async function push(context: Context, missionId: string): Promise<number> {

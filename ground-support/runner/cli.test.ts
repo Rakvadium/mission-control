@@ -19,16 +19,23 @@ function harness(): Harness {
   const { root, stationPath } = makeStation({ ".gitignore": "dist/\n", "app/page.txt": "page" });
   const catalogDir = join(root, "stations");
   mkdirSync(catalogDir);
+  const wrapper = join(root, "case-wrapper.cjs");
+  writeFileSync(
+    wrapper,
+    "const fs=require('fs');const [mode,file,name]=process.argv.slice(2);if(!fs.existsSync(file)||!fs.readFileSync(file,'utf8').includes(name))process.exit(11);if(mode==='except')process.exit(0);process.exit(fs.existsSync('app/fix.txt')?0:10);",
+  );
   const config = {
     repository: "owner/site",
     path: stationPath,
     baseBranch: "main",
+    testPaths: ["**/*.test.txt"],
     setup: [],
     checks: [
       {
         name: "fixed",
         argv: [process.execPath, "-e", "require('fs').existsSync('app/fix.txt') || process.exit(1)"],
         timeoutMs: 20000,
+        cases: [process.execPath, wrapper],
       },
     ],
   };
@@ -177,4 +184,19 @@ test("an unknown command prints usage", async () => {
   const h = harness();
   assert.equal(await h.run("launch"), 2);
   assert.match(h.output.join("\n"), /usage:/);
+});
+
+test("mc reproduce accepts a failing test-only commit once, and says why it refuses a second", async () => {
+  const h = harness();
+  assert.equal(await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md")), 0, h.output.join("\n"));
+  assert.equal(await h.run("approve", "m-1", "--allow", "**"), 0, h.output.join("\n"));
+  commit(h.dockPath, "tests/page.test.txt", "keeps the page");
+  const target = ["--check", "fixed", "--file", "tests/page.test.txt", "--name", "keeps the page"];
+
+  assert.equal(await h.run("reproduce", "m-1", ...target), 0, h.output.join("\n"));
+  assert.match(h.output.join("\n"), /Reproduce accepted/);
+
+  h.output.length = 0;
+  assert.equal(await h.run("reproduce", "m-1", ...target), 1);
+  assert.match(h.output.join("\n"), /already has an accepted Reproduce/);
 });

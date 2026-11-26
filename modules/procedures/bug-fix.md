@@ -19,7 +19,7 @@ Write no comments in any code you add or change, including doc comments in tests
 
 ## Reproduce
 
-Write the smallest test that fails on the base SHA for the reason the Brief describes. Commit it on its own. The runner confirms it fails on the base.
+Write the smallest test that fails on the base SHA for the reason the Brief describes. Commit only test files, in one commit directly on the base. Report the test as its check, file and exact name. The runner's Reproduce gate confirms it runs and fails on the base code while everything else passes.
 
 ## Fix
 
