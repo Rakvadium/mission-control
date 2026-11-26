@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { git } from "./git.ts";
-import { runCheck } from "./run-check.ts";
+import type { Forge } from "./forge.ts";
 import type { Evidence } from "./verify.ts";
 
 export type Finding = { readonly summary: string; readonly file?: string };
@@ -34,8 +34,6 @@ export type LandDecision =
 export type LandResult =
   | { readonly landed: true; readonly mergedSha: string; readonly evidencePath: string }
   | { readonly landed: false; readonly reasons: readonly string[] };
-
-export type Forge = { readonly merge: (pullRequest: number, headSha: string) => Promise<string> };
 
 export function decideLand(facts: LandFacts): LandDecision {
   const reasons: string[] = [];
@@ -71,7 +69,7 @@ export function decideLand(facts: LandFacts): LandDecision {
     : { go: false, reasons };
 }
 
-export async function land(facts: LandFacts, pullRequest: number, forge: Forge): Promise<LandResult> {
+export async function land(facts: LandFacts, pullRequest: number, forge: Pick<Forge, "merge">): Promise<LandResult> {
   const decision = decideLand(facts);
   if (!decision.go) {
     return { landed: false, reasons: decision.reasons };
@@ -128,24 +126,6 @@ export function readEvidence(evidenceRoot: string, missionId: string): StoredEvi
       const path = join(directory, name);
       return { path, record: JSON.parse(readFileSync(path, "utf8")) as Evidence };
     });
-}
-
-export function ghForge(repository: string, cwd: string, env: Readonly<Record<string, string>>): Forge {
-  const gh = async (args: readonly string[]): Promise<string> => {
-    const result = await runCheck({ name: "gh", argv: ["gh", ...args], cwd, env, timeoutMs: 120_000, outputCapBytes: 64 * 1024 });
-    if (result.outcome !== "passed") {
-      const detail = result.outcome === "not-started" ? result.reason : result.output.stderr.trim();
-      throw new Error(`gh ${args.slice(0, 2).join(" ")} ${result.outcome}: ${detail}`);
-    }
-    return result.output.stdout.trim();
-  };
-  return {
-    merge: async (pullRequest, headSha) => {
-      const number = String(pullRequest);
-      await gh(["pr", "merge", number, "--repo", repository, "--squash", "--match-head-commit", headSha]);
-      return gh(["pr", "view", number, "--repo", repository, "--json", "mergeCommit", "--jq", ".mergeCommit.oid"]);
-    },
-  };
 }
 
 function isAllowed(path: string, allowedFiles: readonly string[]): boolean {

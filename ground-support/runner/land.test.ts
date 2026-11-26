@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { checkEnvironment } from "./environment.ts";
-import { decideLand, gatherLandFacts, ghForge, land, type LandFacts } from "./land.ts";
+import { decideLand, gatherLandFacts, land, type LandFacts } from "./land.ts";
 import { commit, makeStation, sh } from "./test-station.ts";
 import type { Evidence } from "./verify.ts";
 
@@ -118,60 +116,29 @@ test("gathering facts reads the branch's changes and position against the remote
   assert.deepEqual(behind.changedPaths, ["app/new.ts"]);
 });
 
-function fakeGh(dir: string): { env: Record<string, string>; calls: () => string[][] } {
-  const log = join(dir, "gh-calls.jsonl");
-  const script = join(dir, "fake-gh.cjs");
-  writeFileSync(
-    script,
-    `const fs=require("fs");const a=process.argv.slice(2);fs.appendFileSync(${JSON.stringify(log)},JSON.stringify(a)+"\\n");` +
-      `if(process.env.FAKE_GH_FAIL&&a[1]==="merge"){process.stderr.write("head commit changed");process.exit(1)}` +
-      `if(a[1]==="view")process.stdout.write("${"e".repeat(40)}\\n");`,
-  );
-  if (process.platform === "win32") {
-    writeFileSync(join(dir, "gh.cmd"), `@"${process.execPath}" "${script}" %*\r\n`);
-  } else {
-    writeFileSync(join(dir, "gh"), `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`);
-    chmodSync(join(dir, "gh"), 0o755);
-  }
-  const env = checkEnvironment(process.env, ["FAKE_GH_FAIL"]);
-  const pathKey = Object.keys(env).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
-  env[pathKey] = `${dir}${process.platform === "win32" ? ";" : ":"}${env[pathKey] ?? ""}`;
-  return {
-    env,
-    calls: () =>
-      readFileSync(log, "utf8")
-        .trim()
-        .split("\n")
-        .map((line) => JSON.parse(line) as string[]),
-  };
-}
+test("landing returns the merged SHA from the forge and the evidence it relied on", async () => {
+  const merges: Array<[number, string]> = [];
+  const forge = { merge: async (pullRequest: number, headSha: string) => (merges.push([pullRequest, headSha]), "e".repeat(40)) };
 
-test("landing squash-merges with the head commit pinned and records the merged SHA", async () => {
-  const { root } = makeStation();
-  const bin = join(root, "bin");
-  mkdirSync(bin);
-  const gh = fakeGh(bin);
-
-  const result = await land(facts(), 42, ghForge("owner/site", root, gh.env));
+  const result = await land(facts(), 42, forge);
 
   assert.deepEqual(result, { landed: true, mergedSha: "e".repeat(40), evidencePath: "/evidence/run.json" });
-  const merge = gh.calls()[0] ?? [];
-  assert.deepEqual(merge.slice(0, 3), ["pr", "merge", "42"]);
-  assert.ok(merge.includes("--squash"));
-  assert.equal(merge[merge.indexOf("--match-head-commit") + 1], HEAD);
+  assert.deepEqual(merges, [[42, HEAD]]);
 });
 
-test("a refused decision never calls GitHub, and a refused merge is reported, not thrown", async () => {
-  const { root } = makeStation();
-  const bin = join(root, "bin");
-  mkdirSync(bin);
-  const gh = fakeGh(bin);
-
-  const refused = await land(facts({ flightDirectorGo: false }), 42, ghForge("owner/site", root, gh.env));
+test("a refused decision never reaches the forge, and a refused merge is reported, not thrown", async () => {
+  let called = false;
+  const refused = await land(facts({ flightDirectorGo: false }), 42, {
+    merge: async () => ((called = true), ""),
+  });
   assert.equal(refused.landed, false);
-  assert.throws(() => gh.calls());
+  assert.equal(called, false);
 
-  const failing = await land(facts(), 42, ghForge("owner/site", root, { ...gh.env, FAKE_GH_FAIL: "1" }));
+  const failing = await land(facts(), 42, {
+    merge: async () => {
+      throw new Error("head commit changed");
+    },
+  });
   assert.ok(!failing.landed);
   assert.match(failing.reasons.join(), /head commit changed/);
 });
