@@ -85,7 +85,7 @@ test("a Reproduce commit that touches product code is refused", async () => {
   const lock = s.approve();
   writeFileSync(join(s.dock.path, "src", "app.txt"), "changed");
   commit(s.dock.path, "tests/bug.test.txt", `test: ${NAME}`);
-  sh(s.dock.path, "commit", "-q", "--amend", "-a", "--no-edit");
+  sh(s.dock.path, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--amend", "-a", "--no-edit");
 
   const attempt = await s.run(lock);
 

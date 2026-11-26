@@ -11,7 +11,7 @@ Write no comments in any code you add or change, including doc comments in tests
 3. Write the pre-launch packet from `templates/pre-launch-packet.md`:
    - the Readback, in your own words
    - the Flight Plan
-   - the name of the repro test
+   - the repro test as its check, file and exact name
    - the files you expect to change
    - the judgment calls you made, with reasons
    - blocking questions only, meaning the work can't proceed without the answer. Decide everything else yourself.
