@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -80,6 +80,20 @@ test("docking the same mission again converges on the same Dock", () => {
   const first = createDock(s.request("m-1"));
   const again = createDock(s.request("m-1"));
   assert.deepEqual(again, first);
+});
+
+test("a Docks folder reached through a link is still recognized, so re-docking and undocking work", () => {
+  const s = station();
+  const real = s.request("m-1").docksRoot;
+  mkdirSync(real, { recursive: true });
+  const link = `${real}-link`;
+  symlinkSync(real, link, "junction");
+  const request = { ...s.request("m-1"), docksRoot: link };
+
+  const first = createDock(request);
+  assert.deepEqual(createDock(request), first);
+  removeDock(first, link);
+  assert.equal(existsSync(first.path), false);
 });
 
 test("undocking twice is harmless", () => {

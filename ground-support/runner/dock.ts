@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 export type DockRequest = {
@@ -112,8 +112,8 @@ function worktreeAt(stationPath: string, path: string): { branch: string } | und
 
 function samePath(a: string, b: string): boolean {
   const normalize = (p: string): string => {
-    const absolute = resolve(p);
-    return process.platform === "win32" ? absolute.toLowerCase() : absolute;
+    const canonical = existsSync(p) ? realpathSync.native(p) : resolve(p);
+    return process.platform === "win32" ? canonical.toLowerCase() : canonical;
   };
   return normalize(a) === normalize(b);
 }
