@@ -2,6 +2,8 @@
 
 How the Crew flies the [bug-fix Profile](../../profiles/bug-fix.md). Every shipped line traces to evidence. A change that "might help" is a hypothesis, not a fix, and it doesn't ship.
 
+Write no comments in any code you add or change, including doc comments in tests and stories, even where the surrounding file has them.
+
 ## Explore + plan
 
 1. Read the Brief. Explore the Dock read-only.
