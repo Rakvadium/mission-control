@@ -205,7 +205,7 @@ The core principle: **scripts enforce, agents propose.** Agents draft, build and
 
 **Scope Lock** [FACTORY] · MVP
 - Real analog: signing the Certificate of Flight Readiness fixes what was reviewed.
-- Factory: happens at pre-launch approval. It freezes the Brief, the Flight Plan and the allowed file list against CAPCOM and Crew changes. If the Brief is wrong after Scope Lock, the mission Holds, and only the Flight Director can amend it and approve again.
+- Factory: happens at pre-launch approval, when CAPCOM runs `mc approve`. The runner writes a numbered Scope Lock record to `flight-records/<mission-id>/scope-locks/` holding the Brief's digest, the base SHA (the merge-base of HEAD and the Station's base branch) and the allowed files, stamped by the runner's clock. Verify, push and land refuse without one, and evidence counts only under the current lock. If the Brief is wrong after Scope Lock, the mission Holds, and only the Flight Director can amend it and approve again. Each re-approval adds a new lock and voids the evidence recorded under earlier ones.
 
 ---
 
@@ -241,7 +241,7 @@ The core principle: **scripts enforce, agents propose.** Agents draft, build and
 - Factory: the deliverable, a diff and its PR, opened ready for review once Fix evidence and the review exist. It never includes the tools the Crew carries. The diff must stay within the allowed files.
 
 **Allowed Files** [FACTORY] · MVP
-- Factory: the files the pre-launch packet expects to change, frozen at Scope Lock. The Land gate and Independent Review both reject changes outside them.
+- Factory: the files the pre-launch packet expects to change, frozen in the Scope Lock record by `mc approve`, never at dock time. The Land gate and Independent Review both reject changes outside them.
 
 **Manifest** [NASA] · Deferred
 - Real: a flight manifest assigns payloads and cargo to specific flights.

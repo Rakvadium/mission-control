@@ -8,6 +8,7 @@ export type Step = Omit<Check, "cwd" | "env">;
 
 export type VerifyRequest = {
   readonly missionId: string;
+  readonly scopeLockId: number;
   readonly briefDigest: string;
   readonly stationPath: string;
   readonly sha: string;
@@ -27,6 +28,7 @@ export type StepRecord = {
 
 export type Evidence = {
   readonly missionId: string;
+  readonly scopeLockId: number;
   readonly briefDigest: string;
   readonly sha: string;
   readonly baseSha: string;
@@ -89,6 +91,7 @@ function record(request: VerifyRequest, startedAt: string, steps: readonly StepR
   const allClean = steps.every((step) => step.result.outcome === "passed" && step.checkoutChanged === undefined);
   const evidence: Evidence = {
     missionId: request.missionId,
+    scopeLockId: request.scopeLockId,
     briefDigest: request.briefDigest,
     sha: request.sha,
     baseSha: request.baseSha,

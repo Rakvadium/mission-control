@@ -11,6 +11,7 @@ const BASE = "b".repeat(40);
 function evidence(overrides: Partial<Evidence> = {}): Evidence {
   return {
     missionId: "m-1",
+    scopeLockId: 1,
     briefDigest: "sha256:brief",
     sha: HEAD,
     baseSha: BASE,
@@ -25,6 +26,7 @@ function evidence(overrides: Partial<Evidence> = {}): Evidence {
 function facts(overrides: Partial<LandFacts> = {}): LandFacts {
   return {
     missionId: "m-1",
+    scopeLockId: 1,
     briefDigest: "sha256:brief",
     headSha: HEAD,
     baseSha: BASE,
@@ -52,12 +54,13 @@ test("no Go from the Flight Director means no Land", () => {
   assert.match(refusal(facts({ flightDirectorGo: false })).join(), /Go/);
 });
 
-test("evidence only counts when it passed, for this exact SHA, mission and Brief", () => {
+test("evidence only counts when it passed, for this exact SHA, mission, Brief and current Scope Lock", () => {
   for (const record of [
     evidence({ verdict: "failed" }),
     evidence({ sha: "c".repeat(40) }),
     evidence({ missionId: "m-2" }),
     evidence({ briefDigest: "sha256:other" }),
+    evidence({ scopeLockId: 0 }),
   ]) {
     assert.match(refusal(facts({ evidence: [{ path: "/e.json", record }] })).join(), /no passing evidence/);
   }
@@ -96,6 +99,7 @@ test("gathering facts reads the branch's changes and position against the remote
     baseBranch: "main",
     headSha: head,
     missionId: "m-1",
+    scopeLockId: 1,
     briefDigest: "sha256:brief",
     evidenceRoot: join(root, "evidence"),
     review: undefined,

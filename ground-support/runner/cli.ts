@@ -11,6 +11,7 @@ import { gatherLandFacts, land, type ReviewVerdict } from "./land.ts";
 import { type Harness, packKit } from "./kit.ts";
 import { appendEntry, type LogPaths } from "./mission-log.ts";
 import { type Exit, recover } from "./recovery.ts";
+import { approveScope, requireScopeLock } from "./scope-lock.ts";
 import { verify } from "./verify.ts";
 
 export type Context = {
@@ -27,35 +28,39 @@ export type Context = {
 type MissionState = {
   readonly missionId: string;
   readonly station: string;
-  readonly briefDigest: string;
-  readonly allowedFiles: readonly string[];
   readonly dock: Dock;
   readonly pullRequest?: number;
 };
 
 const USAGE = `usage:
-  mc dock <station> <mission-id> --brief <file> --allow <path-or-dir/**>...
+  mc dock <station> <mission-id> --brief <file>
+  mc approve <mission-id> --allow <path-or-dir/**>...
   mc push <mission-id>
   mc verify <mission-id>
   mc land <mission-id> --review <verdict.json> --go
   mc recover <mission-id> <landed|discard|scrub>`;
 
 export async function main(argv: readonly string[], context: Context): Promise<number> {
-  const { positionals, values } = parseArgs({
-    args: [...argv],
-    allowPositionals: true,
-    options: {
-      brief: { type: "string" },
-      allow: { type: "string", multiple: true },
-      review: { type: "string" },
-      go: { type: "boolean", default: false },
-    },
-  });
-  const [command, first, second] = positionals;
   try {
+    const { positionals, values } = parseArgs({
+      args: [...argv],
+      allowPositionals: true,
+      options: {
+        brief: { type: "string" },
+        allow: { type: "string", multiple: true },
+        review: { type: "string" },
+        go: { type: "boolean", default: false },
+      },
+    });
+    const [command, first, second] = positionals;
     switch (command) {
       case "dock":
-        return dock(context, need(first, "station"), need(second, "mission-id"), need(values.brief, "--brief"), values.allow ?? []);
+        if (values.allow !== undefined) {
+          throw new Error("dock doesn't take --allow: the allowed files are set by mc approve after the Flight Director approves the pre-launch packet");
+        }
+        return dock(context, need(first, "station"), need(second, "mission-id"), need(values.brief, "--brief"));
+      case "approve":
+        return approve(context, need(first, "mission-id"), values.allow ?? []);
       case "push":
         return await push(context, need(first, "mission-id"));
       case "verify":
@@ -74,10 +79,7 @@ export async function main(argv: readonly string[], context: Context): Promise<n
   }
 }
 
-function dock(context: Context, stationName: string, missionId: string, briefFile: string, allowedFiles: readonly string[]): number {
-  if (allowedFiles.length === 0) {
-    throw new Error("--allow is required: name the files this mission may change");
-  }
+function dock(context: Context, stationName: string, missionId: string, briefFile: string): number {
   const station = readStation(context.catalogDir, stationName);
   const brief = readFileSync(briefFile, "utf8");
   const created = createDock({
@@ -90,13 +92,7 @@ function dock(context: Context, stationName: string, missionId: string, briefFil
   mkdirSync(join(created.path, ".mission"), { recursive: true });
   writeFileSync(join(created.path, ".mission", "brief.md"), brief);
   packKit(created.path, context.crewHarness);
-  const state: MissionState = {
-    missionId,
-    station: station.name,
-    briefDigest: `sha256:${createHash("sha256").update(brief).digest("hex")}`,
-    allowedFiles,
-    dock: created,
-  };
+  const state: MissionState = { missionId, station: station.name, dock: created };
   writeState(context, state);
   appendEntry(logPaths(context, state), missionId, "docked", {
     baseSha: created.baseSha,
@@ -107,9 +103,26 @@ function dock(context: Context, stationName: string, missionId: string, briefFil
   return 0;
 }
 
+function approve(context: Context, missionId: string, allowedFiles: readonly string[]): number {
+  const state = readState(context, missionId);
+  const station = readStation(context.catalogDir, state.station);
+  const brief = readFileSync(join(state.dock.path, ".mission", "brief.md"));
+  git(station.path, ["fetch", "--quiet", "origin", station.baseBranch]);
+  const baseSha = git(state.dock.path, ["merge-base", "HEAD", `origin/${station.baseBranch}`]);
+  const lock = approveScope(recordsDir(context, missionId), {
+    briefDigest: `sha256:${createHash("sha256").update(brief).digest("hex")}`,
+    baseSha,
+    allowedFiles,
+  });
+  appendEntry(logPaths(context, state), missionId, "approved", lock);
+  context.print(`Scope Lock ${lock.id} for ${missionId}: base ${baseSha}, allowed ${allowedFiles.join(", ")}`);
+  return 0;
+}
+
 async function push(context: Context, missionId: string): Promise<number> {
   const state = readState(context, missionId);
   const station = readStation(context.catalogDir, state.station);
+  requireScopeLock(recordsDir(context, missionId), missionId);
   git(state.dock.path, ["push", "--quiet", "--set-upstream", "origin", state.dock.branch]);
   if (state.pullRequest === undefined) {
     const title = readFileSync(join(state.dock.path, ".mission", "brief.md"), "utf8").split(/\r?\n/).find(Boolean) ?? missionId;
@@ -127,13 +140,15 @@ async function push(context: Context, missionId: string): Promise<number> {
 async function runVerify(context: Context, missionId: string): Promise<number> {
   const state = readState(context, missionId);
   const station = readStation(context.catalogDir, state.station);
+  const lock = requireScopeLock(recordsDir(context, missionId), missionId);
   const sha = git(state.dock.path, ["rev-parse", "HEAD"]);
   const { evidence, evidencePath, cleanupError } = await verify({
     missionId,
-    briefDigest: state.briefDigest,
+    scopeLockId: lock.id,
+    briefDigest: lock.briefDigest,
     stationPath: station.path,
     sha,
-    baseSha: state.dock.baseSha,
+    baseSha: lock.baseSha,
     setup: station.setup,
     checks: station.checks,
     env: checkEnvironment(context.env, station.env),
@@ -155,6 +170,7 @@ async function runVerify(context: Context, missionId: string): Promise<number> {
 async function runLand(context: Context, missionId: string, reviewFile: string, go: boolean): Promise<number> {
   const state = readState(context, missionId);
   const station = readStation(context.catalogDir, state.station);
+  const lock = requireScopeLock(recordsDir(context, missionId), missionId);
   if (state.pullRequest === undefined) {
     throw new Error(`mission ${missionId} has no pull request; run mc push first`);
   }
@@ -164,10 +180,11 @@ async function runLand(context: Context, missionId: string, reviewFile: string, 
     baseBranch: station.baseBranch,
     headSha: git(state.dock.path, ["rev-parse", "HEAD"]),
     missionId,
-    briefDigest: state.briefDigest,
+    scopeLockId: lock.id,
+    briefDigest: lock.briefDigest,
     evidenceRoot: context.flightRecordsRoot,
     review,
-    allowedFiles: state.allowedFiles,
+    allowedFiles: lock.allowedFiles,
     flightDirectorGo: go,
   });
   const result = await land(facts, state.pullRequest, context.forge(station));

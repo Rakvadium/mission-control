@@ -23,6 +23,7 @@ function setUp(): { request: (overrides?: Partial<VerifyRequest>) => VerifyReque
     sha,
     request: (overrides = {}) => ({
       missionId: "m-1",
+      scopeLockId: 1,
       briefDigest: "sha256:brief",
       stationPath,
       sha,

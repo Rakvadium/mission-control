@@ -63,7 +63,8 @@ function harness(): Harness {
 }
 
 async function dockAndFix(h: Harness): Promise<string> {
-  assert.equal(await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md"), "--allow", "app/**"), 0, h.output.join("\n"));
+  assert.equal(await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md")), 0, h.output.join("\n"));
+  assert.equal(await h.run("approve", "m-1", "--allow", "app/**"), 0, h.output.join("\n"));
   return commit(h.dockPath, "app/fix.txt");
 }
 
@@ -92,8 +93,42 @@ test("a full mission by hand: dock, push, verify, land, recover", async () => {
     .split("\n")
     .filter(Boolean)
     .map((line) => JSON.parse(line.slice(line.indexOf(" ") + 1)).kind);
-  assert.deepEqual(kinds, ["docked", "pushed", "verified", "landed", "recovery"]);
+  assert.deepEqual(kinds, ["docked", "approved", "pushed", "verified", "landed", "recovery"]);
   assert.equal(existsSync(h.dockPath), false);
+});
+
+test("before the Flight Director's approval is recorded, verify, push and land refuse", async () => {
+  const h = harness();
+  assert.equal(await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md")), 0, h.output.join("\n"));
+  const head = commit(h.dockPath, "app/fix.txt");
+
+  for (const argv of [["verify", "m-1"], ["push", "m-1"], ["land", "m-1", "--review", writeReview(h, head), "--go"]]) {
+    h.output.length = 0;
+    assert.equal(await h.run(...argv), 1, argv.join(" "));
+    assert.match(h.output.join("\n"), /no Scope Lock/, argv.join(" "));
+  }
+  assert.deepEqual(h.calls, []);
+});
+
+test("re-approval voids evidence from the earlier Scope Lock until Verify runs again", async () => {
+  const h = harness();
+  const head = await dockAndFix(h);
+  await h.run("push", "m-1");
+  await h.run("verify", "m-1");
+  assert.equal(await h.run("approve", "m-1", "--allow", "app/**"), 0, h.output.join("\n"));
+
+  assert.equal(await h.run("land", "m-1", "--review", writeReview(h, head), "--go"), 1);
+  assert.match(h.output.join("\n"), /under Scope Lock 2/);
+
+  assert.equal(await h.run("verify", "m-1"), 0, h.output.join("\n"));
+  assert.equal(await h.run("land", "m-1", "--review", writeReview(h, head), "--go"), 0, h.output.join("\n"));
+});
+
+test("the allowed files come from the approval, so dock no longer takes them", async () => {
+  const h = harness();
+  assert.equal(await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md"), "--allow", "app/**"), 1);
+  assert.match(h.output.join("\n"), /allow/);
+  assert.equal(await h.run("approve", "m-1"), 1);
 });
 
 test("Land is refused without a Go, and after any commit that wasn't verified", async () => {
@@ -135,7 +170,7 @@ test("an aborted mission leaves no Dock, no local branch and no lock behind", as
   assert.equal(sh(h.stationPath, "branch", "--list", "mission/m-1"), "");
   assert.equal(sh(h.stationPath, "worktree", "list").split("\n").length, 1);
   assert.equal(existsSync(join(h.root, "docks", "site.lock")), false);
-  assert.equal(await h.run("dock", "site", "m-2", "--brief", join(h.root, "brief.md"), "--allow", "app/**"), 0);
+  assert.equal(await h.run("dock", "site", "m-2", "--brief", join(h.root, "brief.md")), 0);
 });
 
 test("an unknown command prints usage", async () => {

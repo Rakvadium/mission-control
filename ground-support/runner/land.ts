@@ -16,6 +16,7 @@ export type StoredEvidence = { readonly path: string; readonly record: Evidence 
 
 export type LandFacts = {
   readonly missionId: string;
+  readonly scopeLockId: number;
   readonly briefDigest: string;
   readonly headSha: string;
   readonly baseSha: string;
@@ -45,10 +46,11 @@ export function decideLand(facts: LandFacts): LandDecision {
       record.verdict === "passed" &&
       record.sha === facts.headSha &&
       record.missionId === facts.missionId &&
+      record.scopeLockId === facts.scopeLockId &&
       record.briefDigest === facts.briefDigest,
   );
   if (passing === undefined) {
-    reasons.push(`no passing evidence for ${facts.headSha} on this mission and Brief`);
+    reasons.push(`no passing evidence for ${facts.headSha} under Scope Lock ${facts.scopeLockId} on this mission and Brief`);
   }
   if (facts.mergeBase !== facts.baseSha) {
     reasons.push(`the branch is behind the base: it forks from ${facts.mergeBase}, the base is at ${facts.baseSha}`);
@@ -87,6 +89,7 @@ export type GatherInput = {
   readonly baseBranch: string;
   readonly headSha: string;
   readonly missionId: string;
+  readonly scopeLockId: number;
   readonly briefDigest: string;
   readonly evidenceRoot: string;
   readonly review: ReviewVerdict | undefined;
@@ -103,6 +106,7 @@ export function gatherLandFacts(input: GatherInput): LandFacts {
     .filter(Boolean);
   return {
     missionId: input.missionId,
+    scopeLockId: input.scopeLockId,
     briefDigest: input.briefDigest,
     headSha: input.headSha,
     baseSha,
