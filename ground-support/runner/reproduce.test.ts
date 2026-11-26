@@ -2,71 +2,9 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import type { CatalogCheck, Station } from "./catalog.ts";
-import { createDock } from "./dock.ts";
-import { checkEnvironment } from "./environment.ts";
-import { acceptedReproduce, gateAttempts, reproduce, type ReproduceRequest } from "./reproduce.ts";
-import { approveScope } from "./scope-lock.ts";
-import type { Step } from "./verify.ts";
-import { commit, makeStation, sh } from "./test-station.ts";
-
-const NAME = "keeps focus";
-const WRAPPER = `
-const fs = require("fs");
-const [mode, file, name] = process.argv.slice(2);
-if (fs.existsSync("INFRA.test.txt")) process.exit(12);
-if (fs.existsSync("needs-setup.txt") && !fs.existsSync("node_modules/ready")) process.exit(12);
-if (!fs.existsSync(file) || !fs.readFileSync(file, "utf8").includes(name)) process.exit(11);
-if (mode === "except") process.exit(fs.existsSync("src/other-broken.txt") || fs.existsSync("tests/stale.test.txt") ? 10 : 0);
-if (fs.readFileSync(file, "utf8").includes("ALWAYS-PASS")) process.exit(0);
-process.exit(fs.existsSync("src/fixed.txt") ? 0 : 10);
-`;
-
-const node = (script: string, timeoutMs = 20_000): Pick<Step, "argv" | "timeoutMs" | "outputCapBytes"> => ({
-  argv: [process.execPath, "-e", script],
-  timeoutMs,
-  outputCapBytes: 4096,
-});
-
-function setUp(seed: Record<string, string> = {}, extra: { setup?: Step[]; checks?: CatalogCheck[] } = {}) {
-  const { root, stationPath, origin } = makeStation({ ".gitignore": "node_modules/\n", "src/app.txt": "app", ...seed });
-  const tools = join(root, "tools");
-  mkdirSync(tools);
-  writeFileSync(join(tools, "wrapper.cjs"), WRAPPER);
-  const station: Station = {
-    name: "site",
-    repository: "o/site",
-    path: stationPath,
-    baseBranch: "main",
-    env: [],
-    testPaths: ["**/*.test.txt"],
-    setup: extra.setup ?? [],
-    checks: [
-      { name: "tests", ...node(""), cases: [process.execPath, join(tools, "wrapper.cjs")] },
-      { name: "lint", ...node("process.exit(require('fs').existsSync('src/lint-broken.txt') ? 1 : 0)") },
-      ...(extra.checks ?? []),
-    ],
-  };
-  const docksRoot = join(root, "docks");
-  const dock = createDock({ missionId: "m-1", station: "site", stationPath, baseBranch: "main", docksRoot });
-  const recordsDir = join(root, "flight-records", "m-1");
-  const approve = (allowedFiles: string[] = ["**"], baseSha = sh(dock.path, "merge-base", "HEAD", "origin/main")) =>
-    approveScope(recordsDir, { briefDigest: "sha256:b", baseSha, allowedFiles });
-  const run = (lock: ReturnType<typeof approve>, target = { check: "tests", file: "tests/bug.test.txt", name: NAME }) => {
-    const request: ReproduceRequest = {
-      missionId: "m-1",
-      lock,
-      recordsDir,
-      station,
-      dockPath: dock.path,
-      target,
-      env: checkEnvironment(process.env, []),
-      scratchRoot: join(root, "scratch"),
-    };
-    return reproduce(request);
-  };
-  return { root, origin, dock, recordsDir, stationPath, approve, run };
-}
+import { acceptedReproduce, gateAttempts } from "./gate.ts";
+import { gateStation as setUp, NAME, node } from "./gate-fixture.ts";
+import { commit, sh } from "./test-station.ts";
 
 test("a test-only commit on the base whose named test fails there is accepted as Reproduce", async () => {
   const s = setUp();

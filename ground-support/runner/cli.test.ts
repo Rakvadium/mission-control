@@ -232,3 +232,24 @@ test("mc reproduce accepts a failing test-only commit once, and says why it refu
   assert.equal(await h.run("reproduce", "m-1", ...target), 1);
   assert.match(h.output.join("\n"), /already has an accepted Reproduce/);
 });
+
+test("mc fix accepts a fix on top of the accepted Reproduce, and the mission log records both gates", async () => {
+  const h = harness();
+  assert.equal(await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md")), 0, h.output.join("\n"));
+  assert.equal(await h.run("approve", "m-1", "--allow", "**"), 0, h.output.join("\n"));
+  commit(h.dockPath, "tests/page.test.txt", "keeps the page");
+  assert.equal(await h.run("fix", "m-1"), 1);
+  assert.match(h.output.join("\n"), /no accepted Reproduce/);
+
+  assert.equal(await h.run("reproduce", "m-1", "--check", "fixed", "--file", "tests/page.test.txt", "--name", "keeps the page"), 0, h.output.join("\n"));
+  commit(h.dockPath, "app/fix.txt");
+  h.output.length = 0;
+  assert.equal(await h.run("fix", "m-1"), 0, h.output.join("\n"));
+  assert.match(h.output.join("\n"), /Fix accepted/);
+
+  const kinds = readFileSync(join(h.dockPath, ".mission", "mission.log"), "utf8")
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line.slice(line.indexOf(" ") + 1)).kind);
+  assert.deepEqual(kinds, ["docked", "approved", "fix", "reproduce", "fix"]);
+});

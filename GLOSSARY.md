@@ -366,10 +366,7 @@ The core principle: **scripts enforce, agents propose.** Agents draft, build and
 - Factory: one record per Verify run, stored outside the repo. It is tied to the SHA, the base SHA, the mission ID and a digest of the approved Brief, and it includes the repro going from failing to passing. Signing is Deferred: the MVP relies on harness permissions, and every Mission Report states that limitation. The format leaves room to add a signature later without changing its structure.
 
 **Oracle Protection** [FACTORY] · MVP
-- Factory: bug-fix gates run by the runner:
-  - the repro test fails on the base SHA for the stated reason
-  - it passes on the fix
-  - it still exists, isn't skipped and wasn't weakened
+- Factory: the runner's proof that the repro test still means what was approved. `mc reproduce` shows it runs and fails on the base code. `mc fix` then shows the current version still runs and fails on the base code with HEAD's test files dropped in, so a weakened test is refused. When the test files changed since Reproduce, it also shows the original version passes on the fixed code; if not, the mission Holds for the Flight Director. Whether the test fails for the stated reason is judged by the Independent Review and the Flight Director, not by the runner.
 
 **Failure Classes** [FACTORY] · MVP
 - Factory: the runner classifies every failed check before anything counts against a budget:

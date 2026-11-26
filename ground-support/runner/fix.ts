@@ -1,0 +1,130 @@
+import type { Station } from "./catalog.ts";
+import {
+  acceptedReproduce,
+  buildTree,
+  diffPaths,
+  type FixAttempt,
+  type FixRecord,
+  isAncestor,
+  probe,
+  recordAttempt,
+  type Tree,
+  testFiles,
+  verdictOf,
+} from "./gate.ts";
+import { changedPaths, git, removeWorktree } from "./git.ts";
+import { matchesAny } from "./glob.ts";
+import type { ScopeLock } from "./scope-lock.ts";
+import { verify } from "./verify.ts";
+
+export type FixRequest = {
+  readonly missionId: string;
+  readonly lock: ScopeLock;
+  readonly recordsDir: string;
+  readonly evidenceRoot: string;
+  readonly station: Station;
+  readonly dockPath: string;
+  readonly env: Readonly<Record<string, string>>;
+  readonly scratchRoot: string;
+};
+
+export async function fix(request: FixRequest): Promise<FixAttempt> {
+  const { lock, station, dockPath } = request;
+  const head = git(dockPath, ["rev-parse", "HEAD"]);
+  const attempt = { gate: "fix" as const, missionId: request.missionId, scopeLockId: lock.id, head };
+  const refuse = (reasons: string[]): FixAttempt =>
+    recordAttempt(request.recordsDir, { ...attempt, verdict: "refused" as const, reasons, steps: [] });
+
+  const reproduced = acceptedReproduce(request.recordsDir, lock.id);
+  if (reproduced === undefined) {
+    return refuse([`Scope Lock ${lock.id} has no accepted Reproduce; run mc reproduce first`]);
+  }
+  const dirty = changedPaths(dockPath);
+  if (dirty.length > 0) {
+    return refuse([`the Dock has uncommitted changes: ${dirty.join(", ")}`]);
+  }
+  if (!isAncestor(dockPath, reproduced.commit, head)) {
+    return refuse([`HEAD doesn't descend from the accepted Reproduce commit ${reproduced.commit}`]);
+  }
+  const outside = diffPaths(dockPath, lock.baseSha, head).filter((path) => !matchesAny(path, lock.allowedFiles));
+  if (outside.length > 0) {
+    return refuse([`changes outside the allowed files: ${outside.join(", ")}`]);
+  }
+  const owning = station.checks.find((check) => check.name === reproduced.check);
+  if (owning?.cases === undefined) {
+    return refuse([`check ${reproduced.check} doesn't exist or declares no cases command`]);
+  }
+
+  const run = probe(request.env);
+  const inTree = async (tree: Tree, body: (tree: Tree) => Promise<void>): Promise<void> => {
+    try {
+      if (await run.setup(tree, station.setup)) {
+        await body(tree);
+      }
+    } finally {
+      removeWorktree(station.path, tree.checkout);
+    }
+  };
+
+  const allTests = [...new Set([...testFiles(dockPath, lock.baseSha, station.testPaths), ...testFiles(dockPath, head, station.testPaths)])];
+  await inTree(
+    buildTree(station, request.scratchRoot, `${request.missionId}-fix-base`, lock.baseSha, { dir: dockPath, sha: head }, allTests),
+    async (tree) => {
+      await run.testCase(tree, owning, "only", reproduced, "failed", "the test must still run and fail on the base code with HEAD's test files");
+    },
+  );
+
+  const testsChanged = reproduced.testPaths.length > 0 && diffPaths(dockPath, reproduced.commit, head, reproduced.testPaths).length > 0;
+  if (testsChanged && verdictOf(run) !== "refused") {
+    await inTree(
+      buildTree(station, request.scratchRoot, `${request.missionId}-fix-original`, head, { dir: dockPath, sha: reproduced.commit }, reproduced.testPaths),
+      async (tree) => {
+        await run.testCase(
+          tree,
+          owning,
+          "only",
+          reproduced,
+          "passed",
+          "the test files changed since Reproduce, so the original test must pass on the fixed code",
+          "hold",
+        );
+      },
+    );
+  }
+
+  let evidencePath: string | undefined;
+  if (verdictOf(run) === "accepted") {
+    const outcome = await verify({
+      missionId: request.missionId,
+      scopeLockId: lock.id,
+      briefDigest: lock.briefDigest,
+      stationPath: station.path,
+      sha: head,
+      baseSha: lock.baseSha,
+      setup: station.setup,
+      checks: station.checks,
+      env: request.env,
+      scratchRoot: request.scratchRoot,
+      evidenceRoot: request.evidenceRoot,
+    });
+    evidencePath = outcome.evidencePath;
+    run.steps.push({ name: "full Verify at HEAD", outcome: outcome.evidence.verdict, expected: "passed" });
+    if (outcome.evidence.verdict !== "passed") {
+      const infrastructure = outcome.evidence.steps.some(
+        (step) => step.result.outcome === "timed-out" || step.result.outcome === "not-started",
+      );
+      (infrastructure ? run.infrastructure : run.refusals).push(`full Verify at HEAD failed; evidence: ${outcome.evidencePath}`);
+    }
+  }
+
+  const verdict = verdictOf(run);
+  const record: FixRecord | undefined =
+    verdict === "accepted" && evidencePath !== undefined ? { sha: head, reproduceCommit: reproduced.commit, testsChanged, evidencePath } : undefined;
+  return recordAttempt(request.recordsDir, {
+    ...attempt,
+    verdict,
+    reasons: [...run.refusals, ...run.holds, ...run.infrastructure],
+    steps: run.steps,
+    ...(record === undefined ? {} : { record }),
+  });
+}

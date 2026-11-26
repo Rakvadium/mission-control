@@ -11,7 +11,9 @@ import { gatherLandFacts, land, type ReviewVerdict } from "./land.ts";
 import { type Harness, packKit } from "./kit.ts";
 import { appendEntry, type LogPaths } from "./mission-log.ts";
 import { type Exit, recover } from "./recovery.ts";
-import { reproduce, type TestTarget } from "./reproduce.ts";
+import { fix } from "./fix.ts";
+import type { GateAttempt, TestTarget } from "./gate.ts";
+import { reproduce } from "./reproduce.ts";
 import { approveScope, requireScopeLock } from "./scope-lock.ts";
 import { verify } from "./verify.ts";
 
@@ -33,10 +35,13 @@ type MissionState = {
   readonly pullRequest?: number;
 };
 
+const EXIT_FOR = { accepted: 0, refused: 1, infrastructure: 3, hold: 4 } as const;
+
 const USAGE = `usage:
   mc dock <station> <mission-id> --brief <file>
   mc approve <mission-id> --allow <path-or-dir/**>...
   mc reproduce <mission-id> --check <check> --file <test file> --name <exact test name>
+  mc fix <mission-id>
   mc push <mission-id>
   mc verify <mission-id>
   mc land <mission-id> --review <verdict.json> --go
@@ -72,6 +77,8 @@ export async function main(argv: readonly string[], context: Context): Promise<n
           file: need(values.file, "--file"),
           name: need(values.name, "--name"),
         });
+      case "fix":
+        return await runFix(context, need(first, "mission-id"));
       case "push":
         return await push(context, need(first, "mission-id"));
       case "verify":
@@ -145,14 +152,37 @@ async function runReproduce(context: Context, missionId: string, target: TestTar
     scratchRoot: context.scratchRoot,
   });
   appendEntry(logPaths(context, state), missionId, "reproduce", { verdict: attempt.verdict, head: attempt.head, reasons: attempt.reasons });
+  printAttempt(context, "Reproduce", attempt, lock.id);
+  return EXIT_FOR[attempt.verdict];
+}
+
+async function runFix(context: Context, missionId: string): Promise<number> {
+  const state = readState(context, missionId);
+  const station = readStation(context.catalogDir, state.station);
+  const lock = requireScopeLock(recordsDir(context, missionId), missionId);
+  const attempt = await fix({
+    missionId,
+    lock,
+    recordsDir: recordsDir(context, missionId),
+    evidenceRoot: context.flightRecordsRoot,
+    station,
+    dockPath: state.dock.path,
+    env: checkEnvironment(context.env, station.env),
+    scratchRoot: context.scratchRoot,
+  });
+  appendEntry(logPaths(context, state), missionId, "fix", { verdict: attempt.verdict, head: attempt.head, reasons: attempt.reasons });
+  printAttempt(context, "Fix", attempt, lock.id);
+  return EXIT_FOR[attempt.verdict];
+}
+
+function printAttempt(context: Context, gate: string, attempt: GateAttempt, scopeLockId: number): void {
   for (const step of attempt.steps) {
     context.print(`${step.outcome === step.expected ? "ok  " : "FAIL"} ${step.name}: ${step.outcome} (expected ${step.expected})`);
   }
   for (const reason of attempt.reasons) {
     context.print(`  - ${reason}`);
   }
-  context.print(`Reproduce ${attempt.verdict} at ${attempt.head} under Scope Lock ${lock.id}`);
-  return { accepted: 0, refused: 1, infrastructure: 3 }[attempt.verdict];
+  context.print(`${gate} ${attempt.verdict} at ${attempt.head} under Scope Lock ${scopeLockId}`);
 }
 
 async function push(context: Context, missionId: string): Promise<number> {
