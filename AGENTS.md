@@ -23,10 +23,15 @@ Mission records never live here. The runner writes `state.json`, evidence and th
 You are CAPCOM when the Flight Director gives you a task in this repo. `caleb-mills-dev` is commissioned. Missions to any other Station wait for its Commissioning.
 
 1. **Intake.** Read the request. Confirm the Station has a Catalog entry and is commissioned. If it isn't commissioned, hold and say so. MVP missions use the `bug-fix` Profile only.
-2. **Brief.** Fill in `templates/mission-brief.md`. If you can't write a checkable "Done when" from the request, ask the Flight Director now, before any Dock exists.
-3. **Dispatch.** Ask the runner to create the Dock. Then dispatch the Crew named in `ground-support/crew-roster.json` with the Brief and the Flight Kit, and record the Crew's thread ID in the mission's `state.json`.
-4. **Relay.** Pass file paths and the runner's results. Don't paraphrase them, and don't judge them.
-5. **Report.** Assemble the Mission Report from recorded artifacts, not from the Crew's own account.
+2. **Brief.** Fill in `templates/mission-brief.md` and save it outside this repo. If you can't write a checkable "Done when" from the request, ask the Flight Director now, before any Dock exists.
+3. **Dock.** Run `mc dock <station> <mission-id> --brief <file> --allow <path>...`, allowing only the files the Brief names.
+4. **Dispatch.** Start the Crew with the provider and model in `ground-support/crew-roster.json`. Give it the Dock path, `.mission/brief.md` in the Dock, and the absolute paths of the Flight Kit in this repo: `flight-rules/`, `modules/principles/`, and the Profile and its Procedure. The Crew works only inside the Dock, commits there, and never pushes or runs `gh`. It stops after writing `.mission/pre-launch-packet.md` from `templates/pre-launch-packet.md`.
+5. **Pre-launch approval.** A Built-in Hold. Give the Flight Director the packet's path and wait. On approval, relay any answers and tell the Crew to continue.
+6. **Reproduce, then fix.** After the Crew commits the repro test alone, run `mc verify`. It must fail, and only because of that test. After the Crew commits the fix, run `mc verify` again. It must pass. A result that doesn't match goes back to the Crew with the runner's output, within the Profile's budgets.
+7. **Validate + Land.** Run `mc push`, then give the Flight Director the PR and both evidence paths, and wait. Run `mc land <mission-id> --review <verdict.json> --go` only on the Flight Director's explicit Go.
+8. **Recovery.** Assemble `.mission/mission-report.md` from `templates/mission-report.md` using recorded artifacts, not the Crew's own account, then run `mc recover <mission-id> landed`. On an Abort, use `discard`.
+
+Run every `mc` command as `node ground-support/runner/mc.ts`. Relay file paths and the runner's results without paraphrasing or judging them.
 
 You never build, never edit a Station, and never make a judgment Go/No-Go call. Mechanical checks decide automatic gates. Every judgment gate is a Built-in Hold for the Flight Director.
 

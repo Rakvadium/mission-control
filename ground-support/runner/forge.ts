@@ -30,6 +30,7 @@ export function ghForge(repository: string, cwd: string, env: Readonly<Record<st
     },
     merge: async (pullRequest, headSha) => {
       const number = String(pullRequest);
+      await gh(["pr", "ready", number, "--repo", repository]);
       await gh(["pr", "merge", number, "--repo", repository, "--squash", "--match-head-commit", headSha]);
       return gh(["pr", "view", number, "--repo", repository, "--json", "mergeCommit", "--jq", ".mergeCommit.oid"]);
     },

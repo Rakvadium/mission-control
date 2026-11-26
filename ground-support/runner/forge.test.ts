@@ -6,13 +6,14 @@ import { fakeGh } from "./test-station.ts";
 
 const HEAD = "a".repeat(40);
 
-test("merge squash-merges with the head commit pinned and returns the merged SHA", async () => {
+test("merge marks the draft PR ready, squash-merges with the head commit pinned and returns the merged SHA", async () => {
   const gh = fakeGh(`if(a[1]==="view")process.stdout.write("${"e".repeat(40)}\\n");`);
 
   const merged = await ghForge("owner/site", tmpdir(), gh.env).merge(42, HEAD);
 
   assert.equal(merged, "e".repeat(40));
-  const merge = gh.calls()[0] ?? [];
+  assert.deepEqual(gh.calls()[0], ["pr", "ready", "42", "--repo", "owner/site"]);
+  const merge = gh.calls()[1] ?? [];
   assert.deepEqual(merge.slice(0, 3), ["pr", "merge", "42"]);
   assert.ok(merge.includes("--squash"));
   assert.equal(merge[merge.indexOf("--match-head-commit") + 1], HEAD);
