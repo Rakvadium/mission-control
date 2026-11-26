@@ -30,7 +30,7 @@ Write the smallest test that fails on the base SHA for the reason the Brief desc
 
 ## When the runner recycles work to you
 
-Read the failure output and the earlier attempts before changing anything. If two fixes that rest on the same premise have failed, write that premise down and test it before writing another fix.
+Read the runner's reasons, any blocking review findings and the earlier attempts before changing anything. If two fixes that rest on the same premise have failed, write that premise down and test it before writing another fix.
 
 ## Report
 
@@ -38,6 +38,5 @@ Return:
 - what was broken
 - the root cause
 - the fix
-- the repro test's output, failing then passing, pasted verbatim
 - friction you hit
 - any Station Module proposals or Sample Returns

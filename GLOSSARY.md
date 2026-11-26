@@ -139,7 +139,7 @@ The core principle: **scripts enforce, agents propose.** Agents draft, build and
 - Factory: a section of an Outpost's Catalog entry in MC that holds what Crews learned there. Only a Refit can write it.
 
 **Flight Records** [FACTORY] · MVP
-- Factory: a sibling folder of plain files beside MC, never inside it. Records go in `flight-records/<mission-id>/`, with Sim runs kept separate. From Dock onward it holds what only the runner may write: `state.json`, the evidence records and the Mission Log's anchor. At Archive, Recovery copies `.mission/` into `flight-records/<mission-id>/mission/`. Scanning records for secrets before Archive is planned for when the secret scanner exists. Crews never write here. A database and dashboard are Deferred.
+- Factory: a sibling folder of plain files beside MC, never inside it. Records go in `flight-records/<mission-id>/`, with Sim runs kept separate. From Dock onward it holds what only the runner may write: `state.json`, the Scope Lock records, gate attempts, evidence records, stored reviews, the Land record and the Mission Log's anchor. At Archive, Recovery copies `.mission/` into `flight-records/<mission-id>/mission/`. Scanning records for secrets before Archive is planned for when the secret scanner exists. Crews never write here. A database and dashboard are Deferred.
 
 **Phase** [FACTORY] · MVP
 - Factory: one of the fixed lifecycle phases, P0 to P7. Every Stage belongs to exactly one Phase, and a Profile chooses which Stages run inside each Phase. Whether P6 stays a numbered Phase is open.
@@ -205,7 +205,7 @@ The core principle: **scripts enforce, agents propose.** Agents draft, build and
 
 **Scope Lock** [FACTORY] · MVP
 - Real analog: signing the Certificate of Flight Readiness fixes what was reviewed.
-- Factory: happens at pre-launch approval, when CAPCOM runs `mc approve`. The runner writes a numbered Scope Lock record to `flight-records/<mission-id>/scope-locks/` holding the Brief's digest, the base SHA (the merge-base of HEAD and the Station's base branch) and the allowed files, stamped by the runner's clock. Verify, push and land refuse without one, and evidence counts only under the current lock. If the Brief is wrong after Scope Lock, the mission Holds, and only the Flight Director can amend it and approve again. Each re-approval adds a new lock and voids the evidence recorded under earlier ones.
+- Factory: happens at pre-launch approval, when CAPCOM runs `mc approve`. The runner writes a numbered Scope Lock record to `flight-records/<mission-id>/scope-locks/` holding the Brief's digest, the base SHA (the merge-base of HEAD and the Station's base branch) and the allowed files, stamped by the runner's clock. Reproduce, fix, review, push and land refuse without one, and gate results and reviews count only under the current lock. If the Brief is wrong after Scope Lock, the mission Holds, and only the Flight Director can amend it and approve again. Each re-approval adds a new lock and voids what was recorded under earlier ones, so Reproduce and Fix run again.
 
 ---
 
@@ -220,7 +220,7 @@ The core principle: **scripts enforce, agents propose.** Agents draft, build and
 - Factory: the shared working documents inside the Dock, excluded from git: the Brief, the pre-launch packet, the Mission Log and the Mission Report. The Crew can write here, so nothing the runner must trust lives here; that goes in Flight Records. Where mission-level records live when a mission has several Docks is open.
 
 **`state.json`** [FACTORY] · MVP
-- Factory: the per-mission state file in `flight-records/<mission-id>/`, written only by the runner. Today it holds the mission ID, Station, Brief digest, allowed files, Dock (path, branch, base SHA) and PR number. The Crew thread ID, retry counts and active hold arrive with the units that need them. It is what makes crash recovery, resume and retry caps possible.
+- Factory: the per-mission state file in `flight-records/<mission-id>/`, written only by the runner. It holds the mission ID, Station, Dock (path, branch, base SHA) and PR number. Everything else the runner decides from is a record beside it (Scope Locks, gate attempts, evidence, reviews and the Land record), so progress and retry counts are derived from records, never stored. The Crew thread ID and active hold arrive with the units that need them.
 
 **Flight Kit** [ADAPTED] · MVP
 - Real: NASA's onboard procedures are the Flight Data File. "Flight Kit" is a plain-English container name.
@@ -359,11 +359,11 @@ The core principle: **scripts enforce, agents propose.** Agents draft, build and
 
 **Verify** [NASA] · MVP
 - Real: verification proves compliance with requirements (NPR 7123.1D: "Did I build the product right?").
-- Factory: the runner runs the Checks in a throwaway checkout of the exact SHA. The environment is an allowlist, and dependency install is an explicit, timed step. After **every** command it confirms that HEAD, tracked files and untracked files that aren't ignored are unchanged. Gitignored build output is excluded. The result is an Evidence record. A new commit invalidates both the evidence and the review.
+- Factory: the runner runs the Checks in a throwaway checkout of the exact SHA. The environment is an allowlist, and dependency install is an explicit, timed step. After **every** command it confirms that HEAD, tracked files and untracked files that aren't ignored are unchanged. Gitignored build output is excluded. The result is an Evidence record. The Fix gate runs it at HEAD, and there is no separate verify command. A new commit invalidates both the evidence and the review.
 - Command: `/verify`
 
 **Evidence** [FACTORY] · MVP
-- Factory: one record per Verify run, stored outside the repo. It is tied to the SHA, the base SHA, the mission ID and a digest of the approved Brief, and it includes the repro going from failing to passing. Signing is Deferred: the MVP relies on harness permissions, and every Mission Report states that limitation. The format leaves room to add a signature later without changing its structure.
+- Factory: one record per Verify run, stored outside the repo. It is tied to the SHA, the base SHA, the mission ID and a digest of the approved Brief, and the Reproduce and Fix gate attempts beside it record the repro failing on the base and passing on the fix. Signing is Deferred: the MVP relies on harness permissions, and every Mission Report states that limitation. The format leaves room to add a signature later without changing its structure.
 
 **Oracle Protection** [FACTORY] · MVP
 - Factory: the runner's proof that the repro test still means what was approved. `mc reproduce` shows it runs and fails on the base code. `mc fix` then shows the current version still runs and fails on the base code with HEAD's test files dropped in, so a weakened test is refused. When the test files changed since Reproduce, it also shows the original version passes on the fixed code; if not, the mission Holds for the Flight Director. Whether the test fails for the stated reason is judged by the Independent Review and the Flight Director, not by the runner.

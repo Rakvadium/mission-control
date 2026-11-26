@@ -5,10 +5,10 @@ CAPCOM assembles this from the runner's records, not from the Crew's own account
 ```text
 Mission:        <mission-id>
 Outcome:        <met | not met | Safe Mode | aborted>, measured against Done when
-Payload:        <PR link>, verified SHA <sha>, merged SHA <sha or "not landed">
-Evidence:       <paths to the evidence records>
-Review:         <verdict>, blocking <n>, non-blocking <n>
-Attempts:       <one line per attempt: Stage, failure class, summary>
+Payload:        <PR link>, Fix SHA <sha>, merged SHA <sha or "not landed">, merged by <runner | Flight Director>
+Evidence:       <the Fix evidence path, and the accepted Reproduce and Fix attempts in gates/>
+Review:         <verdict>, blocking <n>, non-blocking <n>, <stored review path>, <Reviewer thread link>
+Attempts:       <one line per gate attempt: gate, verdict, charged or not, flakes, summary>
 Flags:          <any diff to tests, CI or verify files>
 Time and cost:  wall <t>, Flight Director <t>, holds <t>, cost <$>
 Known limits:   Crew isolation relies on harness permissions only
