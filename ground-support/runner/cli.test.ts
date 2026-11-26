@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { type Context, main } from "./cli.ts";
@@ -16,7 +16,7 @@ type Harness = {
   pullRequest: PullRequestState;
 };
 
-function harness(): Harness {
+function harness(reviewerProvider = "openai"): Harness {
   const { root, stationPath } = makeStation({ ".gitignore": "dist/\n", "app/page.txt": "page" });
   const catalogDir = join(root, "stations");
   mkdirSync(catalogDir);
@@ -67,7 +67,7 @@ function harness(): Harness {
     scratchRoot: join(root, "scratch"),
     env: process.env,
     forge: () => forge,
-    crewHarness: "claude-code",
+    roster: { crew: { provider: "anthropic", harness: "claude-code" }, reviewer: { provider: reviewerProvider } },
     profile: { name: "bug-fix", retryBudget: 3 },
     print: (line) => void output.push(line),
   };
@@ -90,10 +90,16 @@ async function dockAndFix(h: Harness): Promise<string> {
   return reproduceAndFix(h);
 }
 
-function writeReview(h: Harness, sha: string, blocking: unknown[] = []): string {
-  const file = join(h.root, "review.json");
-  writeFileSync(file, JSON.stringify({ sha, blocking, nonBlocking: [] }));
+let verdicts = 0;
+
+function writeReview(h: Harness, sha: string, verdict = "approve", blocking: unknown[] = []): string {
+  const file = join(h.root, `verdict-${(verdicts += 1)}.json`);
+  writeFileSync(file, JSON.stringify({ sha, verdict, blocking, nonBlocking: [] }));
   return file;
+}
+
+function review(h: Harness, sha: string, verdict = "approve", blocking: unknown[] = []): Promise<number> {
+  return h.run("review", "m-1", "--verdict", writeReview(h, sha, verdict, blocking), "--thread", "thread-1");
 }
 
 function logKinds(path: string): string[] {
@@ -109,7 +115,8 @@ test("a full mission: dock, reproduce, fix, push, land, recover", async () => {
 
   assert.equal(await h.run("push", "m-1"), 0, h.output.join("\n"));
   assert.equal(sh(h.stationPath, "ls-remote", "origin", "mission/m-1").split("\t")[0], head);
-  assert.equal(await h.run("land", "m-1", "--review", writeReview(h, head), "--go"), 0, h.output.join("\n"));
+  assert.equal(await review(h, head), 0, h.output.join("\n"));
+  assert.equal(await h.run("land", "m-1", "--go"), 0, h.output.join("\n"));
   assert.deepEqual(h.calls, [OPENED, `merge 5 ${head}`]);
   const landed = JSON.parse(readFileSync(join(h.root, "flight-records", "m-1", "land.json"), "utf8"));
   assert.equal(landed.headSha, head);
@@ -120,7 +127,7 @@ test("a full mission: dock, reproduce, fix, push, land, recover", async () => {
   const archive = join(h.root, "flight-records", "m-1");
   assert.equal(existsSync(join(archive, "mission", "brief.md")), true);
   assert.equal(existsSync(join(archive, "state.json")), true);
-  assert.deepEqual(logKinds(join(archive, "mission", "mission.log")), ["docked", "approved", "reproduce", "fix", "pushed", "landed", "recovery"]);
+  assert.deepEqual(logKinds(join(archive, "mission", "mission.log")), ["docked", "approved", "reproduce", "fix", "pushed", "reviewed", "landed", "recovery"]);
   assert.equal(existsSync(h.dockPath), false);
 });
 
@@ -129,7 +136,7 @@ test("before the Flight Director's approval is recorded, push and land refuse", 
   assert.equal(await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md")), 0, h.output.join("\n"));
   const head = commit(h.dockPath, "app/fix.txt");
 
-  for (const argv of [["push", "m-1"], ["land", "m-1", "--review", writeReview(h, head), "--go"]]) {
+  for (const argv of [["push", "m-1"], ["land", "m-1", "--go"]]) {
     h.output.length = 0;
     assert.equal(await h.run(...argv), 1, argv.join(" "));
     assert.match(h.output.join("\n"), /no Scope Lock/, argv.join(" "));
@@ -159,12 +166,13 @@ test("re-approval voids the Fix from the earlier Scope Lock until Reproduce and 
   await h.run("push", "m-1");
   assert.equal(await h.run("approve", "m-1", "--allow", "app/**", "--allow", "tests/**"), 0, h.output.join("\n"));
 
-  assert.equal(await h.run("land", "m-1", "--review", writeReview(h, head), "--go"), 1);
+  assert.equal(await h.run("land", "m-1", "--go"), 1);
   assert.match(h.output.join("\n"), /under Scope Lock 2/);
 
   assert.equal(await h.run("reproduce", "m-1", "--check", "fixed", "--file", "tests/page.test.txt", "--name", "keeps the page"), 0, h.output.join("\n"));
   assert.equal(await h.run("fix", "m-1"), 0, h.output.join("\n"));
-  assert.equal(await h.run("land", "m-1", "--review", writeReview(h, head), "--go"), 0, h.output.join("\n"));
+  assert.equal(await review(h, head), 0, h.output.join("\n"));
+  assert.equal(await h.run("land", "m-1", "--go"), 0, h.output.join("\n"));
 });
 
 test("Land is refused without a Go, and after any commit that has no accepted Fix", async () => {
@@ -172,11 +180,12 @@ test("Land is refused without a Go, and after any commit that has no accepted Fi
   const head = await dockAndFix(h);
   await h.run("push", "m-1");
 
-  assert.equal(await h.run("land", "m-1", "--review", writeReview(h, head)), 1);
+  assert.equal(await review(h, head), 0, h.output.join("\n"));
+  assert.equal(await h.run("land", "m-1"), 1);
   assert.match(h.output.join("\n"), /has not given a Go/);
 
   const later = commit(h.dockPath, "app/extra.txt");
-  assert.equal(await h.run("land", "m-1", "--review", writeReview(h, later), "--go"), 1);
+  assert.equal(await h.run("land", "m-1", "--go"), 1);
   assert.match(h.output.join("\n"), /no accepted Fix with passing evidence/);
   assert.deepEqual(h.calls, [OPENED]);
 });
@@ -190,13 +199,13 @@ test("a PR merged outside the runner at the Fix commit is recorded as landed, on
   assert.match(h.output.join("\n"), /no recorded Land/);
 
   h.pullRequest = { state: "merged", headSha: head, mergedSha: "e".repeat(40) };
-  assert.equal(await h.run("land", "m-1", "--review", writeReview(h, head)), 0, h.output.join("\n"));
+  assert.equal(await h.run("land", "m-1"), 0, h.output.join("\n"));
   assert.match(h.output.join("\n"), /merged outside the runner/);
   assert.deepEqual(h.calls, [OPENED]);
   const landed = JSON.parse(readFileSync(join(h.root, "flight-records", "m-1", "land.json"), "utf8"));
   assert.deepEqual([landed.mergedSha, landed.mergedBy], ["e".repeat(40), "outside"]);
 
-  assert.equal(await h.run("land", "m-1", "--review", writeReview(h, head), "--go"), 1);
+  assert.equal(await h.run("land", "m-1", "--go"), 1);
   assert.match(h.output.join("\n"), /already landed/);
   assert.equal(await h.run("recover", "m-1", "landed"), 0, h.output.join("\n"));
 });
@@ -207,12 +216,12 @@ test("a PR merged outside the runner at a commit without an accepted Fix is a ho
   await h.run("push", "m-1");
 
   h.pullRequest = { state: "merged", headSha: "c".repeat(40), mergedSha: "e".repeat(40) };
-  assert.equal(await h.run("land", "m-1", "--review", writeReview(h, "c".repeat(40)), "--go"), 4);
+  assert.equal(await h.run("land", "m-1", "--go"), 4);
   assert.match(h.output.join("\n"), /merged outside the runner at c{40}, which has no accepted Fix/);
   assert.equal(existsSync(join(h.root, "flight-records", "m-1", "land.json")), false);
 
   h.pullRequest = { state: "closed", headSha: "c".repeat(40) };
-  assert.equal(await h.run("land", "m-1", "--review", writeReview(h, "c".repeat(40)), "--go"), 1);
+  assert.equal(await h.run("land", "m-1", "--go"), 1);
   assert.match(h.output.join("\n"), /closed without a merge/);
 });
 
@@ -235,7 +244,7 @@ test("an aborted mission leaves no Dock, no local branch and no lock behind", as
 test("pushing again reuses the mission's PR, and land before any push is refused", async () => {
   const h = harness();
   const head = await dockAndFix(h);
-  assert.equal(await h.run("land", "m-1", "--review", writeReview(h, head), "--go"), 1);
+  assert.equal(await h.run("land", "m-1", "--go"), 1);
   assert.match(h.output.join("\n"), /no pull request; run mc push first/);
 
   assert.equal(await h.run("push", "m-1"), 0, h.output.join("\n"));
@@ -331,4 +340,74 @@ test("mc fix accepts a fix on top of the accepted Reproduce, and the mission log
     .filter(Boolean)
     .map((line) => JSON.parse(line.slice(line.indexOf(" ") + 1)).kind);
   assert.deepEqual(kinds, ["docked", "approved", "fix", "reproduce", "fix"]);
+});
+
+test("mc review stores an approving verdict for HEAD in Flight Records, bound to the mission, Brief, Scope Lock and Reviewer thread", async () => {
+  const h = harness();
+  const head = await dockAndFix(h);
+
+  assert.equal(await review(h, head), 0, h.output.join("\n"));
+
+  const dir = join(h.root, "flight-records", "m-1", "reviews");
+  const [name] = readdirSync(dir);
+  const stored = JSON.parse(readFileSync(join(dir, name ?? ""), "utf8"));
+  assert.deepEqual(
+    [stored.sha, stored.verdict, stored.missionId, stored.scopeLockId, stored.threadId, stored.crewProvider, stored.reviewerProvider],
+    [head, "approve", "m-1", 1, "thread-1", "anthropic", "openai"],
+  );
+  assert.match(stored.briefDigest, /^sha256:[0-9a-f]{64}$/);
+  assert.match(h.output.join("\n"), /Review approve at .* from Reviewer thread thread-1; stored at/);
+});
+
+test("mc review refuses a verdict from inside the Dock, for another SHA, for a HEAD without a Fix, or malformed", async () => {
+  const h = harness();
+  assert.equal(await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md")), 0, h.output.join("\n"));
+  assert.equal(await h.run("approve", "m-1", "--allow", "app/**", "--allow", "tests/**"), 0, h.output.join("\n"));
+  commit(h.dockPath, "tests/page.test.txt", "keeps the page");
+  const unfixed = sh(h.dockPath, "rev-parse", "HEAD");
+  assert.equal(await review(h, unfixed), 1);
+  assert.match(h.output.join("\n"), /no accepted Fix/);
+
+  const head = await reproduceAndFix(h);
+  const inDock = join(h.dockPath, ".mission", "verdict.json");
+  writeFileSync(inDock, JSON.stringify({ sha: head, verdict: "approve", blocking: [], nonBlocking: [] }));
+  const refusals: [string[], RegExp][] = [
+    [["--verdict", inDock, "--thread", "thread-1"], /inside the Dock/],
+    [["--verdict", writeReview(h, unfixed), "--thread", "thread-1"], /covers .*, not HEAD/],
+    [["--verdict", writeReview(h, head, "approve", [{ summary: "bug" }]), "--thread", "thread-1"], /approves with blocking findings/],
+    [["--verdict", writeReview(h, head, "lgtm"), "--thread", "thread-1"], /must be approve or request-changes/],
+    [["--verdict", writeReview(h, head), "--thread", " "], /thread id/],
+  ];
+  for (const [argv, message] of refusals) {
+    h.output.length = 0;
+    assert.equal(await h.run("review", "m-1", ...argv), 1, argv.join(" "));
+    assert.match(h.output.join("\n"), message, argv.join(" "));
+  }
+  assert.equal(existsSync(join(h.root, "flight-records", "m-1", "reviews")), false);
+});
+
+test("mc review refuses when the Crew Roster gives the Reviewer the Crew's provider", async () => {
+  const h = harness("anthropic");
+  const head = await dockAndFix(h);
+  assert.equal(await review(h, head), 1);
+  assert.match(h.output.join("\n"), /gives the Reviewer the Crew's provider, anthropic/);
+});
+
+test("a review that requests changes goes back to the Crew once, then the second round is a hold for the Flight Director", async () => {
+  const h = harness();
+  const head = await dockAndFix(h);
+  await h.run("push", "m-1");
+  const bug = [{ summary: "the fix skips the empty page", file: "app/fix.txt" }];
+
+  assert.equal(await review(h, head, "request-changes", bug), 1, h.output.join("\n"));
+  assert.match(h.output.join("\n"), /blocking: the fix skips the empty page \(app\/fix\.txt\)/);
+  assert.equal(await h.run("land", "m-1", "--go"), 1);
+  assert.match(h.output.join("\n"), /requests changes, with 1 blocking/);
+
+  h.output.length = 0;
+  assert.equal(await review(h, head, "request-changes", bug), 4, h.output.join("\n"));
+  assert.match(h.output.join("\n"), /review round 2 of 2/);
+
+  assert.equal(await review(h, head), 0, h.output.join("\n"));
+  assert.equal(await h.run("land", "m-1", "--go"), 0, h.output.join("\n"));
 });

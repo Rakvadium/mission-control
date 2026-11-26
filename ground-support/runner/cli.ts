@@ -1,19 +1,20 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { type Profile, readStation, type Station } from "./catalog.ts";
 import { createDock, type Dock } from "./dock.ts";
 import { checkEnvironment } from "./environment.ts";
 import type { Forge } from "./forge.ts";
 import { git } from "./git.ts";
-import { gatherLandFacts, land, type LandRecord, readLandRecord, type ReviewVerdict, writeLandRecord } from "./land.ts";
+import { gatherLandFacts, land, type LandRecord, readLandRecord, writeLandRecord } from "./land.ts";
 import { type Harness, packKit } from "./kit.ts";
 import { appendEntry, type LogPaths } from "./mission-log.ts";
 import { type Exit, recover } from "./recovery.ts";
 import { fix } from "./fix.ts";
 import { acceptedFix, type GateAttempt, type TestTarget } from "./gate.ts";
 import { reproduce } from "./reproduce.ts";
+import { parseVerdict, recordReview, storedReviews } from "./review.ts";
 import { approveScope, requireScopeLock } from "./scope-lock.ts";
 
 export type Context = {
@@ -23,7 +24,7 @@ export type Context = {
   readonly scratchRoot: string;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly forge: (station: Station) => Forge;
-  readonly crewHarness: Harness;
+  readonly roster: { readonly crew: { readonly provider: string; readonly harness: Harness }; readonly reviewer: { readonly provider: string } };
   readonly profile: Profile;
   readonly print: (line: string) => void;
 };
@@ -35,7 +36,9 @@ type MissionState = {
   readonly pullRequest?: number;
 };
 
-const ARITY: Readonly<Record<string, number>> = { dock: 3, approve: 2, reproduce: 2, fix: 2, push: 2, land: 2, recover: 3 };
+const ARITY: Readonly<Record<string, number>> = { dock: 3, approve: 2, reproduce: 2, fix: 2, push: 2, review: 2, land: 2, recover: 3 };
+
+const REVIEW_ROUNDS = 2;
 
 const EXIT_FOR = { accepted: 0, refused: 1, infrastructure: 3, hold: 4, "safe-mode": 5 } as const;
 
@@ -45,7 +48,8 @@ const USAGE = `usage:
   mc reproduce <mission-id> --check <check> --file <test file> --name <exact test name>
   mc fix <mission-id>
   mc push <mission-id>
-  mc land <mission-id> --review <verdict.json> --go
+  mc review <mission-id> --verdict <verdict.json outside the Dock> --thread <Reviewer thread id>
+  mc land <mission-id> [--go]
   mc recover <mission-id> <landed|discard|scrub>`;
 
 export async function main(argv: readonly string[], context: Context): Promise<number> {
@@ -56,7 +60,8 @@ export async function main(argv: readonly string[], context: Context): Promise<n
       options: {
         brief: { type: "string" },
         allow: { type: "string", multiple: true },
-        review: { type: "string" },
+        verdict: { type: "string" },
+        thread: { type: "string" },
         check: { type: "string" },
         file: { type: "string" },
         name: { type: "string" },
@@ -86,8 +91,10 @@ export async function main(argv: readonly string[], context: Context): Promise<n
         return await runFix(context, need(first, "mission-id"));
       case "push":
         return await push(context, need(first, "mission-id"));
+      case "review":
+        return runReview(context, need(first, "mission-id"), need(values.verdict, "--verdict"), need(values.thread, "--thread"));
       case "land":
-        return await runLand(context, need(first, "mission-id"), need(values.review, "--review"), values.go);
+        return await runLand(context, need(first, "mission-id"), values.go);
       case "recover":
         return await runRecover(context, need(first, "mission-id"), exitOf(second));
       default:
@@ -112,15 +119,15 @@ function dock(context: Context, stationName: string, missionId: string, briefFil
   });
   mkdirSync(join(created.path, ".mission"), { recursive: true });
   writeFileSync(join(created.path, ".mission", "brief.md"), brief);
-  packKit(created.path, context.crewHarness);
+  packKit(created.path, context.roster.crew.harness);
   const state: MissionState = { missionId, station: station.name, dock: created };
   writeState(context, state);
   appendEntry(logPaths(context, state), missionId, "docked", {
     baseSha: created.baseSha,
     branch: created.branch,
-    crewHarness: context.crewHarness,
+    crewHarness: context.roster.crew.harness,
   });
-  context.print(`docked ${missionId} at ${created.path} on ${created.branch} from ${created.baseSha}, packed for ${context.crewHarness}`);
+  context.print(`docked ${missionId} at ${created.path} on ${created.branch} from ${created.baseSha}, packed for ${context.roster.crew.harness}`);
   return 0;
 }
 
@@ -215,7 +222,56 @@ async function push(context: Context, missionId: string): Promise<number> {
   return 0;
 }
 
-async function runLand(context: Context, missionId: string, reviewFile: string, go: boolean): Promise<number> {
+function runReview(context: Context, missionId: string, verdictFile: string, threadId: string): number {
+  const state = readState(context, missionId);
+  const records = recordsDir(context, missionId);
+  const lock = requireScopeLock(records, missionId);
+  const { crew, reviewer } = context.roster;
+  if (reviewer.provider === crew.provider) {
+    throw new Error(`the Crew Roster gives the Reviewer the Crew's provider, ${crew.provider}; Independent Review needs a different one`);
+  }
+  if (threadId.trim() === "") {
+    throw new Error("--thread needs the Reviewer's thread id");
+  }
+  const source = realpathSync(resolve(verdictFile));
+  const fromDock = relative(realpathSync(state.dock.path), source);
+  if (!fromDock.startsWith("..") && !isAbsolute(fromDock)) {
+    throw new Error(`the verdict file is inside the Dock, where the Crew can write; save the Reviewer's verdict outside it`);
+  }
+  const head = git(state.dock.path, ["rev-parse", "HEAD"]);
+  if (acceptedFix(records, lock.id, head) === undefined) {
+    throw new Error(`HEAD ${head} has no accepted Fix under Scope Lock ${lock.id}; the Reviewer reviews only what passed mc fix`);
+  }
+  const verdict = parseVerdict(readFileSync(source, "utf8"));
+  if (verdict.sha !== head) {
+    throw new Error(`the verdict covers ${verdict.sha}, not HEAD ${head}`);
+  }
+  const earlierRounds = storedReviews(records).filter((stored) => stored.verdict === "request-changes").length;
+  const stored = recordReview(records, {
+    ...verdict,
+    missionId,
+    scopeLockId: lock.id,
+    briefDigest: lock.briefDigest,
+    threadId,
+    crewProvider: crew.provider,
+    reviewerProvider: reviewer.provider,
+  });
+  appendEntry(logPaths(context, state), missionId, "reviewed", { sha: head, verdict: verdict.verdict, blocking: verdict.blocking.length, threadId });
+  for (const finding of verdict.blocking) {
+    context.print(`  - blocking: ${finding.summary}${finding.file === undefined ? "" : ` (${finding.file})`}`);
+  }
+  context.print(`Review ${verdict.verdict} at ${head} under Scope Lock ${lock.id}, from Reviewer thread ${threadId}; stored at ${stored.path}`);
+  if (verdict.verdict === "approve") {
+    return EXIT_FOR.accepted;
+  }
+  if (earlierRounds + 1 >= REVIEW_ROUNDS) {
+    context.print(`that is review round ${earlierRounds + 1} of ${REVIEW_ROUNDS} with blocking findings; the disagreement goes to the Flight Director`);
+    return EXIT_FOR.hold;
+  }
+  return EXIT_FOR.refused;
+}
+
+async function runLand(context: Context, missionId: string, go: boolean): Promise<number> {
   const state = readState(context, missionId);
   const station = readStation(context.catalogDir, state.station);
   const records = recordsDir(context, missionId);
@@ -257,7 +313,7 @@ async function runLand(context: Context, missionId: string, reviewFile: string, 
     scopeLockId: lock.id,
     briefDigest: lock.briefDigest,
     fix: acceptedFix(records, lock.id, headSha),
-    review: JSON.parse(readFileSync(reviewFile, "utf8")) as ReviewVerdict,
+    reviews: storedReviews(records),
     allowedFiles: lock.allowedFiles,
     flightDirectorGo: go,
   });

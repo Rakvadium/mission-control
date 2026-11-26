@@ -4,15 +4,8 @@ import { git } from "./git.ts";
 import { matchesAny } from "./glob.ts";
 import type { Forge } from "./forge.ts";
 import type { FixRecord } from "./gate.ts";
+import type { StoredReview } from "./review.ts";
 import type { Evidence } from "./verify.ts";
-
-export type Finding = { readonly summary: string; readonly file?: string };
-
-export type ReviewVerdict = {
-  readonly sha: string;
-  readonly blocking: readonly Finding[];
-  readonly nonBlocking: readonly Finding[];
-};
 
 export type StoredEvidence = { readonly path: string; readonly record: Evidence };
 
@@ -24,7 +17,7 @@ export type LandFacts = {
   readonly baseSha: string;
   readonly mergeBase: string;
   readonly evidence: StoredEvidence | undefined;
-  readonly review: ReviewVerdict | undefined;
+  readonly reviews: readonly StoredReview[];
   readonly changedPaths: readonly string[];
   readonly allowedFiles: readonly string[];
   readonly flightDirectorGo: boolean;
@@ -59,12 +52,19 @@ export function decideLand(facts: LandFacts): LandDecision {
   if (facts.mergeBase !== facts.baseSha) {
     reasons.push(`the branch is behind the base: it forks from ${facts.mergeBase}, the base is at ${facts.baseSha}`);
   }
-  if (facts.review === undefined) {
-    reasons.push("there is no Independent Review verdict");
-  } else if (facts.review.sha !== facts.headSha) {
-    reasons.push(`the review covers ${facts.review.sha}, not ${facts.headSha}`);
-  } else if (facts.review.blocking.length > 0) {
-    reasons.push(`the review has ${facts.review.blocking.length} blocking finding(s)`);
+  const review = facts.reviews
+    .filter(
+      (stored) =>
+        stored.sha === facts.headSha &&
+        stored.missionId === facts.missionId &&
+        stored.scopeLockId === facts.scopeLockId &&
+        stored.briefDigest === facts.briefDigest,
+    )
+    .at(-1);
+  if (review === undefined) {
+    reasons.push(`no stored Independent Review for ${facts.headSha} under Scope Lock ${facts.scopeLockId} on this mission and Brief; run mc review`);
+  } else if (review.verdict !== "approve" || review.blocking.length > 0) {
+    reasons.push(`the latest review requests changes, with ${review.blocking.length} blocking finding(s)`);
   }
   const outside = facts.changedPaths.filter((path) => !matchesAny(path, facts.allowedFiles));
   if (outside.length > 0) {
@@ -96,7 +96,7 @@ export type GatherInput = {
   readonly scopeLockId: number;
   readonly briefDigest: string;
   readonly fix: FixRecord | undefined;
-  readonly review: ReviewVerdict | undefined;
+  readonly reviews: readonly StoredReview[];
   readonly allowedFiles: readonly string[];
   readonly flightDirectorGo: boolean;
 };
@@ -116,7 +116,7 @@ export function gatherLandFacts(input: GatherInput): LandFacts {
     baseSha,
     mergeBase,
     evidence: input.fix === undefined ? undefined : { path: input.fix.evidencePath, record: JSON.parse(readFileSync(input.fix.evidencePath, "utf8")) as Evidence },
-    review: input.review,
+    reviews: input.reviews,
     changedPaths,
     allowedFiles: input.allowedFiles,
     flightDirectorGo: input.flightDirectorGo,

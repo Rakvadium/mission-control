@@ -21,7 +21,7 @@ Version 0.2, 2026-11-25. The single source of truth for Mission Control vocabula
 
 One Station (`caleb-mills-dev`), the bug-fix Profile only, two human holds, and a deterministic runner that enforces every gate.
 
-Intake, Brief, Lock + Dock, Preflight, Crew explores and writes the pre-launch packet, **Built-in Hold 1: pre-launch approval** (Scope Lock), Reproduce, Fix, Verify, Independent Review, Draft PR, **Built-in Hold 2: Validate + Land**, Mission Report, Archive, Undock.
+Intake, Brief, Lock + Dock, Preflight, Crew explores and writes the pre-launch packet, **Built-in Hold 1: pre-launch approval** (Scope Lock), Reproduce, Fix, Verify, PR, Independent Review, **Built-in Hold 2: Validate + Land**, Mission Report, Archive, Undock.
 
 The core principle: **scripts enforce, agents propose.** Agents draft, build and report. The runner decides whether a step passed. Prompts carry guidance only.
 
@@ -46,7 +46,7 @@ The core principle: **scripts enforce, agents propose.** Agents draft, build and
 - Factory: the worker agent that builds in the Dock. A fresh process for each Stage. It explores read-only, writes the pre-launch packet, executes Stages and reports in a structured format. It never makes Go/No-Go calls or calls Aborts. During a Hold the process exits rather than waiting. Assigned in the Crew Roster: Opus 5.5 in Claude Code.
 
 **Reviewer** [FACTORY] · MVP
-- Factory: the read-only agent that performs Independent Review. Must come from a different provider than the Crew, and the runner refuses a same-provider assignment. Assigned in the Crew Roster: GPT-6.2 Astra in Codex.
+- Factory: the read-only agent that performs Independent Review. Must come from a different provider than the Crew: `mc review` refuses when the Crew Roster gives both the same provider. That is a check of the roster, not of who actually called. Assigned in the Crew Roster: GPT-6.2 Astra in Codex.
 
 **Runner** [FACTORY] · MVP
 - Factory: the deterministic program at the heart of Ground Support. It owns `state.json`, creates and removes Docks, runs checks, records evidence, classifies failures, enforces budgets, gates Land and archives records. Agents propose transitions, and only the runner writes them. TypeScript on the current Node LTS, with no dependencies and tests in `node:test`. Written from scratch, with forgeline as a design reference and a source of refusal scenarios only.
@@ -379,7 +379,7 @@ The core principle: **scripts enforce, agents propose.** Agents draft, build and
 
 **Independent Review** [NASA] · MVP
 - Real: NASA runs an Independent Verification and Validation (IV&V) program, organized apart from the projects it reviews.
-- Factory: the Reviewer, from a different provider and working read-only, sees the Brief, the diff from base to head, and the evidence, never the Crew's reasoning. It returns `{verdict, blocking[], non_blocking[]}` tied to the SHA. Blocking covers only:
+- Factory: the Reviewer, from a different provider and working read-only, sees the Brief, the diff from base to head, and the evidence, never the Crew's reasoning. It returns `{sha, verdict, blocking[], nonBlocking[]}`, where the verdict is `approve` or `request-changes`. `mc review` stores it in Flight Records, bound to HEAD, the mission, the Brief digest, the Scope Lock and the Reviewer's thread, and Land reads only stored verdicts. Blocking covers only:
   - Done when isn't met
   - the oracle was weakened or skipped
   - a secret leak or a bypass of main
@@ -508,7 +508,7 @@ All Deferred. Whether these stay a numbered Phase is open.
 - Real: the vehicle returns to the surface.
 - Factory: the runner merges the Payload only on the Flight Director's command. The gate:
   - HEAD passed the Fix gate under the current Scope Lock, and that Fix's Evidence record passed for this SHA, mission and Brief
-  - there are no blocking review findings
+  - the latest stored review for HEAD approves, with no blocking findings
   - the diff stays within the allowed files
   - the branch is up to date with base, or the base SHA is recorded
 

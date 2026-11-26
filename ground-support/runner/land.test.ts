@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { decideLand, gatherLandFacts, land, type LandFacts } from "./land.ts";
 import { commit, makeStation, sh } from "./test-station.ts";
+import type { StoredReview } from "./review.ts";
 import type { Evidence } from "./verify.ts";
 
 const HEAD = "a".repeat(40);
@@ -24,6 +25,23 @@ function evidence(overrides: Partial<Evidence> = {}): Evidence {
   };
 }
 
+function review(overrides: Partial<StoredReview> = {}): StoredReview {
+  return {
+    sha: HEAD,
+    verdict: "approve",
+    blocking: [],
+    nonBlocking: [{ summary: "style" }],
+    missionId: "m-1",
+    scopeLockId: 1,
+    briefDigest: "sha256:brief",
+    threadId: "thread-1",
+    crewProvider: "anthropic",
+    reviewerProvider: "openai",
+    at: "2026-11-26T00:02:00.000Z",
+    ...overrides,
+  };
+}
+
 function facts(overrides: Partial<LandFacts> = {}): LandFacts {
   return {
     missionId: "m-1",
@@ -33,7 +51,7 @@ function facts(overrides: Partial<LandFacts> = {}): LandFacts {
     baseSha: BASE,
     mergeBase: BASE,
     evidence: { path: "/evidence/run.json", record: evidence() },
-    review: { sha: HEAD, blocking: [], nonBlocking: [{ summary: "style" }] },
+    reviews: [review()],
     changedPaths: ["app/page.tsx", "app/page.test.ts"],
     allowedFiles: ["app/**"],
     flightDirectorGo: true,
@@ -72,13 +90,15 @@ test("a branch that is behind the base is refused, because the merged result was
   assert.match(refusal(facts({ mergeBase: "d".repeat(40) })).join(), /behind the base/);
 });
 
-test("the review must exist, cover this SHA and have no blocking findings", () => {
-  assert.match(refusal(facts({ review: undefined })).join(), /no Independent Review/);
-  assert.match(refusal(facts({ review: { sha: BASE, blocking: [], nonBlocking: [] } })).join(), /covers/);
-  assert.match(
-    refusal(facts({ review: { sha: HEAD, blocking: [{ summary: "bug" }], nonBlocking: [] } })).join(),
-    /blocking/,
-  );
+test("only a stored review for this SHA, mission, Brief and current Scope Lock counts, and the latest must approve", () => {
+  assert.match(refusal(facts({ reviews: [] })).join(), /no stored Independent Review/);
+  for (const stale of [review({ sha: BASE }), review({ missionId: "m-2" }), review({ scopeLockId: 0 }), review({ briefDigest: "sha256:other" })]) {
+    assert.match(refusal(facts({ reviews: [stale] })).join(), /no stored Independent Review/);
+  }
+  const changes = review({ verdict: "request-changes", blocking: [{ summary: "bug" }] });
+  assert.match(refusal(facts({ reviews: [review(), changes] })).join(), /requests changes, with 1 blocking/);
+  assert.match(refusal(facts({ reviews: [review({ verdict: "request-changes" })] })).join(), /requests changes/);
+  assert.equal(decideLand(facts({ reviews: [changes, review()] })).go, true);
 });
 
 test("a change outside the allowed files is refused and named", () => {
@@ -88,7 +108,7 @@ test("a change outside the allowed files is refused and named", () => {
 });
 
 test("every reason is reported at once", () => {
-  assert.equal(refusal(facts({ flightDirectorGo: false, review: undefined, changedPaths: ["x"] })).length, 3);
+  assert.equal(refusal(facts({ flightDirectorGo: false, reviews: [], changedPaths: ["x"] })).length, 3);
 });
 
 test("gathering facts reads the branch's changes and position against the remote base", () => {
@@ -104,7 +124,7 @@ test("gathering facts reads the branch's changes and position against the remote
     scopeLockId: 1,
     briefDigest: "sha256:brief",
     fix: undefined,
-    review: undefined,
+    reviews: [],
     allowedFiles: ["app/**"],
     flightDirectorGo: true,
   };
