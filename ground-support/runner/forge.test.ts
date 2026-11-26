@@ -6,27 +6,26 @@ import { fakeGh } from "./test-station.ts";
 
 const HEAD = "a".repeat(40);
 
-test("merge marks the draft PR ready, squash-merges with the head commit pinned and returns the merged SHA", async () => {
+test("merge squash-merges with the head commit pinned and returns the merged SHA", async () => {
   const gh = fakeGh(`if(a[1]==="view")process.stdout.write("${"e".repeat(40)}\\n");`);
 
   const merged = await ghForge("owner/site", tmpdir(), gh.env).merge(42, HEAD);
 
   assert.equal(merged, "e".repeat(40));
-  assert.deepEqual(gh.calls()[0], ["pr", "ready", "42", "--repo", "owner/site"]);
-  const merge = gh.calls()[1] ?? [];
+  const merge = gh.calls()[0] ?? [];
   assert.deepEqual(merge.slice(0, 3), ["pr", "merge", "42"]);
   assert.ok(merge.includes("--squash"));
   assert.equal(merge[merge.indexOf("--match-head-commit") + 1], HEAD);
 });
 
-test("opening a draft PR returns the number from the URL GitHub prints", async () => {
+test("opening a PR makes it ready for review and returns the number from the URL GitHub prints", async () => {
   const gh = fakeGh(`process.stdout.write("https://github.com/owner/site/pull/17\\n");`);
 
   const number = await ghForge("owner/site", tmpdir(), gh.env).openPullRequest("mission/m-1", "main", "Fix it", "body");
 
   assert.equal(number, 17);
   const create = gh.calls()[0] ?? [];
-  assert.ok(create.includes("--draft"));
+  assert.equal(create.includes("--draft"), false);
   assert.equal(create[create.indexOf("--head") + 1], "mission/m-1");
 });
 

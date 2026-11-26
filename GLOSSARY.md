@@ -238,7 +238,7 @@ The core principle: **scripts enforce, agents propose.** Agents draft, build and
 
 **Payload** [NASA] · MVP
 - Real: what the mission exists to deliver.
-- Factory: the deliverable, a diff and its draft PR. It never includes the tools the Crew carries. The diff must stay within the allowed files.
+- Factory: the deliverable, a diff and its PR, opened ready for review once Fix evidence and the review exist. It never includes the tools the Crew carries. The diff must stay within the allowed files.
 
 **Allowed Files** [FACTORY] · MVP
 - Factory: the files the pre-launch packet expects to change, frozen at Scope Lock. The Land gate and Independent Review both reject changes outside them.
@@ -430,7 +430,7 @@ The core principle: **scripts enforce, agents propose.** Agents draft, build and
 
 **Abort** [NASA] · MVP
 - Real: a planned early end to a flight, with more than one way to reach a safe state.
-- Factory: always the Flight Director's call, never the Crew's or CAPCOM's. MVP flag: `--discard` (tear down the Dock and branch, close the draft PR, keep the records), which shares a code path with Scrub. `--shelve` (freeze the Dock for later) and `--salvage` (keep a smaller verified partial Payload) are Deferred.
+- Factory: always the Flight Director's call, never the Crew's or CAPCOM's. MVP flag: `--discard` (tear down the Dock and branch, close the PR, keep the records), which shares a code path with Scrub. `--shelve` (freeze the Dock for later) and `--salvage` (keep a smaller verified partial Payload) are Deferred.
 - Command: `/abort --discard | --shelve | --salvage`
 
 **Diff Risk Check** [FACTORY] · Deferred

@@ -21,7 +21,7 @@ export function ghForge(repository: string, cwd: string, env: Readonly<Record<st
   };
   return {
     openPullRequest: async (branch, base, title, body) => {
-      const url = await gh(["pr", "create", "--repo", repository, "--draft", "--head", branch, "--base", base, "--title", title, "--body", body]);
+      const url = await gh(["pr", "create", "--repo", repository, "--head", branch, "--base", base, "--title", title, "--body", body]);
       const number = Number(/\/pull\/(\d+)\s*$/.exec(url)?.[1]);
       if (!Number.isInteger(number)) {
         throw new Error(`gh pr create returned no pull request URL: ${url}`);
@@ -30,7 +30,6 @@ export function ghForge(repository: string, cwd: string, env: Readonly<Record<st
     },
     merge: async (pullRequest, headSha) => {
       const number = String(pullRequest);
-      await gh(["pr", "ready", number, "--repo", repository]);
       await gh(["pr", "merge", number, "--repo", repository, "--squash", "--match-head-commit", headSha]);
       return gh(["pr", "view", number, "--repo", repository, "--json", "mergeCommit", "--jq", ".mergeCommit.oid"]);
     },

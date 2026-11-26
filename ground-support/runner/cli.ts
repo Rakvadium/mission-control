@@ -116,7 +116,7 @@ async function push(context: Context, missionId: string): Promise<number> {
     const pullRequest = await context.forge(station).openPullRequest(state.dock.branch, station.baseBranch, title, `Mission ${missionId}`);
     writeState(context, { ...state, pullRequest });
     appendEntry(logPaths(context, state), missionId, "pushed", { pullRequest });
-    context.print(`pushed ${state.dock.branch} and opened draft PR #${pullRequest}`);
+    context.print(`pushed ${state.dock.branch} and opened PR #${pullRequest}`);
   } else {
     appendEntry(logPaths(context, state), missionId, "pushed", { pullRequest: state.pullRequest });
     context.print(`pushed ${state.dock.branch} to PR #${state.pullRequest}`);
