@@ -1,0 +1,31 @@
+Concepts
+- Mission Control
+- Loadout
+- Missions
+- Preflight
+- Station
+- Launch
+- Telemetry
+- Stages/Legs/Phases
+- Landing
+- Abort
+- Testing (unit testing, linting, etc..)
+- Validate, Verify Mission Completeness
+- Mission Log
+- Diagnostics, Anomaly Check, Troubleshoot
+- Calibrate, Tune, Optimize (small fixes/corrections)
+- Overhaul (refactor, big changes)
+- Integrate (add new features, functionalities, behaviors)
+- Don't contaminate mission control
+- Vitals (general system check)
+- Brief / Status report (simple explanation)
+- Expand, Full Report, Detail Telemetry
+- Investigate, Probe, Analyze
+- Clarify, Confirm
+- Walkthrough, Procedure Review
+- Mission Report
+- Confirm Mission Scope
+- Relay, Transmit
+- Synthesize (figure out how to combine ideas)
+- Prototype
+- Arena
