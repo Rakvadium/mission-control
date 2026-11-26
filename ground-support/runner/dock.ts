@@ -1,6 +1,6 @@
-import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { git } from "./git.ts";
 
 export type DockRequest = {
   readonly missionId: string;
@@ -126,8 +126,4 @@ function excludeMissionDir(stationPath: string): void {
   if (!current.split(/\r?\n/).includes(MISSION_DIR)) {
     appendFileSync(exclude, `${current === "" || current.endsWith("\n") ? "" : "\n"}${MISSION_DIR}\n`);
   }
-}
-
-function git(cwd: string, args: readonly string[]): string {
-  return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }

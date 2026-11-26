@@ -1,32 +1,12 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createDock, DockRefused, type DockRequest, removeDock } from "./dock.ts";
-
-function git(cwd: string, ...args: string[]): string {
-  return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-}
-
-function commit(repo: string, file: string): string {
-  writeFileSync(join(repo, file), file);
-  git(repo, "add", file);
-  git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", file);
-  return git(repo, "rev-parse", "HEAD");
-}
+import { commit, sh as git, makeStation } from "./test-station.ts";
 
 function station(): { request: (missionId: string) => DockRequest; origin: string; stationPath: string } {
-  const root = mkdtempSync(join(tmpdir(), "dock-test-"));
-  const origin = join(root, "origin");
-  const seed = join(root, "seed");
-  const stationPath = join(root, "station");
-  mkdirSync(seed);
-  git(seed, "init", "-q", "-b", "main");
-  commit(seed, "a.txt");
-  git(root, "clone", "-q", "--bare", seed, origin);
-  git(root, "clone", "-q", origin, stationPath);
+  const { root, origin, stationPath } = makeStation();
   return {
     origin,
     stationPath,
