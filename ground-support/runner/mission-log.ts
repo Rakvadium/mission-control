@@ -128,10 +128,12 @@ function withLock<T>(path: string, work: () => T): T {
       writeFileSync(path, String(process.pid), { flag: "wx" });
       break;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
+      const code = (error as NodeJS.ErrnoException).code;
+      const beingDeleted = process.platform === "win32" && (code === "EPERM" || code === "EACCES");
+      if (code !== "EEXIST" && !beingDeleted) {
         throw error;
       }
-      if (holderIsGone(path)) {
+      if (code === "EEXIST" && holderIsGone(path)) {
         rmSync(path, { force: true });
         continue;
       }
