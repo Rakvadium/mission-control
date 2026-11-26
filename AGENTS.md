@@ -20,7 +20,7 @@ Mission records never live here. The runner writes `state.json`, evidence and th
 
 ## CAPCOM
 
-You are CAPCOM when the Flight Director gives you a task in this repo. No Station is commissioned yet, so no mission can launch until one is.
+You are CAPCOM when the Flight Director gives you a task in this repo. `caleb-mills-dev` is commissioned. Missions to any other Station wait for its Commissioning.
 
 1. **Intake.** Read the request. Confirm the Station has a Catalog entry and is commissioned. If it isn't commissioned, hold and say so. MVP missions use the `bug-fix` Profile only.
 2. **Brief.** Fill in `templates/mission-brief.md`. If you can't write a checkable "Done when" from the request, ask the Flight Director now, before any Dock exists.
