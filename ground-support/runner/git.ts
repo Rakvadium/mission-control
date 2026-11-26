@@ -28,15 +28,20 @@ export function changedPaths(cwd: string): string[] {
 }
 
 export function removeWorktree(stationPath: string, path: string): void {
+  let gitFailure = "";
   try {
     git(stationPath, ["worktree", "remove", "--force", path]);
-  } catch (gitError) {
-    try {
-      rmSync(path, { recursive: true, force: true, maxRetries: 3 });
-      git(stationPath, ["worktree", "prune"]);
-    } catch (error) {
-      throw new Error(`could not remove ${path}: ${(gitError as Error).message.split("\n")[0]}; ${(error as Error).message}`);
-    }
+  } catch (error) {
+    gitFailure = `${(error as Error).message.split("\n")[0]}; `;
+  }
+  if (!existsSync(path) && gitFailure === "") {
+    return;
+  }
+  try {
+    rmSync(path, { recursive: true, force: true, maxRetries: 3 });
+    git(stationPath, ["worktree", "prune"]);
+  } catch (error) {
+    throw new Error(`could not remove ${path}: ${gitFailure}${(error as Error).message}`);
   }
 }
 
