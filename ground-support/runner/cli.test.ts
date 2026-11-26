@@ -63,6 +63,7 @@ function harness(reviewerProvider = "openai", crewHarness: CrewHarness = "claude
   };
   const context: Context = {
     missionControl: join(root, "mission-control"),
+    simKeys: join(root, "sim-keys"),
     catalogDir,
     docksRoot: join(root, "docks"),
     flightRecordsRoot: join(root, "flight-records"),

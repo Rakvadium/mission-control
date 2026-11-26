@@ -469,6 +469,8 @@ All Deferred. Whether these stay a numbered Phase is open.
   - Sim records stay separate from real ones
   - the Reviewer never sees the answer key, and grading happens only in the runner
 
+  In the MVP: `stations/sim-station.md` lists the three seeded-bug scenarios. `mc sim-reset` points the Station at a scenario, the Kit denies the Crew any access to `../sim-keys/`, and `mc sim-grade` runs the hidden acceptance test against the last accepted Fix, recording the grade in `flight-records/sims/`. Sim missions end at the Fix gate.
+
 **Prototype** [NASA] · Deferred
 - Real: technology demonstrations prove an approach before an operational mission.
 - Factory: a throwaway build that settles a design question. Its Payload is a decision, never shippable code. No rule enforces that yet.

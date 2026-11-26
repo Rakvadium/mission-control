@@ -32,6 +32,8 @@ test("the Catalog reads a Station's test paths and each check's optional cases c
   assert.deepEqual(station.checks[0]?.cases, ["node", "scripts/test-case.mjs", "storybook"]);
   assert.equal(station.checks[1]?.cases, undefined);
   assert.equal(station.checks[1]?.outputCapBytes, 1024 * 1024);
+  assert.equal(station.sim, false);
+  assert.equal(readStation(catalog(block({ ...valid, sim: true })), "s").sim, true);
 });
 
 test("an entry with no json block, or a missing or mistyped field, is rejected by name", () => {
@@ -42,6 +44,7 @@ test("an entry with no json block, or a missing or mistyped field, is rejected b
     ["empty argv", block({ ...valid, checks: [{ name: "x", argv: [], timeoutMs: 1 }] }), /"argv"/],
     ["string timeout", block({ ...valid, checks: [{ name: "x", argv: ["a"], timeoutMs: "1" }] }), /"timeoutMs"/],
     ["non-string test path", block({ ...valid, testPaths: [3] }), /"testPaths"/],
+    ["non-boolean sim", block({ ...valid, sim: "yes" }), /"sim"/],
     ["bad cases command", block({ ...valid, checks: [{ name: "x", argv: ["a"], timeoutMs: 1, cases: "node x" }] }), /"cases"/],
   ];
   for (const [label, entry, message] of broken) {

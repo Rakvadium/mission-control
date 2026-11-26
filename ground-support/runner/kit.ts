@@ -5,7 +5,7 @@ import { excludeFromGit } from "./git.ts";
 
 export type Harness = "claude-code" | "codex" | "antigravity" | "grok-build" | "cursor";
 
-export type KitPaths = { readonly missionControl: string; readonly flightRecords: string };
+export type KitPaths = { readonly missionControl: string; readonly flightRecords: string; readonly simKeys: string };
 
 const HARNESSES: readonly Harness[] = ["claude-code", "codex", "antigravity", "grok-build", "cursor"];
 
@@ -35,6 +35,8 @@ export function packKit(dockPath: string, harness: Harness, paths: KitPaths): st
         "Edit(/.claude/**)",
         `Edit(${absoluteRule(paths.missionControl)}/**)`,
         `Edit(${absoluteRule(paths.flightRecords)}/**)`,
+        `Read(${absoluteRule(paths.simKeys)}/**)`,
+        `Edit(${absoluteRule(paths.simKeys)}/**)`,
         "Bash(git push *)",
         "Bash(gh *)",
         "Bash(node *mc.ts *)",

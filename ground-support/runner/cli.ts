@@ -14,11 +14,13 @@ import { type Exit, recover } from "./recovery.ts";
 import { fix } from "./fix.ts";
 import { acceptedFix, acceptedReproduce, type GateAttempt, type TestTarget } from "./gate.ts";
 import { reproduce } from "./reproduce.ts";
+import { gradeMission, readScenario, resetScenario } from "./sim.ts";
 import { parseVerdict, recordReview, storedReviews } from "./review.ts";
 import { approveScope, requireScopeLock } from "./scope-lock.ts";
 
 export type Context = {
   readonly missionControl: string;
+  readonly simKeys: string;
   readonly catalogDir: string;
   readonly docksRoot: string;
   readonly flightRecordsRoot: string;
@@ -38,7 +40,7 @@ type MissionState = {
   readonly pullRequest?: number;
 };
 
-const ARITY: Readonly<Record<string, number>> = { dock: 3, approve: 2, submit: 2, reproduce: 2, fix: 2, push: 2, review: 2, land: 2, recover: 3 };
+const ARITY: Readonly<Record<string, number>> = { dock: 3, approve: 2, submit: 2, reproduce: 2, fix: 2, push: 2, review: 2, land: 2, recover: 3, "sim-reset": 3, "sim-grade": 3 };
 
 const REVIEW_ROUNDS = 2;
 
@@ -53,7 +55,9 @@ const USAGE = `usage:
   mc push <mission-id>
   mc review <mission-id> --verdict <verdict.json outside the Dock> --thread <Reviewer thread id>
   mc land <mission-id> [--go]
-  mc recover <mission-id> <landed|discard|scrub>`;
+  mc recover <mission-id> <landed|discard|scrub>
+  mc sim-reset <sim station> <scenario>
+  mc sim-grade <mission-id> <scenario>`;
 
 export async function main(argv: readonly string[], context: Context): Promise<number> {
   try {
@@ -101,6 +105,26 @@ export async function main(argv: readonly string[], context: Context): Promise<n
         return runReview(context, need(first, "mission-id"), need(values.verdict, "--verdict"), need(values.thread, "--thread"));
       case "land":
         return await runLand(context, need(first, "mission-id"), values.go);
+      case "sim-reset": {
+        const station = readStation(context.catalogDir, need(first, "station"));
+        const sha = resetScenario(station, readScenario(context.simKeys, need(second, "scenario")), context.docksRoot);
+        context.print(`reset ${station.name} ${station.baseBranch} to scenario ${second} at ${sha}`);
+        return 0;
+      }
+      case "sim-grade": {
+        const missionId = need(first, "mission-id");
+        const state = readState(context, missionId);
+        const grade = await gradeMission(
+          readStation(context.catalogDir, state.station),
+          readScenario(context.simKeys, need(second, "scenario")),
+          missionId,
+          recordsDir(context, missionId),
+          context.scratchRoot,
+          join(context.flightRecordsRoot, "sims"),
+        );
+        context.print(`Sim ${grade.scenario} for ${missionId}: ${grade.outcome}${grade.sha === undefined ? "" : ` at ${grade.sha}`}`);
+        return grade.outcome === "passed" ? 0 : 1;
+      }
       case "recover":
         return await runRecover(context, need(first, "mission-id"), exitOf(second));
       default:
@@ -129,6 +153,7 @@ function dock(context: Context, stationName: string, missionId: string, briefFil
   const digest = packKit(created.path, context.roster.crew.harness, {
     missionControl: context.missionControl,
     flightRecords: context.flightRecordsRoot,
+    simKeys: context.simKeys,
   });
   const state: MissionState = { missionId, station: station.name, dock: created, kitDigest: digest };
   writeState(context, state);

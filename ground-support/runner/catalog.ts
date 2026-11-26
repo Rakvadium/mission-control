@@ -11,6 +11,7 @@ export type Station = {
   readonly testPaths: readonly string[];
   readonly setup: readonly Step[];
   readonly checks: readonly CatalogCheck[];
+  readonly sim: boolean;
 };
 
 export type Argv = readonly [string, ...string[]];
@@ -42,6 +43,7 @@ export function readStation(catalogDir: string, name: string): Station {
     testPaths: list(raw, "testPaths", file).map((value) => (typeof value === "string" && value !== "" ? value : fail(file, "testPaths"))),
     setup: list(raw, "setup", file).map((value) => step(value, file)),
     checks: list(raw, "checks", file).map((value) => catalogCheck(value, file)),
+    sim: raw.sim === undefined ? false : typeof raw.sim === "boolean" ? raw.sim : fail(file, "sim"),
   };
 }
 

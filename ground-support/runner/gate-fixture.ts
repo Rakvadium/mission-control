@@ -47,6 +47,7 @@ export function gateStation(seed: Record<string, string> = {}, extra: { setup?: 
       { name: "lint", ...node("const fs = require('fs'); process.exit(fs.existsSync('src/lint-broken.txt') || fs.existsSync('tests/lint-broken.test.txt') ? 1 : 0)") },
       ...(extra.checks ?? []),
     ],
+    sim: false,
   };
   const docksRoot = join(root, "docks");
   const dock = createDock({ missionId: "m-1", station: "site", stationPath, baseBranch: "main", docksRoot });
