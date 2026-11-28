@@ -1279,12 +1279,12 @@ async function pickRocket(id) {
 }
 
 function showTab(tab) {
-	const docs = tab === "docs";
-	$("#skyport").hidden = docs;
-	$("#docs").hidden = !docs;
-	document.querySelectorAll(".docs-tools").forEach((el) => (el.hidden = !docs));
-	document.querySelectorAll("[data-tab]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === tab)));
-	if (docs) window.dispatchEvent(new Event("resize"));
+	document.querySelectorAll("[data-tab]").forEach((b) => {
+		b.setAttribute("aria-selected", String(b.dataset.tab === tab));
+		$(`#${b.dataset.tab}`).hidden = b.dataset.tab !== tab;
+	});
+	document.querySelectorAll(".docs-tools").forEach((el) => (el.hidden = tab !== "docs"));
+	if (tab === "docs") window.dispatchEvent(new Event("resize"));
 }
 
 function openDocs(id) {

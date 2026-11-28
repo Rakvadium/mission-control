@@ -7,12 +7,15 @@
 	<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@400;600;700;800&display=swap">
 	<link rel="stylesheet" href="/style.css">
 	<link rel="stylesheet" href="/skyport.css">
+	<link rel="stylesheet" href="/flight.css">
 </head>
 <body>
 	<header>
 		<strong class="brand">Mission Control <span>Studio</span></strong>
 		<nav class="tabs" role="tablist" aria-label="View">
 			<button role="tab" data-tab="skyport" aria-selected="true">Skyport</button>
+			<button role="tab" data-tab="flight-plan" aria-selected="false">Flight Plan</button>
+			<button role="tab" data-tab="flight-log" aria-selected="false">Flight Log</button>
 			<button role="tab" data-tab="docs" aria-selected="false">Docs</button>
 		</nav>
 		<span class="docs-tools" hidden>
@@ -32,6 +35,27 @@
 		<div class="stage">
 			<div class="scene" id="sky-scene"></div>
 			<aside class="card" id="sky-card" aria-live="polite"></aside>
+		</div>
+	</section>
+	<section id="flight-plan" class="flight" hidden>
+		<div class="controls">
+			<h1>Flight <span>Plan</span></h1>
+			<p class="hint" id="plan-sub"></p>
+		</div>
+		<div class="stage">
+			<div class="canvas" id="plan-canvas"></div>
+			<aside class="card" id="plan-card" aria-live="polite"></aside>
+		</div>
+	</section>
+	<section id="flight-log" class="flight" hidden>
+		<div class="controls">
+			<h1>Flight <span>Log</span></h1>
+			<div class="chips" id="log-chips" role="group" aria-label="Mission"></div>
+			<button class="btn" id="replay" disabled>▶ Replay</button>
+		</div>
+		<div class="stage">
+			<div class="canvas" id="log-canvas"></div>
+			<aside class="card" id="log-card" aria-live="polite"></aside>
 		</div>
 	</section>
 	<main id="docs" hidden>
@@ -135,5 +159,6 @@
 	<div id="toast" hidden></div>
 	<script src="/app.js" type="module"></script>
 	<script src="/skyport.js" type="module"></script>
+	<script src="/flight.js" type="module"></script>
 </body>
 </html>

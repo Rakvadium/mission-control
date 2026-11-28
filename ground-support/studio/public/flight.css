@@ -1,0 +1,56 @@
+:is(#flight-plan, #flight-log) .stage { grid-template-columns: minmax(0, 1fr) 300px; }
+@media (max-width: 900px) { :is(#flight-plan, #flight-log) .stage { grid-template-columns: minmax(0, 1fr); } }
+:is(#flight-plan, #flight-log) .canvas { position: relative; border: 2px solid var(--panel-edge); border-radius: 26px; overflow-x: auto; min-width: 0; background: #0a0d2c; box-shadow: 0 30px 80px rgba(0, 0, 0, 0.45), inset 0 0 0 1px rgba(255, 255, 255, 0.04); }
+:is(#flight-plan, #flight-log) .canvas svg { display: block; width: 100%; min-width: 900px; height: auto; }
+:is(#flight-plan, #flight-log) .pad { padding: 20px; margin: 0; }
+:is(#flight-plan, #flight-log) .lane-name { font: 700 15px var(--display); fill: var(--ink); }
+:is(#flight-plan, #flight-log) .lane-sub { font: 700 11px var(--body); fill: var(--muted); }
+:is(#flight-plan, #flight-log) .node { cursor: default; transition: opacity 0.2s; outline: none; }
+:is(#flight-plan, #flight-log) .node .ring { fill: none; stroke: var(--info); stroke-width: 2.5; opacity: 0; }
+:is(#flight-plan, #flight-log) .node:focus-visible .ring { opacity: 1; }
+:is(#flight-plan, #flight-log) .node .shape { stroke: var(--outline); stroke-width: 2.5; }
+:is(#flight-plan, #flight-log) .node.step .shape { fill: #232a6e; stroke: #4a51ad; }
+:is(#flight-plan, #flight-log) .node.gate .shape { fill: #1f3f7a; stroke: var(--info); }
+:is(#flight-plan, #flight-log) .node.hold .shape { fill: var(--hold); }
+:is(#flight-plan, #flight-log) .node-label { font: 600 11.5px var(--display); fill: var(--ink); pointer-events: none; }
+:is(#flight-plan, #flight-log) .node.hold .node-label { fill: var(--outline); }
+:is(#flight-plan, #flight-log) .node:hover .shape, :is(#flight-plan, #flight-log) .node:focus .shape { filter: brightness(1.25); }
+:is(#flight-plan, #flight-log) .edge { transition: opacity 0.2s; }
+:is(#flight-plan, #flight-log) .edge path { fill: none; }
+:is(#flight-plan, #flight-log) .edge.main path { stroke: var(--go); stroke-width: 3.5; stroke-opacity: 0.85; }
+:is(#flight-plan, #flight-log) .edge.refuse path { stroke: var(--stop); stroke-width: 2.4; }
+:is(#flight-plan, #flight-log) .edge.hold path { stroke: var(--hold); stroke-width: 2.2; stroke-dasharray: 7 6; }
+:is(#flight-plan, #flight-log) .edge-label { font: 700 10.5px var(--body); paint-order: stroke; stroke: #0a0d2c; stroke-width: 4px; stroke-linejoin: round; }
+:is(#flight-plan, #flight-log) .edge.refuse .edge-label { fill: var(--stop); }
+:is(#flight-plan, #flight-log) .edge.hold .edge-label { fill: var(--hold); }
+:is(#flight-plan, #flight-log) svg.dim .node:not(.on), :is(#flight-plan, #flight-log) svg.dim .edge:not(.on) { opacity: 0.14; }
+:is(#flight-plan, #flight-log) ul.key { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 0.86rem; }
+:is(#flight-plan, #flight-log) ul.key li { display: flex; align-items: center; gap: 10px; }
+:is(#flight-plan, #flight-log) ul.key svg { width: 40px; height: 20px; flex: none; }
+:is(#flight-plan, #flight-log) .k-main { stroke: var(--go); stroke-width: 3.5; }
+:is(#flight-plan, #flight-log) .k-refuse { fill: none; stroke: var(--stop); stroke-width: 2.4; }
+:is(#flight-plan, #flight-log) .k-hold { stroke: var(--hold); stroke-width: 2.2; stroke-dasharray: 6 4; }
+:is(#flight-plan, #flight-log) .k-gate { fill: #1f3f7a; stroke: var(--info); stroke-width: 1.5; }
+:is(#flight-plan, #flight-log) .k-cap { fill: var(--hold); }
+:is(#flight-plan, #flight-log) .row { display: flex; flex-direction: column; gap: 2px; font-size: 0.88rem; background: rgba(255, 255, 255, 0.04); border: 1.5px solid var(--panel-edge); border-radius: 12px; padding: 8px 10px; }
+:is(#flight-plan, #flight-log) .row small { color: var(--muted); font-weight: 600; font-size: 0.78rem; overflow-wrap: anywhere; }
+:is(#flight-plan, #flight-log) .chip { display: inline-flex; align-items: center; gap: 7px; font: 600 0.88rem/1 var(--display); color: var(--ink); background: rgba(255, 255, 255, 0.04); border: 2px solid var(--panel-edge); border-radius: 999px; padding: 7px 12px; cursor: pointer; }
+:is(#flight-plan, #flight-log) .chip i { width: 10px; height: 10px; border-radius: 50%; box-shadow: 0 0 0 2px var(--outline); }
+:is(#flight-plan, #flight-log) .chip[aria-pressed="true"] { background: var(--hold); color: var(--outline); border-color: var(--hold); }
+:is(#flight-plan, #flight-log) .chip:focus-visible, :is(#flight-plan, #flight-log) .btn:focus-visible { outline: 3px solid var(--info); outline-offset: 2px; }
+:is(#flight-plan, #flight-log) .mini { font: 800 0.68rem/1 var(--body); color: var(--outline); background: var(--info); border-radius: 999px; padding: 3px 7px; }
+:is(#flight-plan, #flight-log) .controls .chips { flex: 1; }
+:is(#flight-plan, #flight-log) .btn:disabled { opacity: 0.5; cursor: default; }
+:is(#flight-plan, #flight-log) .tick { stroke: rgba(255, 255, 255, 0.07); }
+:is(#flight-plan, #flight-log) .tick-label { font: 700 11px var(--body); fill: var(--muted); }
+:is(#flight-plan, #flight-log) .trail { fill: none; stroke: rgba(255, 255, 255, 0.28); stroke-width: 2; stroke-linejoin: round; }
+:is(#flight-plan, #flight-log) .dot { stroke: var(--outline); stroke-width: 2.5; cursor: pointer; outline: none; transform-box: fill-box; transform-origin: center; }
+:is(#flight-plan, #flight-log) .dot:hover, :is(#flight-plan, #flight-log) .dot:focus-visible { stroke: var(--ink); stroke-width: 3; }
+:is(#flight-plan, #flight-log) .dot.pop { animation: flight-pop 0.35s ease-out; }
+@keyframes flight-pop { from { transform: scale(0.2); opacity: 0; } }
+:is(#flight-plan, #flight-log) .tip { position: absolute; transform: translateX(-50%); z-index: 2; width: max-content; max-width: 300px; display: flex; flex-direction: column; gap: 3px; font-size: 0.82rem; background: var(--panel); border: 2px solid var(--panel-edge); border-radius: 12px; padding: 8px 10px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5); pointer-events: none; }
+:is(#flight-plan, #flight-log) .tip small { color: var(--muted); font-weight: 700; }
+:is(#flight-plan, #flight-log) .tip span { overflow-wrap: anywhere; }
+:is(#flight-plan, #flight-log) ol.timeline li.done::before { background: var(--go); }
+:is(#flight-plan, #flight-log) ol.timeline li.refused::before { background: var(--stop); }
+:is(#flight-plan, #flight-log) ol.timeline li.hold::before { background: var(--hold); }
