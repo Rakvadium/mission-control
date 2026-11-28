@@ -1,0 +1,151 @@
+import { existsSync, readdirSync, readFileSync, statSync, watch } from "node:fs";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { join, relative, resolve } from "node:path";
+import { applyImport, exportZip, planImport, previewExport, stageZip, stash, takeStaged, type Staged } from "./archive.ts";
+import { buildGraph, EDITABLE_DIRS } from "./graph.ts";
+import { ConflictError, createItem, deleteItem, ItemError, readItemFile, saveItemFile, toPosix } from "./items.ts";
+
+const root = resolve(import.meta.dirname, "..", "..");
+const trashDir = join(import.meta.dirname, ".trash");
+const backupDir = join(import.meta.dirname, "backups");
+const port = Number(process.env.MC_STUDIO_PORT ?? 4478);
+const MAX_BODY = 60 * 1024 * 1024;
+const staticFiles: Record<string, [string, string]> = {
+  "/": ["index.html", "text/html"],
+  "/app.js": ["app.js", "text/javascript"],
+  "/style.css": ["style.css", "text/css"],
+};
+
+const clients = new Set<ServerResponse>();
+let pending: NodeJS.Timeout | undefined;
+const watched: [string, boolean, (file: string) => boolean][] = [
+  ...EDITABLE_DIRS.map((dir): [string, boolean, (file: string) => boolean] => [join(root, dir), true, () => true]),
+  [root, false, (file) => file === "AGENTS.md"],
+  [join(root, "ground-support"), false, (file) => file === "crew-roster.json"],
+  [join(root, "ground-support", "runner"), false, (file) => file === "cli.ts" || file === "submit.ts"],
+];
+for (const [dir, recursive, wanted] of watched) {
+  if (!existsSync(dir)) continue;
+  watch(dir, { recursive }, (_event, filename) => {
+    if (filename && !wanted(filename)) return;
+    clearTimeout(pending);
+    pending = setTimeout(() => {
+      for (const res of clients) res.write(`event: change\ndata: ${JSON.stringify({ file: filename ?? "" })}\n\n`);
+    }, 150);
+  });
+}
+
+function send(res: ServerResponse, status: number, body: unknown, type = "application/json"): void {
+  res.writeHead(status, { "content-type": type, "cache-control": "no-store" });
+  res.end(type === "application/json" ? JSON.stringify(body) : (body as Buffer));
+}
+
+function readBuffer(req: IncomingMessage): Promise<Buffer> {
+  return new Promise((done, fail) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    req.on("data", (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > MAX_BODY) {
+        fail(new ItemError("upload is too large"));
+        req.destroy();
+      } else chunks.push(chunk);
+    });
+    req.on("end", () => done(Buffer.concat(chunks)));
+    req.on("error", fail);
+  });
+}
+
+async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
+  if (req.headers["content-type"] !== "application/json") throw new ItemError("expected json");
+  return JSON.parse((await readBuffer(req)).toString("utf8")) as Record<string, unknown>;
+}
+
+const listBackups = (): { name: string; bytes: number }[] =>
+  existsSync(backupDir)
+    ? readdirSync(backupDir).filter((f) => f.endsWith(".zip")).sort().reverse().map((name) => ({ name, bytes: statSync(join(backupDir, name)).size }))
+    : [];
+
+const describeStaged = (staged: Staged): Record<string, unknown> => ({ token: stash(staged), source: staged.source, scope: staged.scope, plan: planImport(root, staged) });
+
+async function route(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
+  const file = staticFiles[url.pathname];
+  if (req.method === "GET" && file) return send(res, 200, readFileSync(join(import.meta.dirname, "public", file[0])), file[1]);
+
+  if (req.method === "GET" && url.pathname === "/api/graph") return send(res, 200, buildGraph(root));
+
+  if (req.method === "GET" && url.pathname === "/api/events") {
+    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
+    res.write(": connected\n\n");
+    clients.add(res);
+    req.on("close", () => clients.delete(res));
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/items") return send(res, 201, createItem(root, await readJson(req)));
+  if (req.method === "DELETE" && url.pathname === "/api/items") return send(res, 200, deleteItem(root, url.searchParams.get("id"), trashDir));
+
+  if (req.method === "POST" && url.pathname === "/api/export/preview") {
+    const { ids, withDeps } = await readJson(req);
+    return send(res, 200, previewExport(root, buildGraph(root), { ids: Array.isArray(ids) ? ids.map(String) : [], withDeps: withDeps === true }));
+  }
+
+  if (req.method === "GET" && url.pathname === "/api/export") {
+    const ids = url.searchParams.get("ids")?.split(",").filter(Boolean) ?? [];
+    const { zip, scope } = exportZip(root, buildGraph(root), { ids, withDeps: url.searchParams.get("deps") === "1" });
+    const day = new Date().toISOString().slice(0, 10);
+    res.writeHead(200, {
+      "content-type": "application/zip",
+      "content-disposition": `attachment; filename="mission-control-${scope}-${day}.zip"`,
+      "cache-control": "no-store",
+    });
+    res.end(zip);
+    return;
+  }
+
+  if (req.method === "GET" && url.pathname === "/api/backups") return send(res, 200, listBackups());
+
+  if (req.method === "POST" && url.pathname === "/api/import/stage") {
+    if (req.headers["content-type"] === "application/zip") {
+      return send(res, 200, describeStaged(stageZip(await readBuffer(req), url.searchParams.get("name") || "uploaded zip")));
+    }
+    const { backup } = await readJson(req);
+    const found = listBackups().find((b) => b.name === backup);
+    if (!found) throw new ItemError(`no backup named ${String(backup)}`);
+    return send(res, 200, describeStaged(stageZip(readFileSync(join(backupDir, found.name)), `backup ${found.name}`)));
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/import/apply") {
+    const { token } = await readJson(req);
+    const result = applyImport(root, takeStaged(token), backupDir);
+    return send(res, 200, { ...result, backup: toPosix(relative(root, result.backup)) });
+  }
+
+  if (url.pathname === "/api/file") {
+    const path = url.searchParams.get("path");
+    if (req.method === "GET") {
+      const found = readItemFile(root, path);
+      return found ? send(res, 200, { path, ...found }) : send(res, 404, { error: "not a file the Studio can open" });
+    }
+    if (req.method === "PUT") {
+      const { content, baseHash } = await readJson(req);
+      return send(res, 200, saveItemFile(root, path, content, baseHash));
+    }
+  }
+
+  send(res, 404, { error: "not found" });
+}
+
+const server = createServer((req, res) => {
+  if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.host ?? "")) return send(res, 403, { error: "forbidden host" });
+  const url = new URL(req.url ?? "/", `http://${req.headers.host}`);
+  route(req, res, url).catch((error: unknown) => {
+    if (error instanceof ConflictError) return send(res, 409, { error: error.message });
+    if (error instanceof ItemError || error instanceof SyntaxError) return send(res, 400, { error: error.message });
+    send(res, 500, { error: String((error as Error).message ?? error) });
+  });
+});
+
+server.listen(port, "127.0.0.1", () => {
+  console.log(`Mission Control Studio: http://localhost:${port}`);
+});

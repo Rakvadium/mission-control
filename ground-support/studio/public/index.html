@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>Mission Control Studio</title>
+	<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+	<header>
+		<strong class="brand">Mission Control <span>Studio</span></strong>
+		<input id="search" type="search" placeholder="Find a step, command, rule, principle…  (Enter to open)">
+		<button id="new-item" class="primary">+ New</button>
+		<button id="export-open">Export</button>
+		<button id="import-open">Import</button>
+		<span class="legend" id="legend"></span>
+		<span id="live" title="Watching Mission Control for changes">● live</span>
+	</header>
+	<main>
+		<div id="map"></div>
+		<aside id="panel" class="no-editor">
+			<div id="details"></div>
+			<section id="editor" hidden>
+				<div class="editor-bar">
+					<select id="file-picker"></select>
+					<span id="editor-status"></span>
+					<button id="reload">Reload</button>
+					<button id="save" class="primary">Save</button>
+				</div>
+				<textarea id="source" spellcheck="false"></textarea>
+			</section>
+		</aside>
+	</main>
+	<dialog id="create-dialog">
+		<form method="dialog" id="create-form">
+			<h2>Add to Mission Control</h2>
+			<label>Kind
+				<select name="kind">
+					<option value="rule">Flight Rule</option>
+					<option value="principle">Principle</option>
+					<option value="procedure">Procedure</option>
+					<option value="profile">Profile</option>
+					<option value="station">Station</option>
+					<option value="template">Template</option>
+				</select>
+			</label>
+			<label>Name
+				<span class="name-field"><span id="name-prefix"></span><input name="itemName" required pattern="[a-z0-9]+(-[a-z0-9]+)*" placeholder="no-secrets" autocomplete="off"></span>
+			</label>
+			<label data-for="rule principle procedure profile template">Title
+				<input name="title" placeholder="Defaults to the name" autocomplete="off">
+			</label>
+			<label><span id="description-label">Description</span>
+				<textarea name="description" rows="3" required></textarea>
+			</label>
+			<label class="check" data-for="rule"><input type="checkbox" name="nonWaivable" checked> Non-Waivable</label>
+			<label data-for="rule">Enforced by
+				<textarea name="enforcedBy" rows="2" placeholder="The runner's gate, a harness permission, branch protection…"></textarea>
+			</label>
+			<p class="hint" id="create-hint"></p>
+			<p class="problem" id="create-error"></p>
+			<div class="actions">
+				<button value="cancel" formnovalidate>Cancel</button>
+				<button value="create" class="primary">Create</button>
+			</div>
+		</form>
+	</dialog>
+	<dialog id="delete-dialog">
+		<form method="dialog">
+			<h2 id="delete-title"></h2>
+			<div id="delete-body"></div>
+			<p class="problem" id="delete-error"></p>
+			<div class="actions">
+				<button value="cancel">Cancel</button>
+				<button value="delete" class="danger">Move to trash</button>
+			</div>
+		</form>
+	</dialog>
+	<dialog id="export-dialog" class="wide">
+		<form method="dialog" id="export-form">
+			<h2>Export</h2>
+			<div class="choice-row">
+				<label class="check"><input type="radio" name="scope" value="full" checked> Everything</label>
+				<label class="check"><input type="radio" name="scope" value="selection"> Selected items</label>
+			</div>
+			<div id="export-pick" hidden>
+				<input type="search" id="export-filter" placeholder="Filter…">
+				<div id="export-list" class="pick-list"></div>
+				<label class="check"><input type="checkbox" name="withDeps" checked> Include everything they reference</label>
+			</div>
+			<p class="hint" id="export-summary"></p>
+			<div class="actions">
+				<button value="cancel">Cancel</button>
+				<button value="export" class="primary" id="export-download">Download .zip</button>
+			</div>
+		</form>
+	</dialog>
+	<dialog id="import-dialog" class="wide">
+		<form method="dialog" id="import-form">
+			<h2>Import</h2>
+			<p class="hint">An "everything" export makes flight-rules/, modules/, profiles/, stations/ and templates/ match it exactly, deletions included, and updates AGENTS.md. A selection only adds or overwrites the items in it. Either way, the current files are saved to ground-support/studio/backups/ first.</p>
+			<div class="choice-row">
+				<label class="check"><input type="radio" name="from" value="zip" checked> Zip file</label>
+				<label class="check"><input type="radio" name="from" value="backup"> Earlier backup</label>
+			</div>
+			<div data-from="zip"><input type="file" name="file" accept=".zip,application/zip"></div>
+			<div data-from="backup" hidden><select name="backup"></select></div>
+			<div id="import-plan"></div>
+			<p class="problem" id="import-error"></p>
+			<div class="actions">
+				<button value="cancel">Cancel</button>
+				<button value="preview" id="import-preview">Preview</button>
+				<button value="apply" class="danger" id="import-apply" disabled>Import</button>
+			</div>
+		</form>
+	</dialog>
+	<div id="toast" hidden></div>
+	<script src="/app.js" type="module"></script>
+</body>
+</html>
