@@ -1,3 +1,5 @@
+import { CONFLICT, createItem, deleteItem, KIND_HINTS, KIND_NAMES, readFile, saveFile } from "/items.js";
+
 const W = 1800, H = 1180;
 const OUT = "#140f38";
 const HUB = { cx: 900, cy: 590, r: 150 };
@@ -45,7 +47,7 @@ function hash(text) {
 }
 
 const data = { stations: [], home: null, statuses: [] };
-const view = { filter: "all", focus: null, box: [0, 0, W, H], panel: { kind: "overview" }, detail: null };
+const view = { filter: "all", focus: null, box: [0, 0, W, H], panel: { kind: "overview" }, detail: null, edit: null, form: null, confirm: null, note: null };
 let STATIONS = [];
 let ROCKETS = [];
 
@@ -535,15 +537,52 @@ function overview() {
 		<p class="hint">Tap a planet to fly in, or Mission Control to see what's at home. Pips under each rocket: Reproduce · Fix · Review · Your Go.</p>`;
 }
 
+const HOME_SECTIONS = [["rule", "Flight Rules", "rules"], ["principle", "Principles", "principles"], ["profile", "Profiles", "profiles"], ["procedure", "Procedures", "procedures"], ["template", "Templates", "templates"]];
+const trashable = (path) => path.replace(/\/SKILL\.md$/, "/");
+
+function homeItem(kind, it) {
+	if (view.confirm === it.id) {
+		return `<div class="doc confirm"><span>Move ${esc(it.title)} to the trash?</span><small><code>${esc(trashable(it.path))}</code> goes to <code>ground-support/studio/.trash/</code>. Lines that refer to it stay as they are.</small>
+			<span class="acts"><button class="mini-btn danger" data-trash="${esc(it.id)}">Move to trash</button><button class="mini-btn" data-keep>Keep</button></span></div>`;
+	}
+	return `<div class="doc"><span>${esc(it.title)}</span><small>${esc(it.path ?? "")}</small>
+		<span class="acts">${it.path ? `<button class="mini-btn" data-edit="${esc(it.path)}" data-label="${esc(it.title)}" data-kind="${kind}">Edit</button>` : ""}<button class="mini-btn" data-doc="${esc(it.id)}">Docs</button><button class="mini-btn danger" data-del="${esc(it.id)}">Delete</button></span></div>`;
+}
+
 function earthPanel() {
 	const home = data.home;
 	if (!home) return `<div class="kicker">Home base</div><h2>Mission Control</h2><p class="hint">Loading…</p>`;
-	const section = (title, items) => `<div class="kicker">${title} · ${items.length}</div>${list(items.map((it) => `<button class="doc" data-doc="${esc(it.id)}" title="Open in Docs"><span>${esc(it.title)}</span><small>${esc(it.path ?? "")}</small></button>`), "none")}`;
-	return `<div class="kicker">Home base</div><h2>Mission Control</h2><p>What every mission can carry from home. Open any item in Docs.</p>
+	const section = ([kind, title, key]) => `<div class="section-head"><span class="kicker">${title} · ${home[key].length}</span><button class="mini-btn" data-new="${kind}">+ New</button></div>${list(home[key].map((it) => homeItem(kind, it)), "none")}`;
+	return `<div class="kicker">Home base</div><h2>Mission Control</h2><p>What every mission can carry from home. Edit, add or delete it here, or open it in Docs.</p>
 		<div class="kicker">Crew Roster</div>
 		<div class="roster">${home.roster.map((r) => `<div class="row"><b>${esc(r.label)}</b><small>${esc([r.provider, r.harness, r.model].join(" · "))}</small></div>`).join("")}</div>
-		${section("Flight Rules", home.rules)}${section("Principles", home.principles)}${section("Profiles", home.profiles)}${section("Procedures", home.procedures)}${section("Templates", home.templates)}
+		${HOME_SECTIONS.map(section).join("")}
 		${backButton}`;
+}
+
+function editorCard() {
+	const e = view.edit;
+	return `<div class="kicker">Editing · ${esc(e.kind)}</div><h2>${esc(e.label)}</h2><code>${esc(e.path)}</code>
+		${e.error ? `<p class="problem">${esc(e.error)}</p>` : ""}
+		${e.conflict ? `<p class="hint">Your edits are still here and nothing was written. Reload to start again from what is on disk now.</p><button class="mini-btn" id="edit-reload">Reload from disk</button>` : ""}
+		<textarea id="edit-src" class="source" spellcheck="false" aria-label="${esc(e.path)}"></textarea>
+		<p class="problem" id="edit-warn" aria-live="polite"></p>
+		<div class="acts"><button class="btn" id="edit-save">Save</button><button class="btn ghost" id="edit-cancel">Cancel</button></div>`;
+}
+
+function formCard() {
+	const { kind } = view.form;
+	const [label, hint] = KIND_HINTS[kind];
+	return `<div class="kicker">New · ${KIND_NAMES[kind]}</div><h2>New ${KIND_NAMES[kind]}</h2>
+		<form id="new-form" class="new-form">
+			<label>Name<span class="name-field">${kind === "principle" ? "<span>principle-</span>" : ""}<input name="itemName" required pattern="[a-z0-9]+(-[a-z0-9]+)*" placeholder="no-secrets" autocomplete="off"></span></label>
+			<label>Title<input name="title" placeholder="Defaults to the name" autocomplete="off"></label>
+			<label>${esc(label)}<textarea name="description" rows="3" required></textarea></label>
+			${kind === "rule" ? `<label class="check"><input type="checkbox" name="nonWaivable" checked> Non-Waivable</label><label>Enforced by<textarea name="enforcedBy" rows="2" required placeholder="The runner's gate, a harness permission, branch protection…"></textarea></label>` : ""}
+			<p class="hint">${esc(hint)}</p>
+			<p class="problem" id="new-error"></p>
+			<div class="acts"><button class="btn">Create</button><button type="button" class="btn ghost" id="new-cancel">Cancel</button></div>
+		</form>`;
 }
 
 function stationPanel(id) {
@@ -556,7 +595,8 @@ function stationPanel(id) {
 	return `<div class="kicker">Station</div><h2 style="color:${st.pal[0]}">${esc(st.id)}</h2>
 		<div class="tags">${tags.map(([t, c]) => `<span class="tag" style="background:${c}">${esc(t)}</span>`).join("")}</div>
 		<p>${esc(st.description)}</p>
-		${st.problem ? `<p class="problem">${esc(st.problem)}</p>` : ""}
+		${st.problem ? `<p class="problem">The runner can't read this entry: ${esc(st.problem)}</p>` : ""}
+		<button class="mini-btn" data-edit="stations/${esc(st.id)}.md" data-label="${esc(st.id)}" data-kind="Station Catalog entry" data-station="${esc(st.id)}">Edit Catalog entry</button>
 		<div class="runner">${plural(st.landed, "mission")} landed · ${flying.length} active</div>
 		<div class="kicker">Missions</div>${list(flying.map(shipButton), "Nothing heading here right now.")}
 		${done.length ? `<ul class="plain">${done.map((s) => `<li><code>${esc(s.missionId)}</code> ${esc(labelOf(s))}</li>`).join("")}</ul>` : ""}
@@ -600,21 +640,118 @@ function rocketPanel(id) {
 		${backButton}`;
 }
 
+const panelHtml = (panel) => (panel.kind === "earth" ? earthPanel() : panel.kind === "station" ? stationPanel(panel.id) : panel.kind === "rocket" ? rocketPanel(panel.id) : overview());
+const editDirty = () => Boolean(view.edit) && view.edit.draft !== view.edit.original;
+const busy = () => Boolean(view.edit || view.form);
+
 function showPanel(panel) {
-	view.panel = panel;
+	if (editDirty()) {
+		$("#edit-warn").textContent = "You have unsaved changes. Save or Cancel first.";
+		return;
+	}
+	Object.assign(view, { panel, edit: null, form: null, confirm: null, note: null });
+	renderCard();
+}
+
+function renderCard() {
 	const card = cardEl();
-	card.innerHTML = panel.kind === "earth" ? earthPanel() : panel.kind === "station" ? stationPanel(panel.id) : panel.kind === "rocket" ? rocketPanel(panel.id) : overview();
+	$("#skyport .stage").classList.toggle("editing", busy());
+	if (view.edit) return wireEditor(card);
+	if (view.form) return wireForm(card);
+	const note = view.note ? `<p class="note ${view.note.tone}">${esc(view.note.text)}</p>` : "";
+	card.innerHTML = note + panelHtml(view.panel);
 	card.querySelectorAll("[data-rk]").forEach((b) => b.addEventListener("click", () => { const s = statusOf(b.dataset.rk); if (byId(s.station)) focusStation(s.station, false); pickRocket(s.missionId); }));
 	card.querySelectorAll("[data-st]").forEach((b) => b.addEventListener("click", () => focusStation(b.dataset.st)));
 	card.querySelectorAll("[data-doc]").forEach((b) => b.addEventListener("click", () => openDocs(b.dataset.doc)));
 	card.querySelector("#back")?.addEventListener("click", unfocus);
+	card.querySelectorAll("[data-edit]").forEach((b) => b.addEventListener("click", () => openEditor(b.dataset.edit, b.dataset.label, b.dataset.kind, b.dataset.station)));
+	card.querySelectorAll("[data-new]").forEach((b) => b.addEventListener("click", () => { view.form = { kind: b.dataset.new }; renderCard(); }));
+	card.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", () => { view.confirm = b.dataset.del; renderCard(); }));
+	card.querySelector("[data-keep]")?.addEventListener("click", () => { view.confirm = null; renderCard(); });
+	card.querySelector("[data-trash]")?.addEventListener("click", (e) => trash(e.currentTarget.dataset.trash));
+}
+
+function wireEditor(card) {
+	card.innerHTML = editorCard();
+	const src = card.querySelector("#edit-src");
+	src.value = view.edit.draft;
+	src.addEventListener("input", () => (view.edit.draft = src.value));
+	src.addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); e.stopPropagation(); saveEdit(); } });
+	card.querySelector("#edit-save").addEventListener("click", saveEdit);
+	card.querySelector("#edit-cancel").addEventListener("click", () => closeEditor(null));
+	card.querySelector("#edit-reload")?.addEventListener("click", () => openEditor(view.edit.path, view.edit.label, view.edit.kind, view.edit.station, true));
+}
+
+function wireForm(card) {
+	card.innerHTML = formCard();
+	const form = card.querySelector("#new-form");
+	form.itemName.focus();
+	card.querySelector("#new-cancel").addEventListener("click", () => { view.form = null; renderCard(); });
+	form.addEventListener("submit", async (e) => {
+		e.preventDefault();
+		const kind = view.form.kind;
+		const out = await createItem({ kind, name: form.itemName.value, title: form.title.value, description: form.description.value, nonWaivable: form.nonWaivable?.checked === true, enforcedBy: form.enforcedBy?.value ?? "" });
+		if (!out.ok) return (card.querySelector("#new-error").textContent = out.error);
+		view.form = null;
+		await load(["home"]);
+		openEditor(out.path, form.title.value.trim() || out.id.split(":")[1], kind);
+	});
+}
+
+async function openEditor(path, label, kind, station, discard = false) {
+	if (editDirty() && !discard) return;
+	const file = await readFile(path);
+	if (!file.ok) {
+		Object.assign(view, { edit: null, note: { text: file.error, tone: "stop" } });
+		return renderCard();
+	}
+	Object.assign(view, { form: null, confirm: null, note: null, edit: { path, label, kind: KIND_NAMES[kind] ?? kind, station, hash: file.hash, original: file.content, draft: file.content, error: null, conflict: false } });
+	renderCard();
+	cardEl().querySelector("#edit-src").focus();
+}
+
+function closeEditor(note) {
+	Object.assign(view, { edit: null, note });
+	renderCard();
+}
+
+async function saveEdit() {
+	const e = view.edit;
+	if (!e || e.saving) return;
+	const sent = e.draft;
+	e.saving = true;
+	try {
+		const out = await saveFile(e.path, sent, e.hash).catch((error) => ({ ok: false, conflict: false, error: `Couldn't save: ${error.message}` }));
+		if (view.edit !== e) return;
+		if (!out.ok) {
+			Object.assign(e, { error: out.conflict ? CONFLICT : out.error, conflict: out.conflict });
+			return renderCard();
+		}
+		Object.assign(e, { hash: out.hash, original: sent, error: null, conflict: false });
+		await load(["stations", "home"]);
+		if (view.edit !== e) return;
+		const problem = e.station && data.stations.find((st) => st.name === e.station)?.problem;
+		if (problem) {
+			e.error = `Saved, but the runner can't read this entry: ${problem}`;
+			return renderCard();
+		}
+		if (e.draft === sent) closeEditor({ text: `Saved ${e.path}.`, tone: "go" });
+	} finally {
+		e.saving = false;
+	}
+}
+
+async function trash(id) {
+	const out = await deleteItem(id);
+	Object.assign(view, { confirm: null, note: out.ok ? { text: `Moved to ${out.trashed}.`, tone: "go" } : { text: out.error, tone: "stop" } });
+	await load(["home"]);
 }
 
 async function pickRocket(id) {
 	showPanel({ kind: "rocket", id });
 	const res = await fetch(`/api/mission?id=${encodeURIComponent(id)}`);
 	view.detail = res.ok ? await res.json() : { status: { missionId: id }, log: [], logProblem: `Couldn't load the Mission Log (HTTP ${res.status}).` };
-	if (view.panel.kind === "rocket" && view.panel.id === id) showPanel(view.panel);
+	if (!busy() && view.panel.kind === "rocket" && view.panel.id === id) renderCard();
 }
 
 function showTab(tab) {
@@ -643,18 +780,19 @@ async function load(parts) {
 		if (parts.includes("stations")) data.stations = await get("/api/stations");
 		if (parts.includes("home")) data.home = await get("/api/home");
 	} catch (error) {
-		cardEl().innerHTML = `<div class="kicker">Skyport</div><h2>Couldn't load the factory's state</h2><p class="problem">${esc(error.message)}</p><p class="hint">The scene keeps the last state it loaded and retries on the next change.</p>`;
+		if (!busy()) cardEl().innerHTML = `<div class="kicker">Skyport</div><h2>Couldn't load the factory's state</h2><p class="problem">${esc(error.message)}</p><p class="hint">The scene keeps the last state it loaded and retries on the next change.</p>`;
 		return;
 	}
 	build();
 	render();
-	showPanel(view.panel);
+	if (!busy()) renderCard();
 	if (view.panel.kind === "rocket" && parts.includes("status")) pickRocket(view.panel.id);
 }
 
 document.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
 document.querySelectorAll("#skyport [data-filter]").forEach((b) => b.addEventListener("click", () => { view.filter = b.dataset.filter; applyFilter(); }));
-window.addEventListener("keydown", (e) => { if (e.key === "Escape" && view.focus && !$("#skyport").hidden) unfocus(); });
+window.addEventListener("keydown", (e) => { if (e.key === "Escape" && view.focus && !busy() && !$("#skyport").hidden) unfocus(); });
+window.addEventListener("beforeunload", (e) => { if (editDirty()) e.preventDefault(); });
 
 const events = new EventSource("/api/events");
 let pending = new Set();
