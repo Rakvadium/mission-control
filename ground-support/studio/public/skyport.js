@@ -771,7 +771,7 @@ async function load(parts) {
 		if (parts.includes("stations")) data.stations = await get("/api/stations");
 		if (parts.includes("home")) data.home = await get("/api/home");
 	} catch (error) {
-		cardEl().innerHTML = `<div class="kicker">Skyport</div><h2>Couldn't load the factory's state</h2><p class="problem">${esc(error.message)}</p><p class="hint">The scene keeps the last state it loaded and retries on the next change.</p>`;
+		if (!busy()) cardEl().innerHTML = `<div class="kicker">Skyport</div><h2>Couldn't load the factory's state</h2><p class="problem">${esc(error.message)}</p><p class="hint">The scene keeps the last state it loaded and retries on the next change.</p>`;
 		return;
 	}
 	build();
