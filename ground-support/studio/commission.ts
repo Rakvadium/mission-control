@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { type Argv, jsonBlock, readStation } from "../runner/catalog.ts";
@@ -13,7 +13,7 @@ type Env = Readonly<Record<string, string>>;
 type Ran = { readonly ok: boolean; readonly out: string; readonly err: string };
 
 const TIMEOUT_MS = 30_000;
-const REPOSITORY = /^[\w.-]+\/[\w.-]+$/;
+const REPOSITORY = /^(?!\.{1,2}\/)[\w.-]+\/(?!\.{1,2}$)[\w.-]+$/;
 const COMMISSIONED_LINE = /^\*\*Commissioned:\*\*.*$/m;
 
 async function run(argv: Argv, cwd: string, env: Env): Promise<Ran> {
@@ -24,7 +24,7 @@ async function run(argv: Argv, cwd: string, env: Env): Promise<Ran> {
 }
 
 export function remoteRepository(url: string): string | undefined {
-  return /github\.com[:/]+([^/]+\/[^/]+?)(?:\.git)?\/*$/i.exec(url.trim())?.[1];
+  return /^(?:https?:\/\/(?:[^@/]+@)?github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([^/]+\/[^/]+?)(?:\.git)?\/*$/i.exec(url.trim())?.[1];
 }
 
 const firstLine = (text: string): string => text.split(/\r?\n/).find((line) => line.trim() !== "")?.trim() ?? "";
@@ -32,7 +32,8 @@ const firstLine = (text: string): string => text.split(/\r?\n/).find((line) => l
 function entryFields(root: string, name: string): { path: string; repository: string; base: string } {
   let raw: Record<string, unknown> = {};
   try {
-    raw = jsonBlock(join(root, "stations", `${name}.md`));
+    const block: unknown = jsonBlock(join(root, "stations", `${name}.md`));
+    if (block !== null && typeof block === "object") raw = block as Record<string, unknown>;
   } catch {}
   const text = (key: string): string => (typeof raw[key] === "string" ? String(raw[key]) : "");
   return { path: text("path"), repository: text("repository"), base: text("baseBranch") };
@@ -41,7 +42,8 @@ function entryFields(root: string, name: string): { path: string; repository: st
 async function localProblem(path: string, env: Env): Promise<string | undefined> {
   if (path === "") return "the Catalog entry names no local path";
   if (!existsSync(path)) return `${path} does not exist`;
-  return (await run(["git", "rev-parse", "--is-inside-work-tree"], path, env)).ok ? undefined : `${path} is not a git repository`;
+  const inside = await run(["git", "rev-parse", "--is-inside-work-tree"], path, env);
+  return inside.ok && inside.out === "true" ? undefined : `${path} is not a git working tree`;
 }
 
 export async function inspectStation(root: string, name: string, env: Env): Promise<ChecklistItem[]> {
@@ -87,8 +89,8 @@ async function baseBranchCheck(path: string, base: string, blocked: string | und
     fix: "Push the base branch to origin, or set `baseBranch` in the entry to the branch origin uses.",
   });
   if (blocked !== undefined) return item(false, blocked);
-  const heads = await run(["git", "ls-remote", "--exit-code", "--heads", "origin", base], path, env);
-  if (!heads.ok) return item(false, heads.err ? `origin has no ${base}: ${firstLine(heads.err)}` : `origin has no branch named ${base}`);
+  const heads = await run(["git", "ls-remote", "--exit-code", "origin", `refs/heads/${base}`], path, env);
+  if (!heads.ok || !heads.out.split(/\r?\n/).some((line) => line.endsWith(`\trefs/heads/${base}`))) return item(false, heads.err ? `origin has no ${base}: ${firstLine(heads.err)}` : `origin has no branch named ${base}`);
   return item(true, `origin has ${base} at ${heads.out.slice(0, 7)}`);
 }
 
@@ -97,7 +99,7 @@ async function protectionCheck(repository: string, base: string, env: Env): Prom
   const item = (ok: boolean, detail: string, fix = protect): ChecklistItem => ({ id: "branch-protection", label: "Branch protection on the base branch", ok, detail, fix });
   if (!REPOSITORY.test(repository)) return item(false, "the Catalog entry's repository is not owner/name");
   if (base === "") return item(false, "the Catalog entry names no baseBranch");
-  const gh = await run(["gh", "api", `repos/${repository}/branches/${base}/protection`], tmpdir(), env);
+  const gh = await run(["gh", "api", `repos/${repository}/branches/${encodeURIComponent(base)}/protection`], tmpdir(), env);
   if (!gh.ok && /command not found|ENOENT/i.test(gh.err)) return item(false, "gh is not installed or not on the PATH", "Install the GitHub CLI and run `gh auth login`, then Recheck.");
   if (!gh.ok && /gh auth login|not logged in|authentication|HTTP 401/i.test(gh.err)) return item(false, `gh is not signed in: ${firstLine(gh.err)}`, "Run `gh auth login`, then Recheck.");
   if (!gh.ok) return item(false, `${base} is not protected: ${firstLine(gh.err) || firstLine(gh.out) || "gh failed"}`);
@@ -144,7 +146,11 @@ async function secretScanCheck(path: string, blocked: string | undefined, env: E
   });
   const gitleaks = await run(["gitleaks", "version"], tmpdir(), env);
   const hook = blocked === undefined ? join(path, ".git", "hooks", "pre-push") : undefined;
-  const hooked = hook !== undefined && existsSync(hook) && /gitleaks/i.test(readFileSync(hook, "utf8"));
+  const runnable = (file: string): boolean => {
+    const stat = statSync(file);
+    return stat.isFile() && (process.platform === "win32" || (stat.mode & 0o111) !== 0);
+  };
+  const hooked = hook !== undefined && existsSync(hook) && runnable(hook) && /gitleaks/i.test(readFileSync(hook, "utf8"));
   const problems = [
     gitleaks.ok ? undefined : "gitleaks is not on the PATH",
     blocked ?? (hooked ? undefined : ".git/hooks/pre-push does not run gitleaks"),

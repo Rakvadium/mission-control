@@ -35,6 +35,7 @@ function ready(files: Record<string, string> = { ".github/workflows/check.yml": 
   sh(stationPath, "config", "remote.origin.url", "git@github.com:owner/site.git");
   sh(stationPath, "config", `url.${origin.replace(/\\/g, "/")}.insteadOf`, "git@github.com:owner/site.git");
   writeFileSync(join(stationPath, ".git", "hooks", "pre-push"), "#!/bin/sh\nexec gitleaks git --no-banner .\n");
+  chmodSync(join(stationPath, ".git", "hooks", "pre-push"), 0o755);
   return stationPath;
 }
 
@@ -132,7 +133,28 @@ test("origin URLs match in https and ssh forms", () => {
   for (const url of ["https://github.com/Owner/site.git", "https://github.com/Owner/site", "git@github.com:Owner/site.git", "ssh://git@github.com/Owner/site.git", "https://github.com/Owner/site/"]) {
     assert.equal(remoteRepository(url), "Owner/site", url);
   }
-  assert.equal(remoteRepository("C:/repos/site.git"), undefined);
+  for (const url of ["C:/repos/site.git", "https://notgithub.com/Owner/site.git", "/tmp/github.com/Owner/site"]) {
+    assert.equal(remoteRepository(url), undefined, url);
+  }
+});
+
+test("a branch name with a slash is encoded for gh, and a repository with dot segments is refused", async () => {
+  const stationPath = ready();
+  const gh = fakeGh(`process.stdout.write(${JSON.stringify(PROTECTED)});`);
+  await inspectStation(catalog(stationPath, { baseBranch: "release/1.0" }), "site", withGitleaks(gh.env));
+  assert.deepEqual(gh.calls(), [["api", "repos/owner/site/branches/release%2F1.0/protection"]]);
+  for (const repository of ["../site", "owner/..", "./x"]) {
+    const list = byId(await inspectStation(catalog(stationPath, { repository }), "site", withGitleaks(gh.env)));
+    assert.equal(list["branch-protection"]!.ok, false, repository);
+  }
+});
+
+test("a pre-push hook git would skip, because it isn't executable, fails the secret scan off Windows", { skip: process.platform === "win32" }, async () => {
+  const stationPath = ready();
+  chmodSync(join(stationPath, ".git", "hooks", "pre-push"), 0o644);
+  const gh = fakeGh(`process.stdout.write(${JSON.stringify(PROTECTED)});`);
+  const list = byId(await inspectStation(catalog(stationPath), "site", withGitleaks(gh.env)));
+  assert.equal(list["secret-scan"]!.ok, false);
 });
 
 test("attach writes a not-commissioned skeleton with the path, repository and origin's default branch, then returns the checklist", async () => {
