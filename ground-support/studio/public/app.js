@@ -1,3 +1,5 @@
+import { CONFLICT, createItem, deleteItem, KIND_HINTS, KIND_NAMES as ITEM_NAMES, readFile, saveFile } from "/items.js";
+
 const EDGE_COLORS = {
 	involves: "#5b9cf5",
 	runs: "#e8a33d",
@@ -12,14 +14,9 @@ const KIND_NAMES = {
 	role: "Role",
 	step: "CAPCOM step",
 	command: "Runner command",
-	profile: "Profile",
-	procedure: "Procedure",
-	rule: "Flight Rule",
-	principle: "Principle",
-	station: "Station",
-	template: "Template",
+	...ITEM_NAMES,
 };
-const ITEM_KINDS = ["rule", "principle", "procedure", "profile", "station", "template"];
+const ITEM_KINDS = Object.keys(ITEM_NAMES);
 const TRASH = "ground-support/studio/.trash/";
 
 const COLUMNS = [
@@ -242,9 +239,8 @@ async function openFile(path, line, focus = true) {
 		return;
 	}
 	if (path !== editor.path) {
-		const res = await fetch(`/api/file?path=${encodeURIComponent(path)}`);
-		if (!res.ok) return setStatus((await res.json()).error, "error");
-		const file = await res.json();
+		const file = await readFile(path);
+		if (!file.ok) return setStatus(file.error, "error");
 		Object.assign(editor, { path, hash: file.hash, original: file.content, editable: file.editable });
 		$("#source").value = file.content;
 		$("#source").readOnly = !file.editable;
@@ -273,13 +269,8 @@ function jumpTo(line, focus) {
 async function save() {
 	if (!isDirty()) return;
 	setStatus("saving…");
-	const res = await fetch(`/api/file?path=${encodeURIComponent(editor.path)}`, {
-		method: "PUT",
-		headers: { "content-type": "application/json" },
-		body: JSON.stringify({ content: $("#source").value, baseHash: editor.hash }),
-	});
-	const body = await res.json();
-	if (!res.ok) return setStatus(res.status === 409 ? "changed on disk — Reload, then reapply" : body.error, "error");
+	const body = await saveFile(editor.path, $("#source").value, editor.hash);
+	if (!body.ok) return setStatus(body.conflict ? `${CONFLICT}. Reload, then reapply.` : body.error, "error");
 	editor.hash = body.hash;
 	editor.original = $("#source").value;
 	setStatus("saved");
@@ -294,11 +285,10 @@ async function reload() {
 
 async function checkOpenFile() {
 	if (!editor.path) return;
-	const res = await fetch(`/api/file?path=${encodeURIComponent(editor.path)}`);
-	if (!res.ok) return setStatus("file no longer exists", "error");
-	const file = await res.json();
+	const file = await readFile(editor.path);
+	if (!file.ok) return setStatus("file no longer exists", "error");
 	if (file.hash === editor.hash) return;
-	if (isDirty()) return setStatus("changed on disk — Reload, then reapply", "error");
+	if (isDirty()) return setStatus(`${CONFLICT}. Reload, then reapply.`, "error");
 	Object.assign(editor, { hash: file.hash, original: file.content });
 	const { selectionStart, scrollTop } = $("#source");
 	$("#source").value = file.content;
@@ -376,15 +366,6 @@ $("#legend").innerHTML = Object.entries(EDGE_COLORS)
 	.map(([kind, color]) => `<span><i style="background:${color}"></i>${VERBS[kind]}</span>`)
 	.join("");
 
-const KIND_HINTS = {
-	rule: ["Rule text", "Creates flight-rules/<name>.md with the rule, its Non-Waivable flag and what enforces it."],
-	principle: ["Description: when to apply it", "Creates modules/principles/principle-<name>/SKILL.md with name and description frontmatter. Every Flight Kit packs it."],
-	procedure: ["Description", "Creates modules/procedures/<name>.md."],
-	profile: ["Description: when to use it", "Creates profiles/<name>.md with a Stages table and the json block the runner reads."],
-	station: ["Description", "Creates stations/<name>.md, not commissioned, with an empty json block for the runner to fill in."],
-	template: ["Description: who writes it and when", "Creates templates/<name>.md with an empty text block."],
-};
-
 function syncCreateForm() {
 	const form = $("#create-form");
 	const kind = form.kind.value;
@@ -410,20 +391,15 @@ $("#create-form").addEventListener("submit", async (evt) => {
 	if (evt.submitter?.value !== "create") return;
 	evt.preventDefault();
 	const form = evt.target;
-	const res = await fetch("/api/items", {
-		method: "POST",
-		headers: { "content-type": "application/json" },
-		body: JSON.stringify({
-			kind: form.kind.value,
-			name: form.itemName.value,
-			title: form.title.value,
-			description: form.description.value,
-			nonWaivable: form.nonWaivable.checked,
-			enforcedBy: form.enforcedBy.value,
-		}),
+	const out = await createItem({
+		kind: form.kind.value,
+		name: form.itemName.value,
+		title: form.title.value,
+		description: form.description.value,
+		nonWaivable: form.nonWaivable.checked,
+		enforcedBy: form.enforcedBy.value,
 	});
-	const out = await res.json();
-	if (!res.ok) return ($("#create-error").textContent = out.error);
+	if (!out.ok) return ($("#create-error").textContent = out.error);
 	$("#create-dialog").close();
 	await refresh();
 	focusNode(out.id);
@@ -455,9 +431,8 @@ $("#delete-dialog form").addEventListener("submit", async (evt) => {
 	const node = pendingDelete;
 	const ownsOpenFile = editor.path && node.files.includes(editor.path);
 	if (ownsOpenFile && isDirty() && !confirm(`Discard unsaved changes to ${editor.path}?`)) return;
-	const res = await fetch(`/api/items?id=${encodeURIComponent(node.id)}`, { method: "DELETE" });
-	const out = await res.json();
-	if (!res.ok) return ($("#delete-error").textContent = out.error);
+	const out = await deleteItem(node.id);
+	if (!out.ok) return ($("#delete-error").textContent = out.error);
 	$("#delete-dialog").close();
 	if (ownsOpenFile) Object.assign(editor, { path: null, hash: null, original: "", editable: false });
 	select(null);

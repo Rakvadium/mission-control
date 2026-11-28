@@ -38,7 +38,8 @@ header .tabs button[aria-selected="true"] { background: var(--line); color: #fff
 #skyport .seg button[aria-pressed="true"] { background: var(--hold); color: var(--outline); }
 #skyport .seg button:focus-visible { outline: 3px solid var(--info); outline-offset: 1px; }
 #skyport .stage { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; align-items: start; }
-@media (max-width: 1080px) { #skyport .stage { grid-template-columns: minmax(0, 1fr); } }
+#skyport .stage.editing { grid-template-columns: minmax(0, 1fr) min(560px, 46%); }
+@media (max-width: 1080px) { #skyport .stage, #skyport .stage.editing { grid-template-columns: minmax(0, 1fr); } }
 #skyport .scene { position: relative; border: 2px solid var(--panel-edge); border-radius: 26px; overflow: hidden; overflow-x: auto; min-width: 0; background: #0a0d2c; box-shadow: 0 30px 80px rgba(0, 0, 0, 0.45), inset 0 0 0 1px rgba(255, 255, 255, 0.04); }
 #skyport .scene svg { display: block; width: 100%; min-width: 860px; height: auto; }
 #skyport .zoomout { position: absolute; top: 14px; left: 14px; z-index: 2; font: 600 0.9rem/1 var(--display); color: var(--outline); background: var(--info); border: 2px solid var(--outline); border-radius: 12px; padding: 9px 13px; cursor: pointer; box-shadow: 0 4px 0 rgba(0, 0, 0, 0.4); }
@@ -59,14 +60,35 @@ header .tabs button[aria-selected="true"] { background: var(--line); color: #fff
 #skyport .stat span { color: var(--muted); font-size: 0.8rem; font-weight: 700; }
 #skyport .roster { display: flex; flex-direction: column; gap: 8px; }
 #skyport .ship, #skyport .doc, #skyport .row { display: grid; grid-template-columns: 14px 1fr; gap: 10px; align-items: center; text-align: left; width: 100%; font: 600 0.9rem/1.2 var(--body); color: var(--ink); background: rgba(255, 255, 255, 0.04); border: 1.5px solid var(--panel-edge); border-radius: 12px; padding: 9px 11px; }
-#skyport .ship, #skyport .doc { cursor: pointer; transition: transform 0.15s, border-color 0.15s; }
+#skyport .ship { cursor: pointer; transition: transform 0.15s, border-color 0.15s; }
 #skyport .doc, #skyport .row { grid-template-columns: 1fr; gap: 2px; }
-#skyport .ship:hover, #skyport .doc:hover { transform: translateX(3px); border-color: #4a51ad; }
-#skyport .ship:focus-visible, #skyport .doc:focus-visible, #skyport .btn:focus-visible { outline: 3px solid var(--info); outline-offset: 2px; }
+#skyport .ship:hover { transform: translateX(3px); border-color: #4a51ad; }
+#skyport .doc.confirm { border-color: var(--stop); }
+#skyport .ship:focus-visible, #skyport .btn:focus-visible, #skyport .mini-btn:focus-visible { outline: 3px solid var(--info); outline-offset: 2px; }
 #skyport .ship i { width: 12px; height: 12px; border-radius: 50%; box-shadow: 0 0 0 2px var(--outline), 0 0 10px currentColor; }
 #skyport .ship small, #skyport .doc small, #skyport .row small { display: block; color: var(--muted); font-weight: 600; font-size: 0.78rem; margin-top: 2px; overflow-wrap: anywhere; }
 #skyport .btn { align-self: start; font: 600 0.9rem/1 var(--display); color: var(--outline); background: var(--info); border: none; border-radius: 12px; padding: 10px 14px; cursor: pointer; box-shadow: 0 4px 0 rgba(0, 0, 0, 0.4); margin-top: 4px; }
 #skyport .btn:active { transform: translateY(2px); box-shadow: 0 2px 0 rgba(0, 0, 0, 0.4); }
+#skyport .btn.ghost { color: var(--ink); background: transparent; border: 1.5px solid var(--panel-edge); box-shadow: none; }
+#skyport .mini-btn { align-self: start; font: 600 0.8rem/1 var(--display); color: var(--ink); background: rgba(255, 255, 255, 0.06); border: 1.5px solid var(--panel-edge); border-radius: 10px; padding: 6px 10px; cursor: pointer; }
+#skyport .mini-btn:hover { border-color: #4a51ad; }
+#skyport .mini-btn.danger { color: var(--stop); }
+#skyport .mini-btn.danger:hover { border-color: var(--stop); }
+#skyport .acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+#skyport .section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; }
+#skyport .section-head .kicker { margin-top: 0; }
+#skyport .note { font-weight: 700; font-size: 0.85rem; border-radius: 10px; padding: 8px 10px; overflow-wrap: anywhere; }
+#skyport .note.go { color: var(--go); background: rgba(99, 230, 160, 0.1); }
+#skyport .note.stop { color: var(--stop); background: rgba(255, 125, 110, 0.1); }
+#skyport .problem:empty { display: none; }
+#skyport textarea.source { width: 100%; min-height: 50vh; resize: vertical; font: 500 0.82rem/1.5 ui-monospace, "Cascadia Code", Consolas, monospace; color: var(--ink); background: rgba(0, 0, 0, 0.3); border: 1.5px solid var(--panel-edge); border-radius: 12px; padding: 10px; tab-size: 2; }
+#skyport .new-form { display: flex; flex-direction: column; gap: 10px; }
+#skyport .new-form label { display: flex; flex-direction: column; gap: 4px; font: 700 0.8rem/1.2 var(--body); color: var(--muted); }
+#skyport .new-form label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--ink); }
+#skyport .new-form input:not([type="checkbox"]), #skyport .new-form textarea { font: 600 0.9rem/1.4 var(--body); color: var(--ink); background: rgba(0, 0, 0, 0.3); border: 1.5px solid var(--panel-edge); border-radius: 10px; padding: 8px 10px; }
+#skyport .name-field { display: flex; align-items: center; gap: 2px; }
+#skyport .name-field span { color: var(--muted); font: 600 0.9rem/1 var(--body); }
+#skyport .name-field input { flex: 1; min-width: 0; }
 #skyport .runner { font: 700 0.8rem/1.4 ui-monospace, "Cascadia Code", Consolas, monospace; color: var(--muted); background: rgba(0, 0, 0, 0.25); border-radius: 8px; padding: 8px 10px; overflow-wrap: anywhere; }
 #skyport .pips { display: flex; flex-wrap: wrap; gap: 6px 12px; font: 700 0.78rem/1 var(--body); color: var(--muted); }
 #skyport .pips span { display: inline-flex; align-items: center; gap: 5px; }

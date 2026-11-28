@@ -1,0 +1,32 @@
+export const CONFLICT = "This file changed on disk since you opened it";
+
+export const KIND_NAMES = {
+	rule: "Flight Rule",
+	principle: "Principle",
+	procedure: "Procedure",
+	profile: "Profile",
+	station: "Station",
+	template: "Template",
+};
+
+export const KIND_HINTS = {
+	rule: ["Rule text", "Creates flight-rules/<name>.md with the rule, its Non-Waivable flag and what enforces it."],
+	principle: ["Description: when to apply it", "Creates modules/principles/principle-<name>/SKILL.md with name and description frontmatter. Every Flight Kit packs it."],
+	procedure: ["Description", "Creates modules/procedures/<name>.md."],
+	profile: ["Description: when to use it", "Creates profiles/<name>.md with a Stages table and the json block the runner reads."],
+	station: ["Description", "Creates stations/<name>.md, not commissioned, with an empty json block for the runner to fill in."],
+	template: ["Description: who writes it and when", "Creates templates/<name>.md with an empty text block."],
+};
+
+async function call(url, init) {
+	const res = await fetch(url, init);
+	return { ...(await res.json()), ok: res.ok, conflict: res.status === 409 };
+}
+
+const sendJson = (method, body) => ({ method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+const fileUrl = (path) => `/api/file?path=${encodeURIComponent(path)}`;
+
+export const readFile = (path) => call(fileUrl(path));
+export const saveFile = (path, content, baseHash) => call(fileUrl(path), sendJson("PUT", { content, baseHash }));
+export const createItem = (fields) => call("/api/items", sendJson("POST", fields));
+export const deleteItem = (id) => call(`/api/items?id=${encodeURIComponent(id)}`, { method: "DELETE" });

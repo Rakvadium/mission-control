@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync, statSync, watch } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join, relative, resolve } from "node:path";
 import { collectStatuses } from "../runner/cli.ts";
 import { homeContext } from "../runner/home.ts";
@@ -16,6 +17,7 @@ const MAX_BODY = 60 * 1024 * 1024;
 const staticFiles: Record<string, [string, string]> = {
   "/": ["index.html", "text/html"],
   "/app.js": ["app.js", "text/javascript"],
+  "/items.js": ["items.js", "text/javascript"],
   "/style.css": ["style.css", "text/css"],
   "/skyport.js": ["skyport.js", "text/javascript"],
   "/skyport.css": ["skyport.css", "text/css"],
@@ -167,5 +169,5 @@ const server = createServer((req, res) => {
 });
 
 server.listen(port, "127.0.0.1", () => {
-  console.log(`Mission Control Studio: http://localhost:${port}`);
+  console.log(`Mission Control Studio: http://localhost:${(server.address() as AddressInfo).port}`);
 });
