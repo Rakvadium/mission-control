@@ -99,6 +99,19 @@ header .tabs button[aria-selected="true"] { background: var(--line); color: #fff
 #skyport ul.checks { list-style: none; padding: 0; gap: 8px; }
 #skyport ul.checks li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 #skyport ul.checks code { flex-basis: 100%; }
+#skyport ul.checklist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 0.86rem; }
+#skyport ul.checklist li { display: grid; grid-template-columns: 22px 1fr; gap: 8px; align-items: start; background: rgba(255, 255, 255, 0.04); border: 1.5px solid var(--panel-edge); border-radius: 12px; padding: 8px 10px; }
+#skyport ul.checklist li.bad { border-color: rgba(255, 125, 110, 0.45); }
+#skyport ul.checklist .mark { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font: 800 0.8rem/1 var(--body); color: var(--outline); box-shadow: 0 0 0 2px var(--outline); }
+#skyport ul.checklist li.ok .mark { background: var(--go); }
+#skyport ul.checklist li.bad .mark { background: var(--stop); }
+#skyport ul.checklist small { display: block; color: var(--muted); font-weight: 600; font-size: 0.78rem; margin-top: 2px; overflow-wrap: anywhere; }
+#skyport ul.checklist small.fix { color: var(--hold); }
+#skyport .refusal { color: var(--stop); background: rgba(255, 125, 110, 0.1); border-radius: 10px; padding: 8px 10px; font-size: 0.85rem; overflow-wrap: anywhere; }
+#skyport .mini-btn.go { color: var(--outline); background: var(--go); border-color: var(--go); }
+#skyport .mini-btn:disabled { opacity: 0.5; cursor: progress; }
+#skyport .scaffold { animation: sky-spin 40s linear infinite; transform-box: fill-box; transform-origin: center; }
+@keyframes sky-spin { to { transform: rotate(360deg); } }
 #skyport .mini { font: 800 0.68rem/1 var(--body); color: var(--outline); background: var(--info); border-radius: 999px; padding: 3px 7px; }
 #skyport table.kv { border-collapse: collapse; font-size: 0.88rem; }
 #skyport table.kv td { padding: 3px 8px 3px 0; vertical-align: top; }

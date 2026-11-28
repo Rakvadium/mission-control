@@ -5,6 +5,7 @@ import { join, relative, resolve } from "node:path";
 import { collectStatuses } from "../runner/cli.ts";
 import { homeContext } from "../runner/home.ts";
 import { applyImport, exportZip, planImport, previewExport, stageZip, stash, takeStaged, type Staged } from "./archive.ts";
+import { attachStation, commissionStation, inspectStation } from "./commission.ts";
 import { buildGraph, EDITABLE_DIRS } from "./graph.ts";
 import { ConflictError, createItem, deleteItem, ItemError, readItemFile, saveItemFile, toPosix } from "./items.ts";
 import { homeInventory, missionDetail, stationCatalog } from "./skyport.ts";
@@ -81,6 +82,8 @@ const listBackups = (): { name: string; bytes: number }[] =>
     ? readdirSync(backupDir).filter((f) => f.endsWith(".zip")).sort().reverse().map((name) => ({ name, bytes: statSync(join(backupDir, name)).size }))
     : [];
 
+const commandEnv = (): Record<string, string> => Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined));
+
 const describeStaged = (staged: Staged): Record<string, unknown> => ({ token: stash(staged), source: staged.source, scope: staged.scope, plan: planImport(root, staged) });
 
 async function route(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
@@ -102,6 +105,16 @@ async function route(req: IncomingMessage, res: ServerResponse, url: URL): Promi
     clients.add(res);
     req.on("close", () => clients.delete(res));
     return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/stations/check") {
+    const { name } = await readJson(req);
+    return send(res, 200, { name, checklist: await inspectStation(root, String(name), commandEnv()) });
+  }
+  if (req.method === "POST" && url.pathname === "/api/stations/attach") return send(res, 201, await attachStation(root, await readJson(req), commandEnv()));
+  if (req.method === "POST" && url.pathname === "/api/stations/commission") {
+    const out = await commissionStation(root, String((await readJson(req)).name), commandEnv());
+    return send(res, out.commissioned ? 200 : 409, out);
   }
 
   if (req.method === "POST" && url.pathname === "/api/items") return send(res, 201, createItem(root, await readJson(req)));
