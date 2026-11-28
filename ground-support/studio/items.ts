@@ -9,7 +9,7 @@ export class ConflictError extends Error {}
 export const ITEM_KINDS = ["rule", "principle", "procedure", "profile", "station", "template"] as const;
 export type ItemKind = (typeof ITEM_KINDS)[number];
 
-const NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+export const NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const READ_ONLY = [ROSTER, CLI, SUBMIT];
 
 export const hash = (content: string): string => createHash("sha1").update(content).digest("hex");
@@ -73,10 +73,10 @@ const sentenceCase = (name: string): string => name.charAt(0).toUpperCase() + na
 const titleCase = (name: string): string => name.split("-").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
 const fence = (lang: string, body: string): string => `\`\`\`${lang}\n${body}\n\`\`\``;
 
-function skeleton(kind: ItemKind, name: string, title: string, description: string, nonWaivable: boolean, enforcedBy: string): string {
+function skeleton(kind: ItemKind, name: string, title: string, description: string, input: Record<string, unknown>, enforcedBy: string): string {
   switch (kind) {
     case "rule":
-      return `# ${title}\n\n${sentence(description)}\n\n${nonWaivable ? "**Non-Waivable.**\n\n" : ""}**Enforced by:** ${sentence(enforcedBy)}\n`;
+      return `# ${title}\n\n${sentence(description)}\n\n${input.nonWaivable === true ? "**Non-Waivable.**\n\n" : ""}**Enforced by:** ${sentence(enforcedBy)}\n`;
     case "principle":
       return `---\nname: ${name}\ndescription: ${JSON.stringify(description)}\ndisable-model-invocation: true\n---\n\n# ${title}\n\n`;
     case "procedure":
@@ -84,7 +84,8 @@ function skeleton(kind: ItemKind, name: string, title: string, description: stri
     case "profile":
       return `# ${title}\n\n${description}\n\n**Procedure:** \n\n## Stages\n\n| # | Stage | Owner | Gate | On failure |\n|---|---|---|---|---|\n\n## Budgets\n\nThe runner reads this block:\n\n${fence("json", `{ "retryBudget": 3 }`)}\n`;
     case "station": {
-      const block = JSON.stringify({ repository: "", path: "", baseBranch: "main", env: [], testPaths: [], setup: [], checks: [] }, null, 2);
+      const text = (key: string, fallback: string): string => (typeof input[key] === "string" ? String(input[key]) : fallback);
+      const block = JSON.stringify({ repository: text("repository", ""), path: text("path", ""), baseBranch: text("baseBranch", "main"), env: [], testPaths: [], setup: [], checks: [] }, null, 2);
       return `# ${title}\n\n${description}\n\n**Commissioned:** No.\n\nThe runner reads this block.\n\n${fence("json", block)}\n\n## Commissioning\n\n1. \n`;
     }
     case "template":
@@ -108,7 +109,7 @@ export function createItem(root: string, input: Record<string, unknown>): { id: 
   const { target, file } = locate(root, kind, name);
   if (existsSync(target)) throw new ItemError(`${toPosix(relative(root, target))} already exists`);
   mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, skeleton(kind, name, title, description, input.nonWaivable === true, enforcedBy));
+  writeFileSync(file, skeleton(kind, name, title, description, input, enforcedBy));
   return { id: `${kind}:${name}`, path: toPosix(relative(root, file)) };
 }
 

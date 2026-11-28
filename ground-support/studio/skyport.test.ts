@@ -36,6 +36,7 @@ test("the Station Catalog reads each entry's description, Commissioning, checks 
     name: "site",
     description: "The portfolio site. In TypeScript.",
     commissioned: true,
+    commissionedOn: "2026-11-26",
     sim: false,
     checks: [
       { name: "lint", argv: ["npm", "run", "lint"], cases: false },
@@ -48,6 +49,7 @@ test("the Station Catalog reads each entry's description, Commissioning, checks 
   });
   assert.equal(draft?.name, "draft");
   assert.equal(draft?.commissioned, false);
+  assert.equal(draft?.commissionedOn, null);
   assert.match(draft?.problem ?? "", /no json block/);
   assert.deepEqual(stationCatalog(join(root, "missing")), []);
 });

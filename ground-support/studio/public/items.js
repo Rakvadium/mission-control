@@ -30,3 +30,6 @@ export const readFile = (path) => call(fileUrl(path));
 export const saveFile = (path, content, baseHash) => call(fileUrl(path), sendJson("PUT", { content, baseHash }));
 export const createItem = (fields) => call("/api/items", sendJson("POST", fields));
 export const deleteItem = (id) => call(`/api/items?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+export const checkStation = (name) => call("/api/stations/check", sendJson("POST", { name }));
+export const attachStation = (fields) => call("/api/stations/attach", sendJson("POST", fields));
+export const commissionStation = (name) => call("/api/stations/commission", sendJson("POST", { name }));

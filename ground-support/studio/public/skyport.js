@@ -1,4 +1,4 @@
-import { CONFLICT, createItem, deleteItem, KIND_HINTS, KIND_NAMES, readFile, saveFile } from "/items.js";
+import { attachStation, checkStation, commissionStation, CONFLICT, createItem, deleteItem, KIND_HINTS, KIND_NAMES, readFile, saveFile } from "/items.js";
 
 const W = 1800, H = 1180;
 const OUT = "#140f38";
@@ -47,7 +47,7 @@ function hash(text) {
 }
 
 const data = { stations: [], home: null, statuses: [] };
-const view = { filter: "all", focus: null, box: [0, 0, W, H], panel: { kind: "overview" }, detail: null, edit: null, form: null, confirm: null, note: null };
+const view = { filter: "all", focus: null, box: [0, 0, W, H], panel: { kind: "overview" }, detail: null, edit: null, form: null, confirm: null, note: null, checks: {} };
 let STATIONS = [];
 let ROCKETS = [];
 
@@ -324,7 +324,8 @@ function stationSvg(st, i) {
 	};
 	const moon = st.moon ? `<g><animateTransform attributeName="transform" type="rotate" from="0 ${x} ${y}" to="360 ${x} ${y}" dur="${16 + i}s" repeatCount="indefinite"/><circle cx="${x + r + 30}" cy="${y}" r="${Math.max(8, r * 0.16)}" fill="${st.moon}" stroke="${OUT}" stroke-width="2.2"/></g>` : "";
 	const active = ROCKETS.filter((rk) => rk.station === st.id && rk.mode !== "landed").length;
-	const pill = `${st.landed} landed${active ? ` · ${active} active` : ""}`, pw = pill.length * 6.6 + 20;
+	const building = !st.commissioned && !st.sim;
+	const pill = building ? "under construction" : `${st.landed} landed${active ? ` · ${active} active` : ""}`, pw = pill.length * 6.6 + 20;
 	const k = f.active ? 1 : 0.84;
 	const lx0 = x - g.ux * (r * k + 22), ly0 = y - g.uy * (r * k + 22);
 	let lx = lx0;
@@ -347,9 +348,34 @@ function stationSvg(st, i) {
 				<path d="M${x - r * 0.72},${y - r * 0.45} A${r * 0.86},${r * 0.86} 0 0 1 ${x - r * 0.25},${y - r * 0.8}" fill="none" stroke="#fff" stroke-opacity="0.55" stroke-width="${Math.max(3, r * 0.04)}" stroke-linecap="round"/>
 				${ring("front")}${moon}
 			</g>
+			${building ? construction(st, g) : ""}
 		</g>
 		<text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="${anchor}" font-weight="700" font-size="${r > 80 ? 21 : 18}" fill="#f2f0ff" stroke="${OUT}" stroke-width="5" paint-order="stroke" class="name">${esc(st.id)}</text>
 		<g class="pill" transform="translate(${(anchor === "middle" ? lx - pw / 2 : anchor === "start" ? lx : lx - pw).toFixed(1)},${(ly + 10).toFixed(1)})"><rect width="${pw}" height="20" rx="10" fill="#1d2257" stroke="${OUT}" stroke-width="2"/><text x="${pw / 2}" y="14" text-anchor="middle" font-family="Nunito" font-weight="800" font-size="11" fill="${active ? "#ffe6a8" : "#c9d0f5"}">${esc(pill)}</text></g>
+	</g>`;
+}
+
+function construction(st, g) {
+	const { x, y, r } = st, k = Math.max(0.9, r / 70), home = Math.atan2(g.uy, g.ux) * 180 / Math.PI;
+	const at = (deg) => { const a = deg * Math.PI / 180; return `translate(${(x + Math.cos(a) * r).toFixed(1)},${(y + Math.sin(a) * r).toFixed(1)}) rotate(${deg + 90}) scale(${k.toFixed(2)})`; };
+	const crane = `<g transform="${at(home - 70)}">
+		<rect x="-4" y="-52" width="8" height="52" fill="#ffc54d" stroke="${OUT}" stroke-width="2.2"/>
+		${[0, 1, 2, 3].map((j) => `<path d="M-4,${-52 + j * 13} L4,${-39 + j * 13} M4,${-52 + j * 13} L-4,${-39 + j * 13}" stroke="${OUT}" stroke-width="1.3"/>`).join("")}
+		<rect x="-16" y="-58" width="54" height="7" rx="2" fill="#ffc54d" stroke="${OUT}" stroke-width="2.2"/>
+		<rect x="-20" y="-56" width="8" height="10" rx="1.5" fill="#8890c4" stroke="${OUT}" stroke-width="2"/>
+		<rect x="-7" y="-50" width="12" height="9" rx="2" fill="url(#glass)" stroke="${OUT}" stroke-width="1.8"/>
+		<line x1="33" y1="-51" x2="33" y2="-28" stroke="${OUT}" stroke-width="1.6"/>
+		<path d="M30,-28 L36,-28 L36,-23 Q36,-18 32,-18" fill="none" stroke="${OUT}" stroke-width="2.2" stroke-linecap="round"/>
+		<rect x="-12" y="-4" width="24" height="6" rx="2" fill="#8890c4" stroke="${OUT}" stroke-width="2"/>
+	</g>`;
+	const cone = `<g transform="${at(home + 70)}">
+		<rect x="-12" y="-4" width="24" height="5" rx="2" fill="#ff8a3d" stroke="${OUT}" stroke-width="2"/>
+		<path d="M-9,-3 L-3,-26 L3,-26 L9,-3 Z" fill="#ff8a3d" stroke="${OUT}" stroke-width="2.2" stroke-linejoin="round"/>
+		<path d="M-6.4,-12 L6.4,-12 L5.2,-17 L-5.2,-17 Z" fill="#fff6dc"/>
+	</g>`;
+	return `<g class="construction">
+		<g class="scaffold"><circle cx="${x}" cy="${y}" r="${r + 13}" fill="none" stroke="${OUT}" stroke-width="8" stroke-dasharray="16 11"/><circle cx="${x}" cy="${y}" r="${r + 13}" fill="none" stroke="#ffc54d" stroke-width="4" stroke-dasharray="16 11"/></g>
+		${crane}${cone}
 	</g>`;
 }
 
@@ -533,7 +559,7 @@ function overview() {
 		<h2>${active.length ? "What's flying" : "Nothing is flying"}</h2>
 		<div class="stats">${stats.map(([l, n, c]) => `<div class="stat"><b style="color:${c}">${n}</b><span>${l}</span></div>`).join("")}</div>
 		${active.length ? `<div class="kicker">Needs you</div>${list(waiting.map(shipButton), "Nothing needs you right now.")}` : `<p>No mission is in flight. ${plural(landed, "mission")} landed across ${plural(STATIONS.length, "Station")}.</p>`}
-		<div class="kicker">Stations</div>${list(STATIONS.map(stationButton), "The Station Catalog is empty.")}
+		<div class="section-head"><span class="kicker">Stations</span><button class="mini-btn" data-attach>+ Attach a Station</button></div>${list(STATIONS.map(stationButton), "The Station Catalog is empty.")}
 		<p class="hint">Tap a planet to fly in, or Mission Control to see what's at home. Pips under each rocket: Reproduce · Fix · Review · Your Go.</p>`;
 }
 
@@ -585,6 +611,31 @@ function formCard() {
 		</form>`;
 }
 
+function attachCard() {
+	return `<div class="kicker">New · Station</div><h2>Attach a Station</h2>
+		<p class="hint">Creates <code>stations/&lt;name&gt;.md</code>, not commissioned, with the clone's path, the repository and origin's default branch, then runs the Commissioning checks.</p>
+		<form id="attach-form" class="new-form">
+			<label>Name<input name="stationName" required pattern="[a-z0-9]+(-[a-z0-9]+)*" placeholder="docs-site" autocomplete="off"></label>
+			<label>Local path<input name="path" required placeholder="C:\\Users\\you\\Programming\\docs-site" autocomplete="off"></label>
+			<label>GitHub repository<input name="repository" required pattern="[\\w.\\-]+/[\\w.\\-]+" placeholder="owner/name" autocomplete="off"></label>
+			<p class="problem" id="attach-error"></p>
+			<div class="acts"><button class="btn" id="attach-go">Attach</button><button type="button" class="btn ghost" id="attach-cancel">Cancel</button></div>
+		</form>`;
+}
+
+function commissioning(st) {
+	const c = view.checks[st.id] ?? {};
+	const passing = c.list ? c.list.filter((item) => item.ok).length : 0;
+	const state = st.commissioned ? `<p>Commissioned${st.commissionedOn ? ` on ${esc(st.commissionedOn)}` : ""}. Recheck runs the same checks again and changes nothing.</p>` : `<p class="hint">Under construction. Every check runs for real against the clone and GitHub, and Commission marks the entry commissioned only when all of them pass.</p>`;
+	const items = c.list ? `<ul class="checklist">${c.list.map((item) => `<li class="${item.ok ? "ok" : "bad"}"><span class="mark" aria-label="${item.ok ? "passes" : "fails"}">${item.ok ? "&#10003;" : "&#10007;"}</span><span><b>${esc(item.label)}</b><small>${esc(item.detail)}</small>${item.ok ? "" : `<small class="fix">Fix: ${esc(item.fix)}</small>`}</span></li>`).join("")}</ul>` : "";
+	return `<div class="kicker">Commissioning${c.list ? ` · ${passing} of ${c.list.length} pass` : ""}</div>${state}
+		${c.running ? `<p class="hint">Running the checks…</p>` : ""}
+		${c.error ? `<p class="problem">${esc(c.error)}</p>` : ""}
+		${c.refusal ? `<div class="refusal"><b>Commission refused.</b> ${esc(c.refusal)}</div>` : ""}
+		${items}
+		<div class="acts"><button class="mini-btn" data-recheck="${esc(st.id)}"${c.running ? " disabled" : ""}>${c.list ? "Recheck" : "Run the checks"}</button>${st.commissioned ? "" : `<button class="mini-btn go" data-commission="${esc(st.id)}"${c.running ? " disabled" : ""}>Commission</button>`}</div>`;
+}
+
 function stationPanel(id) {
 	const st = byId(id);
 	if (!st) return overview();
@@ -597,6 +648,7 @@ function stationPanel(id) {
 		<p>${esc(st.description)}</p>
 		${st.problem ? `<p class="problem">The runner can't read this entry: ${esc(st.problem)}</p>` : ""}
 		<button class="mini-btn" data-edit="stations/${esc(st.id)}.md" data-label="${esc(st.id)}" data-kind="Station Catalog entry" data-station="${esc(st.id)}">Edit Catalog entry</button>
+		${commissioning(st)}
 		<div class="runner">${plural(st.landed, "mission")} landed · ${flying.length} active</div>
 		<div class="kicker">Missions</div>${list(flying.map(shipButton), "Nothing heading here right now.")}
 		${done.length ? `<ul class="plain">${done.map((s) => `<li><code>${esc(s.missionId)}</code> ${esc(labelOf(s))}</li>`).join("")}</ul>` : ""}
@@ -651,13 +703,15 @@ function showPanel(panel) {
 	}
 	Object.assign(view, { panel, edit: null, form: null, confirm: null, note: null });
 	renderCard();
+	const st = panel.kind === "station" && byId(panel.id);
+	if (st && !st.commissioned && !view.checks[st.id]) recheck(st.id);
 }
 
 function renderCard() {
 	const card = cardEl();
 	$("#skyport .stage").classList.toggle("editing", busy());
 	if (view.edit) return wireEditor(card);
-	if (view.form) return wireForm(card);
+	if (view.form) return view.form.kind === "attach" ? wireAttach(card) : wireForm(card);
 	const note = view.note ? `<p class="note ${view.note.tone}">${esc(view.note.text)}</p>` : "";
 	card.innerHTML = note + panelHtml(view.panel);
 	card.querySelectorAll("[data-rk]").forEach((b) => b.addEventListener("click", () => { const s = statusOf(b.dataset.rk); if (byId(s.station)) focusStation(s.station, false); pickRocket(s.missionId); }));
@@ -669,6 +723,58 @@ function renderCard() {
 	card.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", () => { view.confirm = b.dataset.del; renderCard(); }));
 	card.querySelector("[data-keep]")?.addEventListener("click", () => { view.confirm = null; renderCard(); });
 	card.querySelector("[data-trash]")?.addEventListener("click", (e) => trash(e.currentTarget.dataset.trash));
+	card.querySelector("[data-attach]")?.addEventListener("click", () => { view.form = { kind: "attach" }; renderCard(); });
+	card.querySelector("[data-recheck]")?.addEventListener("click", (e) => recheck(e.currentTarget.dataset.recheck));
+	card.querySelector("[data-commission]")?.addEventListener("click", (e) => commission(e.currentTarget.dataset.commission));
+}
+
+function wireAttach(card) {
+	card.innerHTML = attachCard();
+	const form = card.querySelector("#attach-form");
+	form.stationName.focus();
+	card.querySelector("#attach-cancel").addEventListener("click", () => { view.form = null; renderCard(); });
+	form.addEventListener("submit", async (e) => {
+		e.preventDefault();
+		const go = card.querySelector("#attach-go");
+		go.disabled = true;
+		go.textContent = "Attaching and checking…";
+		const name = form.stationName.value.trim();
+		const out = await attachStation({ name, path: form.path.value.trim(), repository: form.repository.value.trim() });
+		if (!out.ok) {
+			go.disabled = false;
+			go.textContent = "Attach";
+			return (card.querySelector("#attach-error").textContent = out.error);
+		}
+		view.form = null;
+		view.checks[name] = { list: out.checklist };
+		await load(["stations"]);
+		focusStation(name);
+		view.note = { text: `Attached ${name} as ${out.path}. Fill in its checks and test paths with Edit Catalog entry, then Recheck.`, tone: "go" };
+		renderCard();
+	});
+}
+
+const showingStation = (id) => !busy() && view.panel.kind === "station" && view.panel.id === id;
+
+async function recheck(id) {
+	view.checks[id] = { ...view.checks[id], running: true, error: null, refusal: null };
+	if (showingStation(id)) renderCard();
+	const out = await checkStation(id);
+	view.checks[id] = out.ok ? { list: out.checklist } : { list: view.checks[id].list, error: out.error };
+	if (showingStation(id)) renderCard();
+}
+
+async function commission(id) {
+	view.checks[id] = { ...view.checks[id], running: true, error: null, refusal: null };
+	if (showingStation(id)) renderCard();
+	const out = await commissionStation(id);
+	if (out.ok) {
+		view.checks[id] = { list: out.checklist };
+		view.note = { text: `Commissioned ${id} on ${out.on}.`, tone: "go" };
+		return load(["stations"]);
+	}
+	view.checks[id] = out.checklist ? { list: out.checklist, refusal: out.error } : { list: view.checks[id].list, error: out.error };
+	if (showingStation(id)) renderCard();
 }
 
 function wireEditor(card) {

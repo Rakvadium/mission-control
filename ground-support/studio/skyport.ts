@@ -9,6 +9,7 @@ export type StationEntry = {
   readonly name: string;
   readonly description: string;
   readonly commissioned: boolean;
+  readonly commissionedOn: string | null;
   readonly sim: boolean;
   readonly checks: readonly { readonly name: string; readonly argv: readonly string[]; readonly cases: boolean }[];
   readonly testPaths: readonly string[];
@@ -45,7 +46,8 @@ export function stationCatalog(catalogDir: string): StationEntry[] {
     .map((file) => {
       const name = file.slice(0, -3);
       const raw = readFileSync(join(catalogDir, file), "utf8");
-      const known = { name, description: firstParagraph(raw), commissioned: /\*\*Commissioned:\*\*\s*Yes/i.test(raw) };
+      const commissionedOn = /\*\*Commissioned:\*\*\s*Yes\b.*?(\d{4}-\d{2}-\d{2})/i.exec(raw)?.[1] ?? null;
+      const known = { name, description: firstParagraph(raw), commissioned: /\*\*Commissioned:\*\*\s*Yes/i.test(raw), commissionedOn };
       try {
         const station = readStation(catalogDir, name);
         const skillsDir = join(station.path, ".agents", "skills");

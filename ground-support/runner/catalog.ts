@@ -47,7 +47,7 @@ export function readStation(catalogDir: string, name: string): Station {
   };
 }
 
-function jsonBlock(file: string): Record<string, unknown> {
+export function jsonBlock(file: string): Record<string, unknown> {
   const text = readFileSync(file, "utf8").replace(/\r\n/g, "\n");
   const block = /```json\n([\s\S]*?)\n```/.exec(text)?.[1];
   if (block === undefined) {
