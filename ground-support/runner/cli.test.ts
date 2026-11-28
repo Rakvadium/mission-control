@@ -487,6 +487,13 @@ test("dock refuses a Station that tracks a file the Kit writes, and leaves no Do
   assert.equal(await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md")), 1);
   assert.match(h.output.join("\n"), /the Station tracks \.claude\/settings\.local\.json/);
   assert.equal(existsSync(h.dockPath), false);
+  assert.equal(sh(h.stationPath, "branch", "--list", "mission/m-1"), "");
+
+  sh(h.stationPath, "rm", "-q", "--cached", ".claude/settings.local.json");
+  sh(h.stationPath, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "untrack");
+  sh(h.stationPath, "push", "-q", "origin", "main");
+  h.output.length = 0;
+  assert.equal(await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md")), 0, h.output.join("\n"));
 });
 
 test("a mission docked before kit.json existed is gated as a Claude Code mission, and an unknown harness in kit.json is refused", async () => {

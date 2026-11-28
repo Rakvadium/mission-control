@@ -170,6 +170,7 @@ function dock(context: Context, stationName: string, missionId: string, briefFil
     });
   } catch (error) {
     removeDock(created, context.docksRoot);
+    git(created.stationPath, ["branch", "-D", created.branch]);
     throw error;
   }
   const state: MissionState = { missionId, station: station.name, dock: created, kitDigest: kit.digest };

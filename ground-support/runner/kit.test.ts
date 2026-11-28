@@ -219,6 +219,9 @@ test("trust records the parser can't read with confidence are refused", () => {
   refused(`[projects.'${dock}']\ntrust_level = "trusted"\ntrust_level = "trusted"\n`);
   refused(`[projects.'${dock}']\ntrust_level = "trusted"\n[projects.'${dock}']\ntrust_level = "untrusted"\n`);
   refused(`[projects."${escaped}\\q"]\ntrust_level = "trusted"\n`);
+  refused(`[projects.'${dock}']\ntrust_level = "trusted"\ntrust_level = """untrusted"""\n`);
+  refused(`[projects.'${dock}']\ntrust_level = "trusted"\ntrust_level = '''\nuntrusted'''\n`);
+  refused(`# a """ in a comment\n[projects.'${dock}']\ntrust_level = "trusted"\n# """\n`);
   writeHome(d.home, GROK_TRUST, `[folders.'${d.stationPath}']\ntrusted = true\ntrusted = false\n`);
   assert.throws(() => requireTrustedDock(dock, "grok-build", d.home), /grok-build doesn't trust/);
 
@@ -228,6 +231,25 @@ test("trust records the parser can't read with confidence are refused", () => {
   assert.doesNotThrow(() => requireTrustedDock(dock, "codex", d.home), "\\u escapes");
   writeHome(d.home, CODEX_TRUST, `[projects."${escaped}\\U0001F680"]\ntrust_level = "trusted"\n`);
   assert.throws(() => requireTrustedDock(dock, "codex", d.home), /codex doesn't trust/, "a valid \\U escape that names another folder");
+});
+
+test("a relative or empty trust entry never passes, even when it would resolve to the Dock from the working directory", () => {
+  const d = dockAt({ "a.txt": "a" });
+  const before = process.cwd();
+  try {
+    for (const [harness, file, table, flag, cwd] of [
+      ["codex", CODEX_TRUST, "projects", `trust_level = "trusted"`, d.dockPath],
+      ["grok-build", GROK_TRUST, "folders", "trusted = true", d.stationPath],
+    ] as const) {
+      process.chdir(cwd);
+      for (const entry of [".", "", "/", "./", "station", "\\"]) {
+        writeHome(d.home, file, `[${table}.'${entry}']\n${flag}\n`);
+        assert.throws(() => requireTrustedDock(d.dockPath, harness, d.home), /doesn't trust/, `${harness} ${JSON.stringify(entry)}`);
+      }
+    }
+  } finally {
+    process.chdir(before);
+  }
 });
 
 test("a Station that tracks a file the Kit writes is refused before anything is written", () => {

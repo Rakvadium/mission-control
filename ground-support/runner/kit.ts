@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { type Dirent, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { excludeFromGit, git } from "./git.ts";
 
 export type Harness = "claude-code" | "codex" | "antigravity" | "grok-build" | "cursor";
@@ -28,9 +28,10 @@ const TRUST_RECORDS: Readonly<Partial<Record<Harness, TrustRecord>>> = {
     trusted: /^(?:"trusted"|'trusted')$/,
     folders: (dockPath) => [dockPath, mainCheckout(dockPath)],
     same: (entry, folder) =>
-      process.platform === "win32"
+      fullPath(entry) &&
+      (process.platform === "win32"
         ? !/[\\/]$|\//.test(entry) && canonical(entry).toLowerCase() === folder.toLowerCase()
-        : !/.\/$/.test(entry) && canonical(entry) === folder,
+        : !/.\/$/.test(entry) && canonical(entry) === folder),
   },
   "grok-build": {
     file: [".grok", "trusted_folders.toml"],
@@ -41,7 +42,7 @@ const TRUST_RECORDS: Readonly<Partial<Record<Harness, TrustRecord>>> = {
     same: (entry, folder) => {
       const spelled = (process.platform === "win32" ? entry.split("/").join("\\") : entry).replace(/[\\/]+$/, "");
       const caseOnly = process.platform === "win32" && spelled.toLowerCase() === folder.toLowerCase();
-      return spelled === folder || (!caseOnly && canonical(spelled) === folder);
+      return fullPath(spelled) && (spelled === folder || (!caseOnly && canonical(spelled) === folder));
     },
   },
 };
@@ -155,7 +156,14 @@ function trustedEntries(text: string, record: TrustRecord): string[] {
         multiline = multiline === undefined ? delimiter : undefined;
       }
     }
+    const pair = inside ? null : assignment.exec(line);
+    if (current !== undefined && pair !== null && pair[1]?.replace(/^(["'])(.*)\1$/, "$2") === record.key) {
+      current.push(pair[2] ?? "");
+    }
     if (inside || line.includes('"""') || line.includes("'''")) {
+      if (!inside && pair === null) {
+        return [];
+      }
       continue;
     }
     if (line.startsWith("[")) {
@@ -166,10 +174,6 @@ function trustedEntries(text: string, record: TrustRecord): string[] {
         tables.set(key, current);
       }
       continue;
-    }
-    const pair = assignment.exec(line);
-    if (current !== undefined && pair !== null && pair[1]?.replace(/^(["'])(.*)\1$/, "$2") === record.key) {
-      current.push(pair[2] ?? "");
     }
   }
   if (multiline !== undefined) {
@@ -195,6 +199,10 @@ function tomlKey(quoted: string): string | undefined {
 
 function mainCheckout(dockPath: string): string {
   return dirname(resolve(dockPath, git(dockPath, ["rev-parse", "--git-common-dir"])));
+}
+
+function fullPath(path: string): boolean {
+  return process.platform === "win32" ? /^(?:[A-Za-z]:[\\/]|\\\\[^\\]+\\[^\\]+)/.test(path) : isAbsolute(path);
 }
 
 function canonical(path: string): string {
