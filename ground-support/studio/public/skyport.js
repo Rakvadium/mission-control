@@ -1,4 +1,4 @@
-import { attachStation, checkStation, commissionStation, CONFLICT, createItem, deleteItem, KIND_HINTS, KIND_NAMES, readFile, saveFile } from "/items.js";
+import { attachStation, checkStation, commissionStation, CONFLICT, createItem, deleteItem, KIND_HINTS, KIND_NAMES, launchMission, messageCapcom, readFile, saveFile, showThread } from "/items.js";
 
 const W = 1800, H = 1180;
 const OUT = "#140f38";
@@ -46,8 +46,8 @@ function hash(text) {
 	return h >>> 0;
 }
 
-const data = { stations: [], home: null, statuses: [] };
-const view = { filter: "all", focus: null, box: [0, 0, W, H], panel: { kind: "overview" }, detail: null, edit: null, form: null, confirm: null, note: null, checks: {} };
+const data = { stations: [], home: null, statuses: [], launches: [] };
+const view = { filter: "all", focus: null, box: [0, 0, W, H], panel: { kind: "overview" }, detail: null, edit: null, form: null, confirm: null, note: null, checks: {}, threads: {}, drafts: {} };
 let STATIONS = [];
 let ROCKETS = [];
 
@@ -559,8 +559,41 @@ function overview() {
 		<h2>${active.length ? "What's flying" : "Nothing is flying"}</h2>
 		<div class="stats">${stats.map(([l, n, c]) => `<div class="stat"><b style="color:${c}">${n}</b><span>${l}</span></div>`).join("")}</div>
 		${active.length ? `<div class="kicker">Needs you</div>${list(waiting.map(shipButton), "Nothing needs you right now.")}` : `<p>No mission is in flight. ${plural(landed, "mission")} landed across ${plural(STATIONS.length, "Station")}.</p>`}
+		${capcomSection()}
 		<div class="section-head"><span class="kicker">Stations</span><button class="mini-btn" data-attach>+ Attach a Station</button></div>${list(STATIONS.map(stationButton), "The Station Catalog is empty.")}
 		<p class="hint">Tap a planet to fly in, or Mission Control to see what's at home. Pips under each rocket: Reproduce · Fix · Review · Your Go.</p>`;
+}
+
+const docked = (launch) => Boolean(launch.missionId) && data.statuses.some((s) => s.missionId === launch.missionId);
+
+function threadBox(launch) {
+	const t = view.threads[launch.threadId] ?? {};
+	const shown = !t.view ? ""
+		: t.view.text !== undefined ? `<p class="said">${esc(t.view.text)}</p>`
+		: `<small>${esc(t.view.status ?? "unknown")}${t.view.title ? ` · ${esc(t.view.title)}` : ""}</small>${t.view.latest ? `<p class="said"><b>${esc(t.view.latest.role)}:</b> ${esc(t.view.latest.text)}</p>` : `<small>No messages yet.</small>`}`;
+	return `${shown}${t.error ? `<p class="problem">${esc(t.error)}</p>` : ""}${t.sent ? `<p class="note go">${esc(t.sent)}</p>` : ""}
+		<form class="msg" data-msg="${esc(launch.threadId)}"><input name="text" value="${esc(view.drafts[launch.threadId] ?? "")}" placeholder="Message CAPCOM, e.g. Flight Director: approved" aria-label="Message CAPCOM" autocomplete="off"><button class="mini-btn"${t.sending ? " disabled" : ""}>Send</button></form>
+		<span class="acts"><button class="mini-btn" data-refresh="${esc(launch.threadId)}"${t.loading ? " disabled" : ""}>${t.loading ? "Refreshing…" : "Refresh"}</button></span>`;
+}
+
+function capcomSection() {
+	const items = data.launches.slice(0, 5).map((launch) => `<div class="doc launch"><span>${esc(launch.title)} <span class="mini" style="background:${docked(launch) ? "var(--go)" : "var(--hold)"}">${docked(launch) ? "docked" : "launching"}</span></span><small>${esc(launch.station)} · ${esc(when(launch.at))} · thread <code>${esc(launch.threadId)}</code></small>${threadBox(launch)}</div>`);
+	return `<div class="section-head"><span class="kicker">CAPCOM · ${plural(data.launches.length, "launch")}</span><button class="mini-btn go" data-launch>Launch a mission</button></div>${list(items, "No mission launched from here yet. Launch one to hand CAPCOM a request.")}`;
+}
+
+function launchCard() {
+	const capcom = data.home?.roster.find((r) => r.role === "capcom");
+	const ready = data.stations.filter((st) => st.commissioned);
+	return `<div class="kicker">New · Mission</div><h2>Launch a mission</h2>
+		<p class="hint">Starts CAPCOM in a new T3 thread${capcom ? ` (${esc(capcom.harness)} · ${esc(capcom.model)})` : ""} in Mission Control, with your request exactly as you'd type it to CAPCOM.</p>
+		<form id="launch-form" class="new-form">
+			<label>Station<select name="station" required>${ready.map((st) => `<option value="${esc(st.name)}">${esc(st.name)}${st.sim ? " (Sim Station)" : ""}</option>`).join("")}</select></label>
+			<label>Request<textarea name="request" rows="6" required placeholder="Bug on caleb-mills-dev: the Blog link in the nav 404s on mobile."></textarea></label>
+			<label>Mission id (optional)<input name="missionId" pattern="[a-z0-9][a-z0-9\\-]{0,39}" placeholder="fix-nav-404" autocomplete="off"></label>
+			${ready.length ? "" : `<p class="hint">No Station is commissioned yet, so there is nowhere to launch.</p>`}
+			<p class="problem" id="launch-error"></p>
+			<div class="acts"><button class="btn" id="launch-go"${ready.length ? "" : " disabled"}>Launch</button><button type="button" class="btn ghost" id="launch-cancel">Cancel</button></div>
+		</form>`;
 }
 
 const HOME_SECTIONS = [["rule", "Flight Rules", "rules"], ["principle", "Principles", "principles"], ["profile", "Profiles", "profiles"], ["procedure", "Procedures", "procedures"], ["template", "Templates", "templates"]];
@@ -580,6 +613,7 @@ function earthPanel() {
 	if (!home) return `<div class="kicker">Home base</div><h2>Mission Control</h2><p class="hint">Loading…</p>`;
 	const section = ([kind, title, key]) => `<div class="section-head"><span class="kicker">${title} · ${home[key].length}</span><button class="mini-btn" data-new="${kind}">+ New</button></div>${list(home[key].map((it) => homeItem(kind, it)), "none")}`;
 	return `<div class="kicker">Home base</div><h2>Mission Control</h2><p>What every mission can carry from home. Edit, add or delete it here, or open it in Docs.</p>
+		<button class="mini-btn go" data-launch>Launch a mission</button>
 		<div class="kicker">Crew Roster</div>
 		<div class="roster">${home.roster.map((r) => `<div class="row"><b>${esc(r.label)}</b><small>${esc([r.provider, r.harness, r.model].join(" · "))}</small></div>`).join("")}</div>
 		${HOME_SECTIONS.map(section).join("")}
@@ -711,7 +745,7 @@ function renderCard() {
 	const card = cardEl();
 	$("#skyport .stage").classList.toggle("editing", busy());
 	if (view.edit) return wireEditor(card);
-	if (view.form) return view.form.kind === "attach" ? wireAttach(card) : wireForm(card);
+	if (view.form) return view.form.kind === "attach" ? wireAttach(card) : view.form.kind === "launch" ? wireLaunch(card) : wireForm(card);
 	const note = view.note ? `<p class="note ${view.note.tone}">${esc(view.note.text)}</p>` : "";
 	card.innerHTML = note + panelHtml(view.panel);
 	card.querySelectorAll("[data-rk]").forEach((b) => b.addEventListener("click", () => { const s = statusOf(b.dataset.rk); if (byId(s.station)) focusStation(s.station, false); pickRocket(s.missionId); }));
@@ -724,6 +758,12 @@ function renderCard() {
 	card.querySelector("[data-keep]")?.addEventListener("click", () => { view.confirm = null; renderCard(); });
 	card.querySelector("[data-trash]")?.addEventListener("click", (e) => trash(e.currentTarget.dataset.trash));
 	card.querySelector("[data-attach]")?.addEventListener("click", () => { view.form = { kind: "attach" }; renderCard(); });
+	card.querySelectorAll("[data-launch]").forEach((b) => b.addEventListener("click", () => { view.form = { kind: "launch" }; renderCard(); }));
+	card.querySelectorAll("[data-refresh]").forEach((b) => b.addEventListener("click", () => refreshThread(b.dataset.refresh)));
+	card.querySelectorAll("form[data-msg]").forEach((f) => {
+		f.text.addEventListener("input", () => (view.drafts[f.dataset.msg] = f.text.value));
+		f.addEventListener("submit", (e) => { e.preventDefault(); sendToCapcom(f.dataset.msg, f.text.value); });
+	});
 	card.querySelector("[data-recheck]")?.addEventListener("click", (e) => recheck(e.currentTarget.dataset.recheck));
 	card.querySelector("[data-commission]")?.addEventListener("click", (e) => commission(e.currentTarget.dataset.commission));
 }
@@ -752,6 +792,46 @@ function wireAttach(card) {
 		view.note = { text: `Attached ${name} as ${out.path}. Fill in its checks and test paths with Edit Catalog entry, then Recheck.`, tone: "go" };
 		renderCard();
 	});
+}
+
+function wireLaunch(card) {
+	card.innerHTML = launchCard();
+	const form = card.querySelector("#launch-form");
+	form.request.focus();
+	card.querySelector("#launch-cancel").addEventListener("click", () => { view.form = null; renderCard(); });
+	form.addEventListener("submit", async (e) => {
+		e.preventDefault();
+		const go = card.querySelector("#launch-go");
+		go.disabled = true;
+		go.textContent = "Launching…";
+		const out = await launchMission({ station: form.station.value, request: form.request.value, missionId: form.missionId.value.trim() });
+		if (!out.ok) {
+			go.disabled = false;
+			go.textContent = "Launch";
+			return (card.querySelector("#launch-error").textContent = out.error);
+		}
+		Object.assign(view, { form: null, panel: { kind: "overview" }, note: { text: `Launched ${out.title} (thread ${out.threadId}). CAPCOM will dock the mission, and its rocket appears on its gantry once mc dock runs.`, tone: "go" } });
+		await load(["launches"]);
+	});
+}
+
+const showingCapcom = () => !busy() && view.panel.kind === "overview";
+
+async function refreshThread(id) {
+	view.threads[id] = { ...view.threads[id], loading: true, error: null };
+	if (showingCapcom()) renderCard();
+	const out = await showThread(id);
+	view.threads[id] = out.ok ? { view: out } : { view: view.threads[id].view, error: out.error };
+	if (showingCapcom()) renderCard();
+}
+
+async function sendToCapcom(id, text) {
+	view.threads[id] = { ...view.threads[id], sending: true, error: null, sent: null };
+	if (showingCapcom()) renderCard();
+	const out = await messageCapcom(id, text);
+	view.threads[id] = { ...view.threads[id], sending: false, ...(out.ok ? { sent: `Sent to CAPCOM: ${text.trim()}` } : { error: out.error }) };
+	if (out.ok) view.drafts[id] = "";
+	if (showingCapcom()) renderCard();
 }
 
 const showingStation = (id) => !busy() && view.panel.kind === "station" && view.panel.id === id;
@@ -885,6 +965,7 @@ async function load(parts) {
 		if (parts.includes("status")) data.statuses = await get("/api/status");
 		if (parts.includes("stations")) data.stations = await get("/api/stations");
 		if (parts.includes("home")) data.home = await get("/api/home");
+		if (parts.includes("launches")) data.launches = await get("/api/launches");
 	} catch (error) {
 		if (!busy()) cardEl().innerHTML = `<div class="kicker">Skyport</div><h2>Couldn't load the factory's state</h2><p class="problem">${esc(error.message)}</p><p class="hint">The scene keeps the last state it loaded and retries on the next change.</p>`;
 		return;
@@ -912,4 +993,4 @@ events.addEventListener("status", () => queue(["status"]));
 events.addEventListener("change", () => queue(["stations", "home"]));
 
 showTab(location.hash.length > 1 ? "docs" : "skyport");
-load(["status", "stations", "home"]);
+load(["status", "stations", "home", "launches"]);

@@ -19,7 +19,7 @@ test("the server serves every script and stylesheet the page and its modules loa
     for (const file of readdirSync(publicDir)) {
       for (const [, path] of readFileSync(join(publicDir, file), "utf8").matchAll(/(?:src|href|from)\s*=?\s*"(\/[\w.-]+)"/g)) assets.add(path!);
     }
-    for (const path of ["/api/stations/check", "/api/stations/attach", "/api/stations/commission"]) {
+    for (const path of ["/api/stations/check", "/api/stations/attach", "/api/stations/commission", "/api/launch", "/api/launches/message"]) {
       const res = await fetch(base + path, { method: "POST", headers: { "content-type": "text/plain" }, body: JSON.stringify({ name: "caleb-mills-dev" }) });
       assert.deepEqual([res.status, await res.json()], [400, { error: "expected json" }], path);
     }

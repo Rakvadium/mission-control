@@ -21,14 +21,13 @@ The prototypes for all of this are private claude.ai pages from 27 Nov 2026: the
 2. **A live, read-only Hub in the Studio.** The Skyport scene, driven by `mc status`, the Station Catalog and Mission Control's inventory, with the Earth, Station and rocket panels. Read-only, so it can't break anything, and in use from the next real mission. *Done.*
 3. **Editing from the panels.** The Earth panel edits, adds and deletes Flight Rules, Principles, Profiles, Procedures and templates, and a Station's panel edits its Catalog entry and shows at once when the runner can no longer read it. Both use the Studio's existing endpoints and conflict checks, and the rocket panel stays read-only. *Done.*
 4. **Attaching Stations.** A Commissioning flow in the interface that runs the checks: branch protection, CI, the secret scan and the `verify-<station>` skill. The overview attaches a Station from its name, clone and repository, its panel shows each check with what to do when it fails, and Commission writes the entry's Commissioned line only when every check passes. Stations not yet commissioned look under construction. *Done.*
-5. **Launching from the interface.** First establish what T3 allows a local server to do. If it can't start a thread, the first version drafts the Mission Brief in the interface and hands it to CAPCOM in one step.
+5. **Launching from the interface.** T3's `t3` command-line tool lets the Studio start and message threads. The overview and the Mission Control panel hand a request for a commissioned Station to a new CAPCOM thread with the Crew Roster's provider and model, worded as the Flight Director would type it, and the overview lists those threads with each one's latest message and a box for messaging CAPCOM mid-mission, such as approving a Hold. *Done.*
 
 ## Ideas parked for later
 
 - Many rockets at once, with more cartoon states: turned back by a refusal, Safe Mode parked with red lights, and a training orbit for Sims.
 - Grouping Stations into star systems, or adding zoom, once there are more than about twenty.
 - Per-mission colours and per-Station planet designs chosen in the interface.
-- Sending CAPCOM messages mid-mission from the interface.
 
 ## Factory work that runs alongside
 
