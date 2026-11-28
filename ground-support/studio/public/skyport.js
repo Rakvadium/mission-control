@@ -779,7 +779,8 @@ function wireAttach(card) {
 		go.disabled = true;
 		go.textContent = "Attaching and checking…";
 		const name = form.stationName.value.trim();
-		const out = await attachStation({ name, path: form.path.value.trim(), repository: form.repository.value.trim() });
+		const out = await attachStation({ name, path: form.path.value.trim(), repository: form.repository.value.trim() }).catch((error) => ({ ok: false, error: `Couldn't attach: ${error.message}` }));
+		if (!form.isConnected) return;
 		if (!out.ok) {
 			go.disabled = false;
 			go.textContent = "Attach";
