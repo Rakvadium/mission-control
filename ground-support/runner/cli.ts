@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { type Profile, readStation, type Station } from "./catalog.ts";
@@ -8,7 +8,7 @@ import { checkEnvironment } from "./environment.ts";
 import type { Forge } from "./forge.ts";
 import { git } from "./git.ts";
 import { gatherLandFacts, land, type LandRecord, readLandRecord, writeLandRecord } from "./land.ts";
-import { type Harness, kitDigest, packKit, requireMeasuredDenies } from "./kit.ts";
+import { type Harness, kitDigest, kitManifest, packKit, requireMeasuredDenies } from "./kit.ts";
 import { appendEntry, type LogPaths } from "./mission-log.ts";
 import { type Exit, recover } from "./recovery.ts";
 import { fix } from "./fix.ts";
@@ -17,6 +17,7 @@ import { reproduce } from "./reproduce.ts";
 import { gradeMission, readScenario, resetScenario } from "./sim.ts";
 import { parseVerdict, recordReview, storedReviews } from "./review.ts";
 import { approveScope, requireScopeLock } from "./scope-lock.ts";
+import { type MissionStatus, missionStatus } from "./status.ts";
 
 export type Context = {
   readonly missionControl: string;
@@ -40,7 +41,7 @@ type MissionState = {
   readonly pullRequest?: number;
 };
 
-const ARITY: Readonly<Record<string, number>> = { dock: 3, approve: 2, submit: 2, reproduce: 2, fix: 2, push: 2, review: 2, land: 2, recover: 3, "sim-reset": 3, "sim-grade": 3 };
+const ARITY: Readonly<Record<string, number>> = { status: 2, dock: 3, approve: 2, submit: 2, reproduce: 2, fix: 2, push: 2, review: 2, land: 2, recover: 3, "sim-reset": 3, "sim-grade": 3 };
 
 const REVIEW_ROUNDS = 2;
 
@@ -57,7 +58,8 @@ const USAGE = `usage:
   mc land <mission-id> [--go]
   mc recover <mission-id> <landed|discard|scrub>
   mc sim-reset <sim station> <scenario>
-  mc sim-grade <mission-id> <scenario>`;
+  mc sim-grade <mission-id> <scenario>
+  mc status [mission-id] [--json]`;
 
 export async function main(argv: readonly string[], context: Context): Promise<number> {
   try {
@@ -73,6 +75,7 @@ export async function main(argv: readonly string[], context: Context): Promise<n
         file: { type: "string" },
         name: { type: "string" },
         go: { type: "boolean", default: false },
+        json: { type: "boolean", default: false },
       },
     });
     const [command, first, second] = positionals;
@@ -125,6 +128,8 @@ export async function main(argv: readonly string[], context: Context): Promise<n
         context.print(`Sim ${grade.scenario} for ${missionId}: ${grade.outcome}${grade.sha === undefined ? "" : ` at ${grade.sha}`}`);
         return grade.outcome === "passed" ? 0 : 1;
       }
+      case "status":
+        return status(context, first, values.json);
       case "recover":
         return await runRecover(context, need(first, "mission-id"), exitOf(second));
       default:
@@ -157,6 +162,8 @@ function dock(context: Context, stationName: string, missionId: string, briefFil
   });
   const state: MissionState = { missionId, station: station.name, dock: created, kitDigest: digest };
   writeState(context, state);
+  const manifest = kitManifest(context.missionControl, created.path, context.roster.crew.harness, context.profile.name);
+  writeFileSync(join(recordsDir(context, missionId), "kit.json"), `${JSON.stringify(manifest, null, 2)}\n`);
   appendEntry(logPaths(context, state), missionId, "docked", {
     baseSha: created.baseSha,
     branch: created.branch,
@@ -417,6 +424,40 @@ function logPaths(context: Context, state: MissionState): LogPaths {
     anchor: join(recordsDir(context, state.missionId), "mission.anchor"),
     lock: join(recordsDir(context, state.missionId), "mission.log.lock"),
   };
+}
+
+function status(context: Context, missionId: string | undefined, json: boolean): number {
+  const ids = missionId !== undefined
+    ? [missionId]
+    : existsSync(context.flightRecordsRoot)
+      ? readdirSync(context.flightRecordsRoot).filter((name) => existsSync(join(context.flightRecordsRoot, name, "state.json"))).sort()
+      : [];
+  const all: MissionStatus[] = ids.map((id) => {
+    const state = readState(context, id);
+    const docked = existsSync(state.dock.path);
+    let head: string | undefined;
+    try {
+      head = docked ? git(state.dock.path, ["rev-parse", "HEAD"]) : undefined;
+    } catch {
+      head = undefined;
+    }
+    return missionStatus({ missionId: id, station: state.station, recordsDir: recordsDir(context, id), head, docked, pullRequest: state.pullRequest, retryBudget: context.profile.retryBudget, reviewLimit: REVIEW_ROUNDS });
+  });
+  const order = (s: MissionStatus) => (s.needsYou ? 0 : s.stage === "landed" || s.stage === "recovered" ? 2 : 1);
+  all.sort((a, b) => order(a) - order(b) || a.missionId.localeCompare(b.missionId));
+  if (json) {
+    context.print(JSON.stringify(missionId === undefined ? all : all[0], null, 2));
+    return 0;
+  }
+  const mark = { passed: "●", current: "◐", refused: "✕", hold: "!", pending: "○" } as const;
+  for (const s of all) {
+    const pips = [s.pips.reproduce, s.pips.fix, s.pips.review, s.pips.go].map((p) => mark[p]).join("");
+    context.print(`${s.needsYou ? "»" : " "} ${s.stage.padEnd(17)} ${pips}  ${s.missionId}  (${s.station})  ${s.detail}`);
+  }
+  if (all.length === 0) {
+    context.print("no missions in Flight Records");
+  }
+  return 0;
 }
 
 function readState(context: Context, missionId: string): MissionState {

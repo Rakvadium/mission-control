@@ -456,3 +456,34 @@ test("dock refuses a Crew harness without measured permission denies, before any
   assert.match(h.output.join("\n"), /codex has no measured permission denies/);
   assert.equal(existsSync(h.dockPath), false);
 });
+
+test("mc status reports each mission's stage as it flies, and dock records the Kit manifest", async () => {
+  const h = harness();
+  const stageOf = async () => {
+    h.output.length = 0;
+    assert.equal(await h.run("status", "m-1", "--json"), 0, h.output.join("\n"));
+    return JSON.parse(h.output.join("\n"));
+  };
+  assert.equal(await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md")), 0, h.output.join("\n"));
+  const kit = JSON.parse(readFileSync(join(h.root, "flight-records", "m-1", "kit.json"), "utf8"));
+  assert.equal(kit.harness, "claude-code");
+  assert.ok(kit.denies.includes("Bash(git push *)"));
+  assert.equal((await stageOf()).stage, "awaiting-approval");
+
+  assert.equal(await h.run("approve", "m-1", "--allow", "app/**", "--allow", "tests/**"), 0, h.output.join("\n"));
+  commit(h.dockPath, "tests/page.test.txt", "keeps the page");
+  assert.equal((await stageOf()).stage, "reproduce");
+  const head = await reproduceAndFix(h);
+  assert.equal((await stageOf()).stage, "push");
+  assert.equal(await h.run("push", "m-1"), 0, h.output.join("\n"));
+  assert.equal((await stageOf()).stage, "review");
+  assert.equal(await review(h, head), 0, h.output.join("\n"));
+  const waiting = await stageOf();
+  assert.deepEqual([waiting.stage, waiting.needsYou, waiting.head], ["awaiting-go", true, head]);
+  assert.equal(await h.run("land", "m-1", "--go"), 0, h.output.join("\n"));
+  assert.equal((await stageOf()).stage, "landed");
+
+  h.output.length = 0;
+  assert.equal(await h.run("status"), 0);
+  assert.match(h.output.join("\n"), /landed\s+●●●●\s+m-1\s+\(site\)/);
+});

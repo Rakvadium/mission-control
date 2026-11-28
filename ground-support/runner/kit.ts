@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { type Dirent, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { excludeFromGit } from "./git.ts";
 
@@ -47,6 +47,33 @@ export function packKit(dockPath: string, harness: Harness, paths: KitPaths): st
   writeFileSync(join(dockPath, SETTINGS), `${JSON.stringify(settings, null, 2)}\n`);
   excludeFromGit(dockPath, "/.claude/settings.local.json");
   return kitDigest(dockPath) ?? "";
+}
+
+export type KitManifest = {
+  readonly harness: Harness;
+  readonly digest: string;
+  readonly denies: readonly string[];
+  readonly flightRules: readonly string[];
+  readonly principles: readonly string[];
+  readonly profile: string;
+  readonly procedure: string;
+  readonly stationSkills: readonly string[];
+};
+
+export function kitManifest(missionControl: string, dockPath: string, harness: Harness, profile: string): KitManifest {
+  const names = (dir: string, keep: (entry: Dirent) => boolean) =>
+    existsSync(dir) ? readdirSync(dir, { withFileTypes: true }).filter(keep).map((entry) => entry.name.replace(/\.md$/, "")).sort() : [];
+  const settings = JSON.parse(readFileSync(join(dockPath, SETTINGS), "utf8")) as { permissions: { deny: string[] } };
+  return {
+    harness,
+    digest: kitDigest(dockPath) ?? "",
+    denies: settings.permissions.deny,
+    flightRules: names(join(missionControl, "flight-rules"), (e) => e.isFile() && e.name.endsWith(".md")),
+    principles: names(join(missionControl, "modules", "principles"), (e) => e.isDirectory()),
+    profile: `profiles/${profile}.md`,
+    procedure: `modules/procedures/${profile}.md`,
+    stationSkills: names(join(dockPath, ".agents", "skills"), (e) => e.isDirectory()),
+  };
 }
 
 export function kitDigest(dockPath: string): string | undefined {

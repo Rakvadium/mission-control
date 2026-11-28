@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createDock, removeDock } from "./dock.ts";
-import { kitDigest, packKit, parseHarness, requireMeasuredDenies } from "./kit.ts";
+import { kitDigest, kitManifest, packKit, parseHarness, requireMeasuredDenies } from "./kit.ts";
 import { makeStation, sh } from "./test-station.ts";
 
 function text(path: string): string {
@@ -113,4 +113,20 @@ test("exactly the five known harnesses are accepted as names", () => {
   for (const other of ["claude", "Codex", "gemini", ""]) {
     assert.throws(() => parseHarness(other), /unknown harness/, other);
   }
+});
+
+test("the Kit manifest lists the Flight Rules, principles, Profile, Procedure, Station skills and denies a Dock was packed with", () => {
+  const d = dockAt({ "a.txt": "a", ".agents/skills/verify/SKILL.md": SKILL, ".agents/skills/deploy/SKILL.md": SKILL });
+  for (const dir of ["flight-rules", "modules/principles/principle-b", "modules/principles/principle-a"]) mkdirSync(join(d.paths.missionControl, dir), { recursive: true });
+  for (const rule of ["no-secrets.md", "land-on-go.md", "notes.txt"]) writeFileSync(join(d.paths.missionControl, "flight-rules", rule), "# r");
+  const digest = packKit(d.dockPath, "claude-code", d.paths);
+
+  const manifest = kitManifest(d.paths.missionControl, d.dockPath, "claude-code", "bug-fix");
+
+  assert.deepEqual(manifest.flightRules, ["land-on-go", "no-secrets"]);
+  assert.deepEqual(manifest.principles, ["principle-a", "principle-b"]);
+  assert.deepEqual(manifest.stationSkills, ["deploy", "verify"]);
+  assert.deepEqual([manifest.profile, manifest.procedure], ["profiles/bug-fix.md", "modules/procedures/bug-fix.md"]);
+  assert.equal(manifest.digest, digest);
+  assert.ok(manifest.denies.includes("Edit(/.claude/**)"));
 });

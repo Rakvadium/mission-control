@@ -70,7 +70,7 @@ The core principle: **scripts enforce, agents propose.** Agents draft, build and
 
 **Ground Support** [NASA] · MVP
 - Real: Ground Support Equipment and the MCC's own systems serve the vehicle but never fly.
-- Factory: MC tooling that acts on missions but never ships in a Payload. That covers the runner, the Kit adapters and the Crew Roster. It lives in `ground-support/`.
+- Factory: MC tooling that acts on missions but never ships in a Payload. That covers the runner, the Kit adapters, the Crew Roster and the Studio. It lives in `ground-support/`.
 
 **Crew Roster** [ADAPTED] · MVP
 - Real: NASA announces crew assignments for each mission.
@@ -78,6 +78,18 @@ The core principle: **scripts enforce, agents propose.** Agents draft, build and
 
 **Kit Adapter** [FACTORY] · MVP
 - Factory: Ground Support code that delivers Modules in the form the Crew's harness loads, when packing a mission. Modules are written once, as `SKILL.md` skills in `.agents/skills/` and instructions in `AGENTS.md`, which every harness reads. What each harness loads was measured and is recorded in `ground-support/harnesses.md`. Today only Claude Code needs adapting: the Dock exposes `.agents/skills/` as `.claude/skills/`, excluded from git. The adapter also writes the Crew's permission denies, from Mission Control, into the Dock's `.claude/settings.local.json`, and the runner records its digest. `mc dock` refuses a Crew harness whose denies haven't been measured. Preflight confirms every Module actually loaded.
+
+**Kit Manifest** [FACTORY] · MVP
+- Factory: the record of exactly what the Kit Adapter packed into a Dock: the Crew's harness, its permission denies and their digest, the Flight Rules, Principles, Profile and Procedure from Mission Control, and the Station's skills. `mc dock` writes it to `flight-records/<mission-id>/kit.json`, and `mc status` reports it with the mission.
+
+**Mission Status** [FACTORY] · MVP
+- Factory: one mission's state as the runner derives it from Flight Records, never stored: its stage (awaiting approval, Reproduce, Fix, push, review, awaiting your Go, hold, Safe Mode, landed, recovered), whether it needs the Flight Director, four pips for Reproduce, Fix, Review and the Go, its budgets and its Kit Manifest. `mc status [mission-id] [--json]` prints it.
+
+**Skyport** [FACTORY] · Deferred
+- Factory: the planned cartoon home screen of the Studio. Mission Control is a globe in the middle, each Station a planet around it, and each mission a rocket on a short lane whose position and look come from its Mission Status. See `ROADMAP.md`.
+
+**Studio** [FACTORY] · MVP
+- Factory: the local visualizer and editor for Mission Control, in `ground-support/studio/`. It maps the Roles, CAPCOM's steps, the runner's commands, Profiles, Procedures, Flight Rules, Principles, Stations and templates, with the references between them, and edits, adds, deletes, exports and imports the files they come from. It writes only to `flight-rules/`, `modules/`, `profiles/`, `stations/`, `templates/` and `AGENTS.md`, and never touches a mission or Flight Records.
 
 **Flight Rules** [NASA] · MVP
 - Real: documents that pre-decide what controllers do under nominal and off-nominal conditions.
