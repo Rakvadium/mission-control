@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { readStation } from "../runner/catalog.ts";
+import { jsonBlock, readStation } from "../runner/catalog.ts";
 import { type Context, collectStatuses, readMissionLog } from "../runner/cli.ts";
 import type { MissionStatus } from "../runner/status.ts";
 import { firstParagraph, type Graph, ROSTER } from "./graph.ts";
@@ -16,6 +16,8 @@ export type StationEntry = {
   readonly env: readonly string[];
   readonly setup: readonly string[];
   readonly skills: readonly string[];
+  readonly system?: string;
+  readonly skyport?: Readonly<Record<string, unknown>>;
   readonly problem?: string;
 };
 
@@ -47,7 +49,7 @@ export function stationCatalog(catalogDir: string): StationEntry[] {
       const name = file.slice(0, -3);
       const raw = readFileSync(join(catalogDir, file), "utf8");
       const commissionedOn = /\*\*Commissioned:\*\*\s*Yes\b.*?(\d{4}-\d{2}-\d{2})/i.exec(raw)?.[1] ?? null;
-      const known = { name, description: firstParagraph(raw), commissioned: /\*\*Commissioned:\*\*\s*Yes/i.test(raw), commissionedOn };
+      const known = { name, description: firstParagraph(raw), commissioned: /\*\*Commissioned:\*\*\s*Yes/i.test(raw), commissionedOn, ...looks(join(catalogDir, file)) };
       try {
         const station = readStation(catalogDir, name);
         const skillsDir = join(station.path, ".agents", "skills");
@@ -64,6 +66,18 @@ export function stationCatalog(catalogDir: string): StationEntry[] {
         return { ...known, sim: false, checks: [], testPaths: [], env: [], setup: [], skills: [], problem: (error as Error).message };
       }
     });
+}
+
+function looks(file: string): { system?: string; skyport?: Record<string, unknown> } {
+  try {
+    const { system, skyport } = jsonBlock(file);
+    return {
+      ...(typeof system === "string" && system.trim() !== "" ? { system: system.trim() } : {}),
+      ...(typeof skyport === "object" && skyport !== null && !Array.isArray(skyport) ? { skyport: skyport as Record<string, unknown> } : {}),
+    };
+  } catch {
+    return {};
+  }
 }
 
 export function homeInventory(graph: Graph): HomeInventory {

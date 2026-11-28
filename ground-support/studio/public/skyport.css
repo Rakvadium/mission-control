@@ -43,6 +43,24 @@ header .tabs button[aria-selected="true"] { background: var(--line); color: #fff
 #skyport .scene { position: relative; border: 2px solid var(--panel-edge); border-radius: 26px; overflow: hidden; overflow-x: auto; min-width: 0; background: #0a0d2c; box-shadow: 0 30px 80px rgba(0, 0, 0, 0.45), inset 0 0 0 1px rgba(255, 255, 255, 0.04); }
 #skyport .scene svg { display: block; width: 100%; min-width: 860px; height: auto; }
 #skyport .zoomout { position: absolute; top: 14px; left: 14px; z-index: 2; font: 600 0.9rem/1 var(--display); color: var(--outline); background: var(--info); border: 2px solid var(--outline); border-radius: 12px; padding: 9px 13px; cursor: pointer; box-shadow: 0 4px 0 rgba(0, 0, 0, 0.4); }
+#skyport .scene svg { cursor: grab; touch-action: none; user-select: none; }
+#skyport .scene.panning svg { cursor: grabbing; }
+#skyport .zoomctl { position: absolute; top: 14px; right: 14px; z-index: 2; display: flex; gap: 6px; }
+#skyport .zoomctl button { font: 700 0.95rem/1 var(--display); min-width: 36px; color: var(--ink); background: rgba(21, 25, 68, 0.88); border: 2px solid var(--outline); border-radius: 12px; padding: 8px 11px; cursor: pointer; box-shadow: 0 4px 0 rgba(0, 0, 0, 0.4), inset 0 0 0 1.5px var(--panel-edge); }
+#skyport .zoomctl button:hover { background: #232a6e; }
+#skyport .zoomctl button:active { transform: translateY(2px); box-shadow: 0 2px 0 rgba(0, 0, 0, 0.4), inset 0 0 0 1.5px var(--panel-edge); }
+#skyport .zoomctl button:focus-visible, #skyport .zoomout:focus-visible { outline: 3px solid var(--info); outline-offset: 2px; }
+#skyport .system { cursor: zoom-in; }
+#skyport .system:hover .name { fill: #ffe6a8; }
+#skyport .design .preview { width: 100%; max-width: 280px; height: auto; align-self: center; border: 2px solid var(--panel-edge); border-radius: 16px; background: #0a0d2c; }
+#skyport .swatches { display: flex; flex-wrap: wrap; gap: 8px; border: none; margin: 0; padding: 0; }
+#skyport .swatches legend { font: 700 0.8rem/1.2 var(--body); color: var(--muted); padding: 0; margin-bottom: 6px; }
+#skyport .swatch { position: relative; cursor: pointer; }
+#skyport .swatch input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+#skyport .swatch span, #skyport .swatch-btn { display: block; width: 28px; height: 28px; border-radius: 50%; border: 2.5px solid var(--outline); box-shadow: 0 3px 0 rgba(0, 0, 0, 0.35); cursor: pointer; padding: 0; transition: transform 0.12s; }
+#skyport .swatch:hover span, #skyport .swatch-btn:hover { transform: scale(1.1); }
+#skyport .swatch input:checked + span, #skyport .swatch-btn[aria-pressed="true"] { box-shadow: 0 0 0 3px var(--ink), 0 0 12px rgba(255, 255, 255, 0.35); transform: scale(1.1); }
+#skyport .swatch input:focus-visible + span, #skyport .swatch-btn:focus-visible { outline: 3px solid var(--info); outline-offset: 3px; }
 
 #skyport .card { position: sticky; top: 0; max-height: calc(100vh - 120px); overflow: auto; background: linear-gradient(180deg, #1a1f50, var(--panel)); border: 2px solid var(--panel-edge); border-radius: 20px; padding: 16px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 #skyport .card h2 { font: 600 1.3rem/1.15 var(--display); margin: 0; overflow-wrap: anywhere; }
@@ -127,7 +145,7 @@ header .tabs button[aria-selected="true"] { background: var(--line); color: #fff
 #skyport ol.timeline span { color: var(--muted); overflow-wrap: anywhere; }
 
 #skyport .earth, #skyport .station, #skyport .rocket { cursor: pointer; transition: opacity 0.35s; }
-#skyport .earth:focus-visible, #skyport .station:focus-visible, #skyport .rocket:focus-visible { outline: none; }
+#skyport .earth:focus, #skyport .station:focus, #skyport .rocket:focus, #skyport .system:focus { outline: none; }
 #skyport .focus-ring { opacity: 0; transition: opacity 0.2s; }
 #skyport .earth:hover .focus-ring, #skyport .earth:focus-visible .focus-ring { opacity: 1; }
 #skyport .earth:hover .name { fill: #ffe6a8; }

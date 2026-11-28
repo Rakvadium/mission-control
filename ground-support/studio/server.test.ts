@@ -23,6 +23,18 @@ test("the server serves every script and stylesheet the page and its modules loa
       const res = await fetch(base + path, { method: "POST", headers: { "content-type": "text/plain" }, body: JSON.stringify({ name: "caleb-mills-dev" }) });
       assert.deepEqual([res.status, await res.json()], [400, { error: "expected json" }], path);
     }
+    const put = (body: string, type = "application/json"): Promise<Response> => fetch(`${base}/api/prefs/rocket`, { method: "PUT", headers: { "content-type": type }, body });
+    for (const [res, error] of [
+      [await put(JSON.stringify({ missionId: "m-1", color: "#ffd25e" }), "text/plain"), "expected json"],
+      [await put(JSON.stringify({ missionId: "../m-1", color: "#ffd25e" })), "a mission id is lowercase letters, digits and hyphens, at most 40"],
+      [await put(JSON.stringify({ missionId: "m-1", color: "#000000" })), "#000000 isn't one of the Skyport's rocket colours"],
+      [await put("null"), "expected an object with missionId and color"],
+      [await put("[]"), "expected an object with missionId and color"],
+      [await put(JSON.stringify({ missionId: 7, color: "#ffd25e" })), "a mission id is lowercase letters, digits and hyphens, at most 40"],
+    ] as const) assert.deepEqual([res.status, await res.json()], [400, { error }]);
+    const prefs = (await (await fetch(`${base}/api/prefs`)).json()) as { rocketColors: string[]; rockets: Record<string, string> };
+    assert.equal(prefs.rocketColors.length, 12);
+    assert.equal(typeof prefs.rockets, "object");
     assert.ok(assets.has("/items.js"));
     for (const path of assets) {
       const res = await fetch(base + path);

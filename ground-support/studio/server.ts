@@ -9,12 +9,14 @@ import { attachStation, commissionStation, inspectStation } from "./commission.t
 import { buildGraph, EDITABLE_DIRS } from "./graph.ts";
 import { ConflictError, createItem, deleteItem, ItemError, readItemFile, saveItemFile, toPosix } from "./items.ts";
 import { launchMission, type Launcher, messageCapcom, readLaunches, showThread } from "./launch.ts";
+import { readPrefs, ROCKET_COLORS, setRocketColor } from "./prefs.ts";
 import { homeInventory, missionDetail, stationCatalog } from "./skyport.ts";
 
 const root = resolve(import.meta.dirname, "..", "..");
 const trashDir = join(import.meta.dirname, ".trash");
 const backupDir = join(import.meta.dirname, "backups");
 const launchesFile = join(import.meta.dirname, "launches.json");
+const prefsFile = join(import.meta.dirname, "skyport-prefs.json");
 const port = Number(process.env.MC_STUDIO_PORT ?? 4478);
 const MAX_BODY = 60 * 1024 * 1024;
 const staticFiles: Record<string, [string, string]> = {
@@ -125,6 +127,9 @@ async function route(req: IncomingMessage, res: ServerResponse, url: URL): Promi
   if (req.method === "GET" && url.pathname === "/api/launches") return send(res, 200, readLaunches(launchesFile).reverse());
   if (req.method === "POST" && url.pathname === "/api/launches/message") return send(res, 200, await messageCapcom(launcher(), await readJson(req)));
   if (req.method === "GET" && url.pathname === "/api/launches/thread") return send(res, 200, await showThread(launcher(), url.searchParams.get("id")));
+
+  if (req.method === "GET" && url.pathname === "/api/prefs") return send(res, 200, { rocketColors: ROCKET_COLORS, ...readPrefs(prefsFile) });
+  if (req.method === "PUT" && url.pathname === "/api/prefs/rocket") return send(res, 200, setRocketColor(prefsFile, await readJson(req)));
 
   if (req.method === "POST" && url.pathname === "/api/items") return send(res, 201, createItem(root, await readJson(req)));
   if (req.method === "DELETE" && url.pathname === "/api/items") return send(res, 200, deleteItem(root, url.searchParams.get("id"), trashDir));

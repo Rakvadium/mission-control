@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { Context } from "../runner/cli.ts";
+import { readStation } from "../runner/catalog.ts";
 import { appendEntry } from "../runner/mission-log.ts";
 import { fixtureRepo } from "./fixture.ts";
 import { buildGraph } from "./graph.ts";
@@ -52,6 +53,25 @@ test("the Station Catalog reads each entry's description, Commissioning, checks 
   assert.equal(draft?.commissionedOn, null);
   assert.match(draft?.problem ?? "", /no json block/);
   assert.deepEqual(stationCatalog(join(root, "missing")), []);
+});
+
+test("an entry's star system and planet design pass through to the Skyport, and the runner still reads the entry", () => {
+  const root = mkdtempSync(join(tmpdir(), "skyport-"));
+  const catalogDir = join(root, "stations");
+  mkdirSync(catalogDir);
+  const skyport = { style: "lava", palette: 2, ring: true, moon: false };
+  const config = { repository: "owner/site", path: root, baseBranch: "main", env: [], testPaths: [], setup: [], checks: [], system: " Andromeda ", skyport };
+  writeFileSync(join(catalogDir, "site.md"), `# site\n\nThe site.\n\n**Commissioned:** No.\n\n\`\`\`json\n${JSON.stringify(config, null, 2)}\n\`\`\`\n`);
+  writeFileSync(join(catalogDir, "loose.md"), `# loose\n\nNo looks.\n\n\`\`\`json\n{ "system": "", "skyport": [1] }\n\`\`\`\n`);
+
+  assert.deepEqual(readStation(catalogDir, "site"), { name: "site", repository: "owner/site", path: root, baseBranch: "main", env: [], testPaths: [], setup: [], checks: [], sim: false });
+  const [loose, site] = stationCatalog(catalogDir);
+  assert.equal(site?.problem, undefined);
+  assert.equal(site?.system, "Andromeda");
+  assert.deepEqual(site?.skyport, skyport);
+  assert.equal(loose?.system, undefined);
+  assert.equal(loose?.skyport, undefined);
+  assert.match(loose?.problem ?? "", /repository/);
 });
 
 test("Earth's inventory lists the Flight Rules, Principles, Profiles, Procedures and templates by title, and the Crew Roster in order", () => {
