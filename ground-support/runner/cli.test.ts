@@ -458,10 +458,25 @@ test("once the Crew's permission settings change, every gated command refuses", 
 });
 
 test("dock refuses a Crew harness without measured permission denies, before any Dock exists", async () => {
-  const h = harness("openai", "codex");
+  const h = harness("openai", "antigravity");
   assert.equal(await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md")), 1);
-  assert.match(h.output.join("\n"), /codex has no measured permission denies/);
+  assert.match(h.output.join("\n"), /antigravity has no measured permission denies/);
   assert.equal(existsSync(h.dockPath), false);
+});
+
+test("a Codex Dock records the digest of both its Kit files, and a changed rules file stops every gated command", async () => {
+  const h = harness("openai", "codex");
+  assert.equal(await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md")), 0, h.output.join("\n"));
+  const kit = JSON.parse(readFileSync(join(h.root, "flight-records", "m-1", "kit.json"), "utf8"));
+  assert.equal(kit.harness, "codex");
+  assert.ok(kit.denies.some((rule: string) => rule.includes(`"git", "push"`)));
+  assert.equal(await h.run("approve", "m-1", "--allow", "app/**"), 0, h.output.join("\n"));
+  writeFileSync(join(h.dockPath, ".codex", "rules", "crew.rules"), "");
+
+  h.output.length = 0;
+  assert.equal(await h.run("fix", "m-1"), 1);
+  assert.match(h.output.join("\n"), /permission settings in .* changed since Dock/);
+  assert.deepEqual(h.calls, []);
 });
 
 test("mc status reports each mission's stage as it flies, and dock records the Kit manifest", async () => {
