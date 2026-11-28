@@ -335,6 +335,7 @@ $("#map").addEventListener("pointerleave", () => {
 	highlight();
 });
 window.addEventListener("resize", highlight);
+window.addEventListener("studio:open", (evt) => focusNode(evt.detail));
 
 $("#details").addEventListener("click", (evt) => {
 	const link = evt.target.closest("[data-node]");

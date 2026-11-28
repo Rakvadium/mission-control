@@ -4,19 +4,37 @@
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1">
 	<title>Mission Control Studio</title>
+	<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@400;600;700;800&display=swap">
 	<link rel="stylesheet" href="/style.css">
+	<link rel="stylesheet" href="/skyport.css">
 </head>
 <body>
 	<header>
 		<strong class="brand">Mission Control <span>Studio</span></strong>
-		<input id="search" type="search" placeholder="Find a step, command, rule, principle…  (Enter to open)">
-		<button id="new-item" class="primary">+ New</button>
-		<button id="export-open">Export</button>
-		<button id="import-open">Import</button>
-		<span class="legend" id="legend"></span>
+		<nav class="tabs" role="tablist" aria-label="View">
+			<button role="tab" data-tab="skyport" aria-selected="true">Skyport</button>
+			<button role="tab" data-tab="docs" aria-selected="false">Docs</button>
+		</nav>
+		<span class="docs-tools" hidden>
+			<input id="search" type="search" placeholder="Find a step, command, rule, principle…  (Enter to open)">
+			<button id="new-item" class="primary">+ New</button>
+			<button id="export-open">Export</button>
+			<button id="import-open">Import</button>
+			<span class="legend" id="legend"></span>
+		</span>
 		<span id="live" title="Watching Mission Control for changes">● live</span>
 	</header>
-	<main>
+	<section id="skyport">
+		<div class="controls">
+			<h1>Mission Control <span>Skyport</span></h1>
+			<div class="seg" aria-label="Filter"><button data-filter="all" aria-pressed="true">All</button><button data-filter="active" aria-pressed="false">Active</button><button data-filter="needs" aria-pressed="false">Needs you</button></div>
+		</div>
+		<div class="stage">
+			<div class="scene" id="sky-scene"></div>
+			<aside class="card" id="sky-card" aria-live="polite"></aside>
+		</div>
+	</section>
+	<main id="docs" hidden>
 		<div id="map"></div>
 		<aside id="panel" class="no-editor">
 			<div id="details"></div>
@@ -116,5 +134,6 @@
 	</dialog>
 	<div id="toast" hidden></div>
 	<script src="/app.js" type="module"></script>
+	<script src="/skyport.js" type="module"></script>
 </body>
 </html>

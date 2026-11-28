@@ -85,11 +85,11 @@ The core principle: **scripts enforce, agents propose.** Agents draft, build and
 **Mission Status** [FACTORY] · MVP
 - Factory: one mission's state as the runner derives it from Flight Records, never stored: its stage (awaiting approval, Reproduce, Fix, push, review, awaiting your Go, hold, Safe Mode, landed, recovered), whether it needs the Flight Director, four pips for Reproduce, Fix, Review and the Go, its budgets and its Kit Manifest. `mc status [mission-id] [--json]` prints it.
 
-**Skyport** [FACTORY] · Deferred
-- Factory: the planned cartoon home screen of the Studio. Mission Control is a globe in the middle, each Station a planet around it, and each mission a rocket on a short lane whose position and look come from its Mission Status. See `ROADMAP.md`.
+**Skyport** [FACTORY] · MVP
+- Factory: the cartoon home screen of the Studio, read-only for now. Mission Control is a globe in the middle, each Station a planet around it, and each mission not yet recovered a rocket on a short lane whose position and look come from its Mission Status. Clicking Mission Control, a Station or a rocket opens its panel: what is available at home, the Station's Catalog entry, or the mission's budgets, Kit Manifest and Mission Log. It updates live as Flight Records change. See `ROADMAP.md`.
 
 **Studio** [FACTORY] · MVP
-- Factory: the local visualizer and editor for Mission Control, in `ground-support/studio/`. It maps the Roles, CAPCOM's steps, the runner's commands, Profiles, Procedures, Flight Rules, Principles, Stations and templates, with the references between them, and edits, adds, deletes, exports and imports the files they come from. It writes only to `flight-rules/`, `modules/`, `profiles/`, `stations/`, `templates/` and `AGENTS.md`, and never touches a mission or Flight Records.
+- Factory: the local visualizer and editor for Mission Control, in `ground-support/studio/`. Its home screen is the Skyport. Its Docs view maps the Roles, CAPCOM's steps, the runner's commands, Profiles, Procedures, Flight Rules, Principles, Stations and templates, with the references between them, and edits, adds, deletes, exports and imports the files they come from. It writes only to `flight-rules/`, `modules/`, `profiles/`, `stations/`, `templates/` and `AGENTS.md`. It reads Flight Records for the Skyport and never writes to a mission or Flight Records.
 
 **Flight Rules** [NASA] · MVP
 - Real: documents that pre-decide what controllers do under nominal and off-nominal conditions.

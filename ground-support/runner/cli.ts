@@ -9,7 +9,7 @@ import type { Forge } from "./forge.ts";
 import { git } from "./git.ts";
 import { gatherLandFacts, land, type LandRecord, readLandRecord, writeLandRecord } from "./land.ts";
 import { type Harness, kitDigest, kitManifest, packKit, requireMeasuredDenies } from "./kit.ts";
-import { appendEntry, type LogPaths } from "./mission-log.ts";
+import { appendEntry, type LogEntry, type LogPaths, readLog } from "./mission-log.ts";
 import { type Exit, recover } from "./recovery.ts";
 import { fix } from "./fix.ts";
 import { acceptedFix, acceptedReproduce, type GateAttempt, type TestTarget } from "./gate.ts";
@@ -426,7 +426,7 @@ function logPaths(context: Context, state: MissionState): LogPaths {
   };
 }
 
-function status(context: Context, missionId: string | undefined, json: boolean): number {
+export function collectStatuses(context: Context, missionId?: string): MissionStatus[] {
   const ids = missionId !== undefined
     ? [missionId]
     : existsSync(context.flightRecordsRoot)
@@ -444,7 +444,17 @@ function status(context: Context, missionId: string | undefined, json: boolean):
     return missionStatus({ missionId: id, station: state.station, recordsDir: recordsDir(context, id), head, docked, pullRequest: state.pullRequest, retryBudget: context.profile.retryBudget, reviewLimit: REVIEW_ROUNDS });
   });
   const order = (s: MissionStatus) => (s.needsYou ? 0 : s.stage === "landed" || s.stage === "recovered" ? 2 : 1);
-  all.sort((a, b) => order(a) - order(b) || a.missionId.localeCompare(b.missionId));
+  return all.sort((a, b) => order(a) - order(b) || a.missionId.localeCompare(b.missionId));
+}
+
+export function readMissionLog(context: Context, missionId: string): LogEntry[] {
+  const state = readState(context, missionId);
+  const paths = logPaths(context, state);
+  return readLog(existsSync(state.dock.path) ? paths : { ...paths, log: join(recordsDir(context, missionId), "mission", "mission.log") });
+}
+
+function status(context: Context, missionId: string | undefined, json: boolean): number {
+  const all = collectStatuses(context, missionId);
   if (json) {
     context.print(JSON.stringify(missionId === undefined ? all : all[0], null, 2));
     return 0;
