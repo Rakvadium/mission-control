@@ -83,7 +83,7 @@ The core principle: **scripts enforce, agents propose.** Agents draft, build and
 - Factory: the record of exactly what the Kit Adapter packed into a Dock: the Crew's harness, its permission denies and their digest, the Flight Rules, Principles, Profile and Procedure from Mission Control, and the Station's skills. `mc dock` writes it to `flight-records/<mission-id>/kit.json`, and `mc status` reports it with the mission.
 
 **Mission Status** [FACTORY] · MVP
-- Factory: one mission's state as the runner derives it from Flight Records, never stored: its stage (awaiting approval, Reproduce, Fix, push, review, awaiting your Go, hold, Safe Mode, landed, recovered), whether it needs the Flight Director, four pips for Reproduce, Fix, Review and the Go, its budgets and its Kit Manifest. `mc status [mission-id] [--json]` prints it.
+- Factory: one mission's state as the runner derives it from Flight Records, never stored: its stage (awaiting approval, Reproduce, Fix, push, review, awaiting your Go, hold, Safe Mode, landed, recovered, or unreadable when its records can't be read), whether it needs the Flight Director, four pips for Reproduce, Fix, Review and the Go, its budgets and its Kit Manifest. `mc status [mission-id] [--json]` prints it.
 
 **Skyport** [FACTORY] · MVP
 - Factory: the cartoon home screen of the Studio, read-only for now. Mission Control is a globe in the middle, each Station a planet around it, and each mission not yet recovered a rocket on a short lane whose position and look come from its Mission Status. Clicking Mission Control, a Station or a rocket opens its panel: what is available at home, the Station's Catalog entry, or the mission's budgets, Kit Manifest and Mission Log. It updates live as Flight Records change. See `ROADMAP.md`.

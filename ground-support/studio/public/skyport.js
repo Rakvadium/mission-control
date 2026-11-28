@@ -73,7 +73,7 @@ function progressOf(s, mode) {
 
 function rocketOf(s) {
 	const mode = modeOf(s);
-	const tone = mode === "safe" || mode === "refused" ? "stop" : s.needsYou ? "hold" : mode === "landed" ? "go" : "info";
+	const tone = mode === "safe" || mode === "refused" || mode === "unreadable" ? "stop" : s.needsYou ? "hold" : mode === "landed" ? "go" : "info";
 	return { id: s.missionId, station: s.station, color: ROCKET_COLORS[hash(s.missionId) % ROCKET_COLORS.length], mode, tone, f: progressOf(s, mode), status: s };
 }
 
@@ -522,11 +522,11 @@ function overview() {
 	const landed = STATIONS.reduce((a, s) => a + s.landed, 0);
 	const stats = [
 		["In flight", active.filter((r) => r.mode !== "pad" && r.mode !== "safe").length, "var(--info)"],
-		["Need you", active.filter((r) => needsYou(r)).length, "var(--hold)"],
+		["Need you", active.filter((r) => needsYou(r)).length + data.statuses.filter((s) => s.stage === "unreadable").length, "var(--hold)"],
 		["Trouble", active.filter((r) => r.tone === "stop").length, "var(--stop)"],
 		["Landed", landed, "var(--go)"],
 	];
-	const waiting = data.statuses.filter((s) => s.needsYou && ROCKETS.some((r) => r.id === s.missionId));
+	const waiting = data.statuses.filter((s) => s.needsYou && (s.stage === "unreadable" || ROCKETS.some((r) => r.id === s.missionId)));
 	return `<div class="kicker">Fleet · ${plural(active.length, "rocket")} · ${plural(STATIONS.length, "Station")}</div>
 		<h2>${active.length ? "What's flying" : "Nothing is flying"}</h2>
 		<div class="stats">${stats.map(([l, n, c]) => `<div class="stat"><b style="color:${c}">${n}</b><span>${l}</span></div>`).join("")}</div>
