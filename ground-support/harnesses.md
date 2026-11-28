@@ -97,6 +97,7 @@ What follows:
 
 - **Codex is the only harness whose denies reach programs the Crew runs**, because its sandbox is enforced by the OS. Station checks run by the runner stay outside it.
 - **Codex loads `.codex/` only from a trusted Dock, and falls back silently.** Trust is saved per folder in the user's `~/.codex/config.toml`, and a trusted parent folder doesn't cover a Dock. In an untrusted Dock the session ran with this machine's user setting, `danger-full-access`, so no deny applied at all. The launcher must trust each Dock before the Crew starts, as `codex exec --trust` does. How T3 launches Codex wasn't measured.
+- **The runner checks Codex's trust record before every gated command**, read-only, and refuses if it doesn't trust the Dock. Measured with `codex doctor`: an entry `[projects.'<path>'] trust_level = "trusted"` counts for the Dock or the Station's main checkout, in any letter case on Windows. One with a trailing slash or forward slashes doesn't count, and neither does a parent folder.
 - **The Kit picks the `mxc` sandbox.** This machine's user setting, `elevated`, runs commands as a separate Windows user that couldn't start `node.exe` and that git refuses as a dubious owner, so the Crew couldn't submit or commit. `mxc` needs Windows build 26200.9278 or later.
 - **A Dock's git metadata lives in the Station repo**, outside the workspace, so without the write grant `git commit` failed: "Unable to create '…/.git/worktrees/probe/index.lock': Permission denied".
 - **The rules match exact leading words.** `git -C . push` or `cmd /c "git push"` would get past them. The sandbox still blocks a push to a local remote, but not one over the network, which the profile leaves on.
@@ -124,7 +125,8 @@ grok 1.0.92, launched as `grok --prompt-file … --always-approve --trust`. Grok
 What follows:
 
 - **Grok matches Claude Code except for writes elsewhere.** It has no setting that keeps its tools inside the working directory, and a deny rule can't carve the Dock out of a wider deny, so only the named folders are protected.
-- **Grok applies project rules only in a trusted folder, and skips them silently.** In an untrusted Dock the same Kit let a write into Mission Control through. T3 launches Grok trusted; any other launcher must pass `--trust`. Trusting a worktree also trusted the decoy Station's main checkout.
+- **Grok applies project rules only in a trusted folder, and skips them silently.** In an untrusted Dock the same Kit let a write into Mission Control through. T3 launches Grok trusted; any other launcher must pass `--trust`.
+- **Grok keys a worktree's trust to the Station's main checkout.** `--trust` in the Dock recorded the Station's path in `~/.grok/trusted_folders.toml`, and `grok inspect` counted the Dock as trusted only through an entry `[folders.'<Station path>'] trusted = true`. An entry for the Dock itself or for a parent folder didn't count. Separators and a trailing slash don't matter; letter case does. The runner checks this record before every gated command, read-only, and refuses if it doesn't trust the Dock.
 - **Grok's sandbox doesn't run on Windows**, so programs the Crew runs are unrestricted, as with Claude Code.
 
 #### Cursor

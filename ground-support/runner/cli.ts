@@ -8,7 +8,7 @@ import { checkEnvironment } from "./environment.ts";
 import type { Forge } from "./forge.ts";
 import { git } from "./git.ts";
 import { gatherLandFacts, land, type LandRecord, readLandRecord, writeLandRecord } from "./land.ts";
-import { type Harness, type KitManifest, kitDigest, kitManifest, packKit, requireMeasuredDenies } from "./kit.ts";
+import { type Harness, type KitManifest, kitDigest, kitManifest, packKit, requireMeasuredDenies, requireTrustedDock } from "./kit.ts";
 import { appendEntry, type LogEntry, type LogPaths, readLog } from "./mission-log.ts";
 import { type Exit, recover } from "./recovery.ts";
 import { fix } from "./fix.ts";
@@ -27,6 +27,7 @@ export type Context = {
   readonly docksRoot: string;
   readonly flightRecordsRoot: string;
   readonly scratchRoot: string;
+  readonly userHome: string;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly forge: (station: Station) => Forge;
   readonly roster: { readonly crew: { readonly provider: string; readonly harness: Harness }; readonly reviewer: { readonly provider: string } };
@@ -490,6 +491,7 @@ function readGatedState(context: Context, missionId: string): MissionState {
   if (kitDigest(state.dock.path, harness) !== state.kitDigest) {
     throw new Error(`the Crew's permission settings in ${state.dock.path} changed since Dock; the Flight Director decides what follows`);
   }
+  requireTrustedDock(state.dock.path, harness, context.userHome);
   return state;
 }
 

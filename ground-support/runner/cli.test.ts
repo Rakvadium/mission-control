@@ -75,6 +75,7 @@ function harness(reviewerProvider = "openai", crewHarness: CrewHarness = "claude
     docksRoot: join(root, "docks"),
     flightRecordsRoot: join(root, "flight-records"),
     scratchRoot: join(root, "scratch"),
+    userHome: join(root, "home"),
     env: process.env,
     forge: () => forge,
     roster: { crew: { provider: "anthropic", harness: crewHarness }, reviewer: { provider: reviewerProvider } },
@@ -477,6 +478,22 @@ test("a Codex Dock records the digest of both its Kit files, and a changed rules
   assert.equal(await h.run("fix", "m-1"), 1);
   assert.match(h.output.join("\n"), /permission settings in .* changed since Dock/);
   assert.deepEqual(h.calls, []);
+});
+
+test("a gated command refuses a Codex Dock its harness doesn't trust, and goes on once the Dock is trusted", async () => {
+  const h = harness("openai", "codex");
+  assert.equal(await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md")), 0, h.output.join("\n"));
+  assert.equal(await h.run("approve", "m-1", "--allow", "app/**"), 0, h.output.join("\n"));
+
+  h.output.length = 0;
+  assert.equal(await h.run("fix", "m-1"), 1);
+  assert.match(h.output.join("\n"), /codex doesn't trust .* trust it in .*config\.toml before the Crew starts/);
+
+  mkdirSync(join(h.root, "home", ".codex"), { recursive: true });
+  writeFileSync(join(h.root, "home", ".codex", "config.toml"), `[projects.${JSON.stringify(h.dockPath)}]\ntrust_level = "trusted"\n`);
+  h.output.length = 0;
+  assert.equal(await h.run("fix", "m-1"), 1);
+  assert.match(h.output.join("\n"), /no accepted Reproduce/);
 });
 
 test("mc status reports each mission's stage as it flies, and dock records the Kit manifest", async () => {

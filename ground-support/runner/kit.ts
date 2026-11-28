@@ -11,6 +11,31 @@ export type PackedKit = { readonly digest: string; readonly denies: readonly str
 
 type CrewSettings = { readonly files: Readonly<Record<string, string>>; readonly denies: readonly string[] };
 
+type TrustRecord = {
+  readonly file: readonly string[];
+  readonly table: string;
+  readonly trusted: RegExp;
+  readonly folders: (dockPath: string) => readonly string[];
+  readonly same: (entry: string, folder: string) => boolean;
+};
+
+const TRUST_RECORDS: Readonly<Partial<Record<Harness, TrustRecord>>> = {
+  codex: {
+    file: [".codex", "config.toml"],
+    table: "projects",
+    trusted: /^trust_level\s*=\s*["']trusted["']$/,
+    folders: (dockPath) => [dockPath, mainCheckout(dockPath)],
+    same: (entry, folder) => (process.platform === "win32" ? entry.toLowerCase() === folder.toLowerCase() : entry === folder),
+  },
+  "grok-build": {
+    file: [".grok", "trusted_folders.toml"],
+    table: "folders",
+    trusted: /^trusted\s*=\s*true$/,
+    folders: (dockPath) => [mainCheckout(dockPath)],
+    same: (entry, folder) => (process.platform === "win32" ? entry.split("/").join("\\") : entry).replace(/[\\/]+$/, "") === folder,
+  },
+};
+
 const HARNESSES: readonly Harness[] = ["claude-code", "codex", "antigravity", "grok-build", "cursor"];
 
 const SETTINGS: Readonly<Partial<Record<Harness, readonly string[]>>> = {
@@ -84,6 +109,38 @@ export function kitDigest(dockPath: string, harness: Harness): string | undefine
     hash.update(readFileSync(file));
   }
   return `sha256:${hash.digest("hex")}`;
+}
+
+export function requireTrustedDock(dockPath: string, harness: Harness, userHome: string): void {
+  const record = TRUST_RECORDS[harness];
+  if (record === undefined) {
+    return;
+  }
+  const file = join(userHome, ...record.file);
+  const entries = existsSync(file) ? trustedEntries(readFileSync(file, "utf8"), record) : [];
+  const folders = [...new Set(record.folders(resolve(dockPath)))];
+  if (!entries.some((entry) => folders.some((folder) => record.same(entry, folder)))) {
+    throw new Error(`the Crew harness ${harness} doesn't trust ${folders.join(" or ")}, so it would skip the Kit's permission denies in ${dockPath}; trust it in ${file} before the Crew starts`);
+  }
+}
+
+function trustedEntries(text: string, record: TrustRecord): string[] {
+  const header = new RegExp(`^\\[${record.table}\\.(?:'([^']*)'|"((?:[^"\\\\]|\\\\.)*)")\\]$`);
+  const entries: string[] = [];
+  let current: string | undefined;
+  for (const line of text.split(/\r?\n/).map((raw) => raw.trim())) {
+    if (line.startsWith("[")) {
+      const match = header.exec(line);
+      current = match === null ? undefined : (match[1] ?? (JSON.parse(`"${match[2]}"`) as string));
+    } else if (current !== undefined && record.trusted.test(line)) {
+      entries.push(current);
+    }
+  }
+  return entries;
+}
+
+function mainCheckout(dockPath: string): string {
+  return dirname(resolve(dockPath, git(dockPath, ["rev-parse", "--git-common-dir"])));
 }
 
 function crewSettings(dockPath: string, harness: Harness, paths: KitPaths): CrewSettings {

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import { test } from "node:test";
 import { createDock, removeDock } from "./dock.ts";
-import { kitDigest, kitManifest, packKit, parseHarness, requireMeasuredDenies } from "./kit.ts";
+import { kitDigest, kitManifest, packKit, parseHarness, requireMeasuredDenies, requireTrustedDock } from "./kit.ts";
 import { makeStation, sh } from "./test-station.ts";
 
 function text(path: string): string {
@@ -17,7 +17,7 @@ function dockAt(seed: Record<string, string>) {
   const docksRoot = join(root, "docks");
   const dock = createDock({ missionId: "m-1", station: "site", stationPath, baseBranch: "main", docksRoot });
   const paths = { missionControl: join(root, "mission-control"), flightRecords: join(root, "flight-records"), simKeys: join(root, "sim-keys"), backups: join(root, "backups") };
-  return { dockPath: dock.path, stationPath, paths, remove: () => removeDock(dock, docksRoot) };
+  return { dockPath: dock.path, stationPath, paths, home: join(root, "home"), remove: () => removeDock(dock, docksRoot) };
 }
 
 function denies(dockPath: string): string[] {
@@ -164,6 +164,69 @@ test("each harness's digest covers every file its Kit wrote, and changes when an
       rmSync(join(d.dockPath, file));
       assert.equal(kitDigest(d.dockPath, harness), undefined, `${harness} ${file}`);
     }
+  }
+});
+
+function writeHome(home: string, file: string, text: string): void {
+  mkdirSync(join(home, file, ".."), { recursive: true });
+  writeFileSync(join(home, file), text);
+}
+
+const CODEX_TRUST = ".codex/config.toml";
+const GROK_TRUST = ".grok/trusted_folders.toml";
+const flip = (path: string) => (process.platform === "win32" ? path.toLowerCase() : path);
+
+test("a Codex Dock passes when Codex trusts it or the Station's main checkout, in any letter case on Windows", () => {
+  const d = dockAt({ "a.txt": "a" });
+  for (const folder of [flip(d.dockPath), d.dockPath, d.stationPath]) {
+    writeHome(d.home, CODEX_TRUST, `model = "x"\n\n[projects.'${folder}']\ntrust_level = "trusted"\n`);
+    assert.doesNotThrow(() => requireTrustedDock(d.dockPath, "codex", d.home), folder);
+  }
+  writeHome(d.home, CODEX_TRUST, `[projects.${JSON.stringify(d.dockPath)}]\ntrust_level = "trusted"\n`);
+  assert.doesNotThrow(() => requireTrustedDock(d.dockPath, "codex", d.home));
+});
+
+test("a Codex Dock is refused when untrusted, when only a parent folder is trusted, when spelled with a trailing slash, and when the file is missing", () => {
+  const d = dockAt({ "a.txt": "a" });
+  const refused = (text: string | undefined) => {
+    rmSync(join(d.home, CODEX_TRUST), { force: true });
+    if (text !== undefined) {
+      writeHome(d.home, CODEX_TRUST, text);
+    }
+    assert.throws(() => requireTrustedDock(d.dockPath, "codex", d.home), /codex doesn't trust .*config\.toml before the Crew starts/, text);
+  };
+  refused(undefined);
+  refused(`[projects.'${d.dockPath}']\ntrust_level = "untrusted"\n`);
+  refused(`[projects.'${join(d.dockPath, "..")}']\ntrust_level = "trusted"\n`);
+  refused(`[projects.'${d.dockPath}${process.platform === "win32" ? "\\" : "/"}']\ntrust_level = "trusted"\n`);
+  refused(`[projects.'${d.dockPath}']\n[other]\ntrust_level = "trusted"\n`);
+});
+
+test("a Grok Build Dock passes only when Grok trusts the Station's main checkout, with any separators or trailing slash", () => {
+  const d = dockAt({ "a.txt": "a" });
+  for (const folder of [d.stationPath, `${d.stationPath.split("\\").join("/")}/`]) {
+    writeHome(d.home, GROK_TRUST, `[folders.'${folder}']\ntrusted = true\ndecided_at = 1\n`);
+    assert.doesNotThrow(() => requireTrustedDock(d.dockPath, "grok-build", d.home), folder);
+  }
+  for (const text of [
+    undefined,
+    `[folders.'${d.dockPath}']\ntrusted = true\n`,
+    `[folders.'${join(d.stationPath, "..")}']\ntrusted = true\n`,
+    `[folders.'${d.stationPath}']\ntrusted = false\n`,
+    ...(process.platform === "win32" ? [`[folders.'${d.stationPath.toLowerCase()}']\ntrusted = true\n`] : []),
+  ]) {
+    rmSync(join(d.home, GROK_TRUST), { force: true });
+    if (text !== undefined) {
+      writeHome(d.home, GROK_TRUST, text);
+    }
+    assert.throws(() => requireTrustedDock(d.dockPath, "grok-build", d.home), /grok-build doesn't trust .*trusted_folders\.toml before the Crew starts/, text);
+  }
+});
+
+test("Claude Code and Cursor Docks skip the trust check", () => {
+  const d = dockAt({ "a.txt": "a" });
+  for (const harness of ["claude-code", "cursor"] as const) {
+    assert.doesNotThrow(() => requireTrustedDock(d.dockPath, harness, d.home), harness);
   }
 });
 
