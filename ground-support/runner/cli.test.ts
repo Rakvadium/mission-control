@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { collectStatuses, type Context, main } from "./cli.ts";
@@ -75,6 +75,7 @@ function harness(reviewerProvider = "openai", crewHarness: CrewHarness = "claude
     docksRoot: join(root, "docks"),
     flightRecordsRoot: join(root, "flight-records"),
     scratchRoot: join(root, "scratch"),
+    userHome: join(root, "home"),
     env: process.env,
     forge: () => forge,
     roster: { crew: { provider: "anthropic", harness: crewHarness }, reviewer: { provider: reviewerProvider } },
@@ -458,10 +459,75 @@ test("once the Crew's permission settings change, every gated command refuses", 
 });
 
 test("dock refuses a Crew harness without measured permission denies, before any Dock exists", async () => {
-  const h = harness("openai", "codex");
+  const h = harness("openai", "antigravity");
   assert.equal(await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md")), 1);
-  assert.match(h.output.join("\n"), /codex has no measured permission denies/);
+  assert.match(h.output.join("\n"), /antigravity has no measured permission denies/);
   assert.equal(existsSync(h.dockPath), false);
+});
+
+test("a Codex Dock records the digest of both its Kit files, and a changed rules file stops every gated command", async () => {
+  const h = harness("openai", "codex");
+  assert.equal(await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md")), 0, h.output.join("\n"));
+  const kit = JSON.parse(readFileSync(join(h.root, "flight-records", "m-1", "kit.json"), "utf8"));
+  assert.equal(kit.harness, "codex");
+  assert.ok(kit.denies.some((rule: string) => rule.includes(`"git.exe"], "push"`)));
+  assert.equal(await h.run("approve", "m-1", "--allow", "app/**"), 0, h.output.join("\n"));
+  writeFileSync(join(h.dockPath, ".codex", "rules", "crew.rules"), "");
+
+  h.output.length = 0;
+  assert.equal(await h.run("fix", "m-1"), 1);
+  assert.match(h.output.join("\n"), /permission settings in .* changed since Dock/);
+  assert.deepEqual(h.calls, []);
+});
+
+test("dock refuses a Station that tracks a file the Kit writes, and leaves no Dock behind", async () => {
+  const h = harness();
+  commit(h.stationPath, ".claude/settings.local.json", "{}");
+  sh(h.stationPath, "push", "-q", "origin", "main");
+  assert.equal(await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md")), 1);
+  assert.match(h.output.join("\n"), /the Station tracks \.claude\/settings\.local\.json/);
+  assert.equal(existsSync(h.dockPath), false);
+  assert.equal(sh(h.stationPath, "branch", "--list", "mission/m-1"), "");
+
+  sh(h.stationPath, "rm", "-q", "--cached", ".claude/settings.local.json");
+  sh(h.stationPath, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "untrack");
+  sh(h.stationPath, "push", "-q", "origin", "main");
+  h.output.length = 0;
+  assert.equal(await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md")), 0, h.output.join("\n"));
+});
+
+test("a mission docked before kit.json existed is gated as a Claude Code mission, and an unknown harness in kit.json is refused", async () => {
+  const h = harness();
+  assert.equal(await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md")), 0, h.output.join("\n"));
+  assert.equal(await h.run("approve", "m-1", "--allow", "app/**"), 0, h.output.join("\n"));
+  const kitPath = join(h.root, "flight-records", "m-1", "kit.json");
+  const manifest = readFileSync(kitPath, "utf8");
+  rmSync(kitPath);
+
+  h.output.length = 0;
+  assert.equal(await h.run("fix", "m-1"), 1);
+  assert.match(h.output.join("\n"), /no accepted Reproduce/);
+
+  writeFileSync(kitPath, manifest.replace(`"claude-code"`, `"gemini"`));
+  h.output.length = 0;
+  assert.equal(await h.run("fix", "m-1"), 1);
+  assert.match(h.output.join("\n"), /unknown harness gemini/);
+});
+
+test("a gated command refuses a Codex Dock its harness doesn't trust, and goes on once the Dock is trusted", async () => {
+  const h = harness("openai", "codex");
+  assert.equal(await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md")), 0, h.output.join("\n"));
+  assert.equal(await h.run("approve", "m-1", "--allow", "app/**"), 0, h.output.join("\n"));
+
+  h.output.length = 0;
+  assert.equal(await h.run("fix", "m-1"), 1);
+  assert.match(h.output.join("\n"), /codex doesn't trust .* trust it in .*config\.toml before the Crew starts/);
+
+  mkdirSync(join(h.root, "home", ".codex"), { recursive: true });
+  writeFileSync(join(h.root, "home", ".codex", "config.toml"), `[projects.${JSON.stringify(h.dockPath)}]\ntrust_level = "trusted"\n`);
+  h.output.length = 0;
+  assert.equal(await h.run("fix", "m-1"), 1);
+  assert.match(h.output.join("\n"), /no accepted Reproduce/);
 });
 
 test("mc status reports each mission's stage as it flies, and dock records the Kit manifest", async () => {

@@ -3,12 +3,12 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameS
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { type Profile, readStation, type Station } from "./catalog.ts";
-import { createDock, type Dock, MISSION_ID } from "./dock.ts";
+import { createDock, type Dock, MISSION_ID, removeDock } from "./dock.ts";
 import { checkEnvironment } from "./environment.ts";
 import type { Forge } from "./forge.ts";
 import { git } from "./git.ts";
 import { gatherLandFacts, land, type LandRecord, readLandRecord, writeLandRecord } from "./land.ts";
-import { type Harness, kitDigest, kitManifest, packKit, requireMeasuredDenies } from "./kit.ts";
+import { type Harness, type KitManifest, kitDigest, kitManifest, type PackedKit, packKit, parseHarness, requireMeasuredDenies, requireTrustedDock } from "./kit.ts";
 import { appendEntry, type LogEntry, type LogPaths, readLog } from "./mission-log.ts";
 import { type Exit, recover } from "./recovery.ts";
 import { fix } from "./fix.ts";
@@ -27,6 +27,7 @@ export type Context = {
   readonly docksRoot: string;
   readonly flightRecordsRoot: string;
   readonly scratchRoot: string;
+  readonly userHome: string;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly forge: (station: Station) => Forge;
   readonly roster: { readonly crew: { readonly provider: string; readonly harness: Harness }; readonly reviewer: { readonly provider: string } };
@@ -159,21 +160,28 @@ function dock(context: Context, stationName: string, missionId: string, briefFil
   });
   mkdirSync(join(created.path, ".mission"), { recursive: true });
   writeFileSync(join(created.path, ".mission", "brief.md"), brief);
-  const digest = packKit(created.path, context.roster.crew.harness, {
-    missionControl: context.missionControl,
-    flightRecords: context.flightRecordsRoot,
-    simKeys: context.simKeys,
-    backups: context.backups,
-  });
-  const state: MissionState = { missionId, station: station.name, dock: created, kitDigest: digest };
+  let kit: PackedKit;
+  try {
+    kit = packKit(created.path, context.roster.crew.harness, {
+      missionControl: context.missionControl,
+      flightRecords: context.flightRecordsRoot,
+      simKeys: context.simKeys,
+      backups: context.backups,
+    });
+  } catch (error) {
+    removeDock(created, context.docksRoot);
+    git(created.stationPath, ["branch", "-D", created.branch]);
+    throw error;
+  }
+  const state: MissionState = { missionId, station: station.name, dock: created, kitDigest: kit.digest };
   writeState(context, state);
-  const manifest = kitManifest(context.missionControl, created.path, context.roster.crew.harness, context.profile.name);
+  const manifest = kitManifest(context.missionControl, created.path, context.roster.crew.harness, context.profile.name, kit);
   writeFileSync(join(recordsDir(context, missionId), "kit.json"), `${JSON.stringify(manifest, null, 2)}\n`);
   appendEntry(logPaths(context, state), missionId, "docked", {
     baseSha: created.baseSha,
     branch: created.branch,
     crewHarness: context.roster.crew.harness,
-    kitDigest: digest,
+    kitDigest: kit.digest,
   });
   context.print(`docked ${missionId} at ${created.path} on ${created.branch} from ${created.baseSha}, packed for ${context.roster.crew.harness}`);
   return 0;
@@ -486,9 +494,12 @@ function readState(context: Context, missionId: string): MissionState {
 
 function readGatedState(context: Context, missionId: string): MissionState {
   const state = readState(context, missionId);
-  if (kitDigest(state.dock.path) !== state.kitDigest) {
+  const kitPath = join(recordsDir(context, missionId), "kit.json");
+  const harness = existsSync(kitPath) ? parseHarness((JSON.parse(readFileSync(kitPath, "utf8")) as KitManifest).harness) : "claude-code";
+  if (kitDigest(state.dock.path, harness) !== state.kitDigest) {
     throw new Error(`the Crew's permission settings in ${state.dock.path} changed since Dock; the Flight Director decides what follows`);
   }
+  requireTrustedDock(state.dock.path, harness, context.userHome);
   return state;
 }
 
