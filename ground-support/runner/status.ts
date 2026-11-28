@@ -6,7 +6,7 @@ import { readLandRecord } from "./land.ts";
 import { storedReviews } from "./review.ts";
 import { currentScopeLock } from "./scope-lock.ts";
 
-export type Stage = "awaiting-approval" | "reproduce" | "fix" | "push" | "review" | "awaiting-go" | "hold" | "safe-mode" | "landed" | "recovered";
+export type Stage = "awaiting-approval" | "reproduce" | "fix" | "push" | "review" | "awaiting-go" | "hold" | "safe-mode" | "landed" | "recovered" | "unreadable";
 
 export type Pip = "passed" | "current" | "refused" | "hold" | "pending";
 
@@ -37,7 +37,25 @@ export type StatusInput = {
   readonly reviewLimit: number;
 };
 
-const NEEDS_YOU: readonly Stage[] = ["awaiting-approval", "hold", "safe-mode", "awaiting-go"];
+const NEEDS_YOU: readonly Stage[] = ["awaiting-approval", "hold", "safe-mode", "awaiting-go", "unreadable"];
+
+export function unreadableStatus(missionId: string, problem: string, retryBudget: number, reviewLimit: number): MissionStatus {
+  return {
+    missionId,
+    station: "",
+    stage: "unreadable",
+    needsYou: true,
+    detail: `its records can't be read: ${problem}`,
+    head: undefined,
+    scopeLockId: undefined,
+    pullRequest: undefined,
+    pips: { reproduce: "pending", fix: "pending", review: "pending", go: "pending" },
+    budget: { charged: 0, retryBudget, attempts: 0, ceiling: retryBudget * 3, reviewRounds: 0, reviewLimit },
+    lastAttempt: undefined,
+    landed: undefined,
+    kit: undefined,
+  };
+}
 
 export function missionStatus(input: StatusInput): MissionStatus {
   const { recordsDir } = input;

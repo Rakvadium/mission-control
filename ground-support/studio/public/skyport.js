@@ -30,6 +30,7 @@ const STAGE_LABEL = {
 	"safe-mode": "Safe Mode",
 	landed: "Landed",
 	recovered: "Recovered",
+	unreadable: "Records unreadable",
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -51,8 +52,9 @@ let ROCKETS = [];
 function modeOf(s) {
 	if (s.stage === "awaiting-approval") return "pad";
 	if (s.stage === "landed") return "landed";
+	if (s.stage === "recovered" || s.stage === "unreadable") return s.stage;
 	if (s.stage === "awaiting-go") return "beacon";
-	if (s.stage === "push" || s.stage === "review") return "review";
+	if (s.stage === "review") return "review";
 	if (s.stage === "hold") return "hold";
 	if (s.stage === "safe-mode") return "safe";
 	return Object.values(s.pips).includes("refused") ? "refused" : "flight";
@@ -76,7 +78,7 @@ function rocketOf(s) {
 }
 
 function build() {
-	ROCKETS = data.statuses.filter((s) => s.stage !== "recovered" && data.stations.some((st) => st.name === s.station)).map(rocketOf);
+	ROCKETS = data.statuses.filter((s) => s.stage !== "recovered" && s.stage !== "unreadable" && data.stations.some((st) => st.name === s.station)).map(rocketOf);
 	const n = data.stations.length;
 	STATIONS = data.stations.map((entry, i) => {
 		const h = hash(entry.name);
@@ -449,15 +451,17 @@ function applyFilter() {
 	document.querySelectorAll("#skyport [data-filter]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.filter === view.filter)));
 }
 
+let boxFrame = 0;
 function animateBox(target, instant) {
+	cancelAnimationFrame(boxFrame);
 	const svg = $("#sky-scene svg"), from = view.box.slice(), start = performance.now(), ms = instant || matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 700;
 	const step = (now) => {
 		const t = ms ? Math.min(1, (now - start) / ms) : 1, e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 		view.box = from.map((v, j) => v + (target[j] - v) * e);
 		svg.setAttribute("viewBox", view.box.map((v) => v.toFixed(1)).join(" "));
-		if (t < 1) requestAnimationFrame(step);
+		if (t < 1) boxFrame = requestAnimationFrame(step);
 	};
-	requestAnimationFrame(step);
+	boxFrame = requestAnimationFrame(step);
 }
 
 function focusStation(id, showCard = true, instant = false) {
@@ -518,7 +522,7 @@ function overview() {
 	const landed = STATIONS.reduce((a, s) => a + s.landed, 0);
 	const stats = [
 		["In flight", active.filter((r) => r.mode !== "pad" && r.mode !== "safe").length, "var(--info)"],
-		["Need you", active.filter((r) => needsYou(r) && r.mode !== "safe").length, "var(--hold)"],
+		["Need you", active.filter((r) => needsYou(r)).length, "var(--hold)"],
 		["Trouble", active.filter((r) => r.tone === "stop").length, "var(--stop)"],
 		["Landed", landed, "var(--go)"],
 	];
@@ -609,8 +613,7 @@ function showPanel(panel) {
 async function pickRocket(id) {
 	showPanel({ kind: "rocket", id });
 	const res = await fetch(`/api/mission?id=${encodeURIComponent(id)}`);
-	if (!res.ok) return;
-	view.detail = await res.json();
+	view.detail = res.ok ? await res.json() : { status: { missionId: id }, log: [], logProblem: `Couldn't load the Mission Log (HTTP ${res.status}).` };
 	if (view.panel.kind === "rocket" && view.panel.id === id) showPanel(view.panel);
 }
 
@@ -629,10 +632,20 @@ function openDocs(id) {
 }
 
 async function load(parts) {
-	const get = async (path) => (await fetch(path)).json();
-	if (parts.includes("status")) data.statuses = await get("/api/status");
-	if (parts.includes("stations")) data.stations = await get("/api/stations");
-	if (parts.includes("home")) data.home = await get("/api/home");
+	const get = async (path) => {
+		const res = await fetch(path);
+		const body = await res.json();
+		if (!res.ok) throw new Error(`${path}: ${body.error ?? `HTTP ${res.status}`}`);
+		return body;
+	};
+	try {
+		if (parts.includes("status")) data.statuses = await get("/api/status");
+		if (parts.includes("stations")) data.stations = await get("/api/stations");
+		if (parts.includes("home")) data.home = await get("/api/home");
+	} catch (error) {
+		cardEl().innerHTML = `<div class="kicker">Skyport</div><h2>Couldn't load the factory's state</h2><p class="problem">${esc(error.message)}</p><p class="hint">The scene keeps the last state it loaded and retries on the next change.</p>`;
+		return;
+	}
 	build();
 	render();
 	showPanel(view.panel);

@@ -510,3 +510,15 @@ test("collectStatuses lists missions that need you first, then those in flight, 
   assert.deepEqual(collectStatuses(h.context).map((s) => [s.missionId, s.stage]), [["m-1", "awaiting-approval"], ["m-3", "awaiting-approval"], ["m-2", "reproduce"], ["m-4", "landed"]]);
   assert.deepEqual(collectStatuses(h.context, "m-2").map((s) => s.missionId), ["m-2"]);
 });
+
+test("one mission with corrupt records is reported as unreadable and needs you, and the rest still load", () => {
+  const h = harness();
+  for (const [id, text] of [["m-1", JSON.stringify({ missionId: "m-1", station: "site", dock: { path: join(h.root, "docks", "m-1") }, kitDigest: "" })], ["m-2", "{ not json"]] as [string, string][]) {
+    mkdirSync(join(h.root, "flight-records", id), { recursive: true });
+    writeFileSync(join(h.root, "flight-records", id, "state.json"), text);
+  }
+  const all = collectStatuses(h.context);
+  assert.deepEqual(all.map((s) => [s.missionId, s.stage, s.needsYou]), [["m-1", "awaiting-approval", true], ["m-2", "unreadable", true]]);
+  assert.match(all[1]?.detail ?? "", /can't be read/);
+  assert.throws(() => collectStatuses(h.context, "m-2"));
+});

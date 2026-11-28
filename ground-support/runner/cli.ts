@@ -17,7 +17,7 @@ import { reproduce } from "./reproduce.ts";
 import { gradeMission, readScenario, resetScenario } from "./sim.ts";
 import { parseVerdict, recordReview, storedReviews } from "./review.ts";
 import { approveScope, requireScopeLock } from "./scope-lock.ts";
-import { type MissionStatus, missionStatus } from "./status.ts";
+import { type MissionStatus, missionStatus, unreadableStatus } from "./status.ts";
 
 export type Context = {
   readonly missionControl: string;
@@ -433,15 +433,20 @@ export function collectStatuses(context: Context, missionId?: string): MissionSt
       ? readdirSync(context.flightRecordsRoot).filter((name) => existsSync(join(context.flightRecordsRoot, name, "state.json"))).sort()
       : [];
   const all: MissionStatus[] = ids.map((id) => {
-    const state = readState(context, id);
-    const docked = existsSync(state.dock.path);
-    let head: string | undefined;
     try {
-      head = docked ? git(state.dock.path, ["rev-parse", "HEAD"]) : undefined;
-    } catch {
-      head = undefined;
+      const state = readState(context, id);
+      const docked = existsSync(state.dock.path);
+      let head: string | undefined;
+      try {
+        head = docked ? git(state.dock.path, ["rev-parse", "HEAD"]) : undefined;
+      } catch {
+        head = undefined;
+      }
+      return missionStatus({ missionId: id, station: state.station, recordsDir: recordsDir(context, id), head, docked, pullRequest: state.pullRequest, retryBudget: context.profile.retryBudget, reviewLimit: REVIEW_ROUNDS });
+    } catch (error) {
+      if (missionId !== undefined) throw error;
+      return unreadableStatus(id, (error as Error).message, context.profile.retryBudget, REVIEW_ROUNDS);
     }
-    return missionStatus({ missionId: id, station: state.station, recordsDir: recordsDir(context, id), head, docked, pullRequest: state.pullRequest, retryBudget: context.profile.retryBudget, reviewLimit: REVIEW_ROUNDS });
   });
   const order = (s: MissionStatus) => (s.needsYou ? 0 : s.stage === "landed" || s.stage === "recovered" ? 2 : 1);
   return all.sort((a, b) => order(a) - order(b) || a.missionId.localeCompare(b.missionId));
