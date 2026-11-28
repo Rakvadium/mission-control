@@ -720,23 +720,25 @@ async function saveEdit() {
 	if (!e || e.saving) return;
 	const sent = e.draft;
 	e.saving = true;
-	const out = await saveFile(e.path, sent, e.hash);
-	e.saving = false;
-	if (view.edit !== e) return;
-	if (!out.ok) {
-		Object.assign(e, { error: out.conflict ? CONFLICT : out.error, conflict: out.conflict });
-		return renderCard();
+	try {
+		const out = await saveFile(e.path, sent, e.hash).catch((error) => ({ ok: false, conflict: false, error: `Couldn't save: ${error.message}` }));
+		if (view.edit !== e) return;
+		if (!out.ok) {
+			Object.assign(e, { error: out.conflict ? CONFLICT : out.error, conflict: out.conflict });
+			return renderCard();
+		}
+		Object.assign(e, { hash: out.hash, original: sent, error: null, conflict: false });
+		await load(["stations", "home"]);
+		if (view.edit !== e) return;
+		const problem = e.station && data.stations.find((st) => st.name === e.station)?.problem;
+		if (problem) {
+			e.error = `Saved, but the runner can't read this entry: ${problem}`;
+			return renderCard();
+		}
+		if (e.draft === sent) closeEditor({ text: `Saved ${e.path}.`, tone: "go" });
+	} finally {
+		e.saving = false;
 	}
-	Object.assign(e, { hash: out.hash, original: sent, error: null, conflict: false });
-	await load(["stations", "home"]);
-	if (view.edit !== e) return;
-	const problem = e.station && data.stations.find((st) => st.name === e.station)?.problem;
-	if (problem) {
-		e.error = `Saved, but the runner can't read this entry: ${problem}`;
-		return renderCard();
-	}
-	if (e.draft !== sent) return renderCard();
-	closeEditor({ text: `Saved ${e.path}.`, tone: "go" });
 }
 
 async function trash(id) {
