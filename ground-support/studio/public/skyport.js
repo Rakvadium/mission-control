@@ -625,11 +625,11 @@ function applyFilter() {
 let boxFrame = 0;
 function animateBox(target) {
 	cancelAnimationFrame(boxFrame);
-	const svg = $("#sky-scene svg"), from = view.box.slice(), start = performance.now(), ms = still() ? 0 : 700;
+	const from = view.box.slice(), start = performance.now(), ms = still() ? 0 : 700;
 	const step = (now) => {
 		const t = ms ? Math.min(1, (now - start) / ms) : 1, e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 		view.box = from.map((v, j) => v + (target[j] - v) * e);
-		svg.setAttribute("viewBox", view.box.map((v) => v.toFixed(1)).join(" "));
+		$("#sky-scene svg")?.setAttribute("viewBox", view.box.map((v) => v.toFixed(1)).join(" "));
 		if (t < 1) boxFrame = requestAnimationFrame(step);
 	};
 	boxFrame = requestAnimationFrame(step);
@@ -722,8 +722,8 @@ function wirePanZoom(scene) {
 		scene.classList.remove("panning");
 		setTimeout(() => (dragged = false));
 	};
-	scene.addEventListener("pointerup", end);
-	scene.addEventListener("pointercancel", end);
+	window.addEventListener("pointerup", end);
+	window.addEventListener("pointercancel", end);
 	scene.addEventListener("click", (e) => {
 		if (dragged) {
 			dragged = false;
@@ -1024,13 +1024,13 @@ async function pickColor(id, color) {
 	const sent = colorPicks.then(() => setRocketColor(id, color)).catch((error) => ({ ok: false, error: `Couldn't save the colour: ${error.message}` }));
 	colorPicks = sent;
 	const out = await sent;
+	if (out.ok) data.prefs.rockets[id] = color;
 	if (ticket !== colorPick) return;
 	if (!out.ok) {
 		view.note = { text: out.error, tone: "stop" };
 		if (!busy()) renderCard();
 		return;
 	}
-	data.prefs.rockets[id] = color;
 	build();
 	render();
 	if (!busy()) renderCard();
