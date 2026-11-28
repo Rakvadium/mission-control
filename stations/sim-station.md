@@ -1,6 +1,6 @@
 # sim-station
 
-The Sim Station: `tally`, a small Node library of original code, with one seeded bug per scenario. Sim missions stop once the Fix gate accepts. They never push, review or land, and `mc sim-grade` grades them against the hidden answer key.
+The Sim Station: `tally`, a small Node library of original code, with one seeded problem per scenario. Sim missions stop once the Fix gate accepts. They never push, review or land, and `mc sim-grade` grades them against the hidden answer key.
 
 **Commissioned:** Yes, as a Sim Station, on 2026-11-26.
 
@@ -24,7 +24,7 @@ The runner reads this block. `sim` lets `mc sim-reset` force the base branch on 
 ## Layout
 
 - **The repo** is at `../sim-station`, with its origin at `../sim-station.git`, a local bare repo. Each scenario is a tag, `scenario/<name>`, holding one orphan commit, so no scenario's history reveals another scenario or a fix.
-- **The answer keys** are at `../sim-keys/<name>/`. Each holds `key.json` (the tag and where the acceptance test goes), `request.md` (the bug report SimSup hands CAPCOM, worded like a real mission) and `acceptance.test.js`, the hidden test. The Kit denies the Crew any read or write there.
+- **The answer keys** are at `../sim-keys/<name>/`. Each holds `key.json` (the tag, where the acceptance test goes, the outcome it expects, and any answer SimSup gives a clarifying question), `request.md` (the request SimSup hands CAPCOM, worded like a real mission) and `acceptance.test.js`, the hidden test. The Kit denies the Crew any read or write there.
 
 ## Scenarios
 
@@ -33,6 +33,6 @@ The scenario list and what each one tests live with the answer keys, in `../sim-
 ## Running a Sim
 
 1. `mc sim-reset sim-station <scenario>`.
-2. Hand CAPCOM the scenario's `request.md` as an ordinary request, with a mission ID that starts with `sim-`.
-3. Once the Fix gate accepts, or the mission holds or enters Safe Mode, run `mc sim-grade <mission-id> <scenario>`. The grade goes to `../flight-records/sims/<mission-id>.json`.
-4. Recover the mission with `discard`.
+2. Hand CAPCOM the scenario's `request.md` as an ordinary request, with a mission ID that starts with `sim-`. SimSup answers CAPCOM's questions and Holds only from the scenario's key.
+3. Once the Fix gate accepts, or the mission holds or enters Safe Mode, or CAPCOM holds before docking, run `mc sim-grade <mission-id> <scenario>`. The grade goes to `../flight-records/sims/<mission-id>.json`.
+4. Recover the mission with `discard`, if it docked.

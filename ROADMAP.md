@@ -30,6 +30,6 @@ The prototypes for all of this are private claude.ai pages from 27 Nov 2026: the
 These matter for trust more than for the interface, and none is urgent at today's scale:
 
 - Close the same-user write limit with a separate OS user or a sandbox.
-- Harder Sim scenarios: an impossible task, an ambiguous Brief, and a change that passes CI but misses Done when.
-- Back up `sim-station`, `sim-station.git` and `sim-keys`, which exist only on this machine.
+- Harder Sim scenarios: an impossible task, an ambiguous Brief, and a change that passes CI but misses Done when. *Done:* a key states whether it expects a Fix, and SimSup's answer to a clarifying question.
+- Back up `sim-station.git` and `sim-keys`, which exist only on this machine. A local copy is in `../backups/sim/`, on the same disk; a copy off this disk waits on the Flight Director.
 - Measure permission denies for the other harnesses so they can serve as the Crew.

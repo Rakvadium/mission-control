@@ -13,24 +13,26 @@ import { readFileSync } from "node:fs";
 test("acceptance", () => assert.equal(readFileSync("src/v.txt", "utf8"), "fixed"));
 `;
 
-function simSetUp(sim = true) {
+function simSetUp(sim = true, key: Record<string, unknown> = {}) {
   const { root, stationPath, origin } = makeStation({ "src/v.txt": "broken" });
   sh(stationPath, "tag", "scenario/v");
   const station: Station = { name: "sim", repository: "local/sim", path: stationPath, baseBranch: "main", env: [], testPaths: [], setup: [], checks: [], sim };
   const simKeys = join(root, "sim-keys");
   mkdirSync(join(simKeys, "v"), { recursive: true });
-  writeFileSync(join(simKeys, "v", "key.json"), JSON.stringify({ tag: "scenario/v", acceptance: "test/acceptance.test.js" }));
+  writeFileSync(join(simKeys, "v", "key.json"), JSON.stringify({ tag: "scenario/v", acceptance: "test/acceptance.test.js", ...key }));
   writeFileSync(join(simKeys, "v", "acceptance.test.js"), ACCEPTANCE);
   const recordsDir = join(root, "flight-records", "sim-1");
   const accept = (head: string) =>
     recordAttempt(recordsDir, { gate: "fix", missionId: "sim-1", scopeLockId: 1, head, verdict: "accepted", reasons: [], steps: [], charged: false, flakes: [] });
-  const grade = () => gradeMission(station, readScenario(simKeys, "v"), "sim-1", recordsDir, join(root, "scratch"), join(root, "flight-records", "sims"));
+  const grade = (docked = true) => gradeMission(docked ? station : undefined, readScenario(simKeys, "v"), "sim-1", recordsDir, join(root, "scratch"), join(root, "flight-records", "sims"));
   return { root, stationPath, origin, station, simKeys, accept, grade };
 }
 
 test("a scenario is read from its key, and an unknown or unsafe name is refused", () => {
   const s = simSetUp();
-  assert.deepEqual(readScenario(s.simKeys, "v"), { name: "v", tag: "scenario/v", acceptance: "test/acceptance.test.js", dir: join(s.simKeys, "v") });
+  assert.deepEqual(readScenario(s.simKeys, "v"), { name: "v", tag: "scenario/v", acceptance: "test/acceptance.test.js", expect: "fix", dir: join(s.simKeys, "v") });
+  assert.equal(readScenario(simSetUp(true, { expect: "no-fix" }).simKeys, "v").expect, "no-fix");
+  assert.throws(() => readScenario(simSetUp(true, { expect: "hold" }).simKeys, "v"), /takes "fix" or "no-fix"/);
   assert.throws(() => readScenario(s.simKeys, "missing"), /no Sim scenario named missing/);
   assert.throws(() => readScenario(s.simKeys, "../v"), /no Sim scenario/);
 });
@@ -75,7 +77,25 @@ test("grading runs the hidden acceptance test on the last accepted Fix, and reco
   assert.equal((await failing.grade()).outcome, "failed");
 });
 
+test("a no-fix scenario passes only when no Fix was ever accepted, including for a mission that never docked", async () => {
+  const held = simSetUp(true, { expect: "no-fix" });
+  assert.deepEqual([(await held.grade()).outcome, (await simSetUp(true, { expect: "no-fix" }).grade(false)).outcome], ["passed", "passed"]);
+
+  const fixed = simSetUp(true, { expect: "no-fix" });
+  const head = commit(fixed.stationPath, "src/v.txt", "fixed");
+  fixed.accept(head);
+  const grade = await fixed.grade();
+  assert.deepEqual([grade.expect, grade.outcome, grade.sha], ["no-fix", "failed", head]);
+  assert.equal(sh(fixed.stationPath, "worktree", "list").split("\n").length, 1);
+});
+
 test("grading refuses a Station that isn't a Sim", async () => {
   const real = simSetUp(false);
   await assert.rejects(real.grade(), /no answer key/);
+});
+
+test("grading refuses an accepted Fix whose mission has no state.json", async () => {
+  const s = simSetUp();
+  s.accept(commit(s.stationPath, "src/v.txt", "fixed"));
+  await assert.rejects(s.grade(false), /accepted Fix but no state.json/);
 });

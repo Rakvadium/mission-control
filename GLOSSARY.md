@@ -485,7 +485,11 @@ All Deferred. Whether these stay a numbered Phase is open.
   - Sim records stay separate from real ones
   - the Reviewer never sees the answer key, and grading happens only in the runner
 
-  In the MVP: `stations/sim-station.md` lists the three seeded-bug scenarios. `mc sim-reset` points the Station at a scenario, the Kit denies the Crew any access to `../sim-keys/`, and `mc sim-grade` runs the hidden acceptance test against the last accepted Fix, recording the grade in `flight-records/sims/`. Sim missions end at the Fix gate.
+  In the MVP: `../sim-keys/README.md` lists the scenarios, one of each kind above. `mc sim-reset` points the Station at a scenario, and the Kit denies the Crew any access to `../sim-keys/`. `mc sim-grade` grades from Flight Records alone, against the outcome the scenario's key expects: for a Fix, by running the hidden acceptance test against the last accepted Fix; for no Fix, by passing only when no Fix was ever accepted, even if CAPCOM held before any Dock existed. It records the grade in `flight-records/sims/`. Sim missions end at the Fix gate.
+
+**SimSup** [NASA] · MVP
+- Real: the Simulation Supervisor, who scripts a simulation and injects its faults.
+- Factory: whoever runs a Sim, the Flight Director or an agent they assign. SimSup resets the Sim Station, hands CAPCOM the scenario's request, plays the Flight Director for every question and Hold using only what the scenario's key says, and runs `mc sim-grade`. CAPCOM, the Crew and the Reviewer never see the key.
 
 **Prototype** [NASA] · Deferred
 - Real: technology demonstrations prove an approach before an operational mission.

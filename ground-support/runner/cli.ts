@@ -116,16 +116,16 @@ export async function main(argv: readonly string[], context: Context): Promise<n
       }
       case "sim-grade": {
         const missionId = need(first, "mission-id");
-        const state = readState(context, missionId);
+        const docked = existsSync(join(recordsDir(context, missionId), "state.json"));
         const grade = await gradeMission(
-          readStation(context.catalogDir, state.station),
+          docked ? readStation(context.catalogDir, readState(context, missionId).station) : undefined,
           readScenario(context.simKeys, need(second, "scenario")),
           missionId,
           recordsDir(context, missionId),
           context.scratchRoot,
           join(context.flightRecordsRoot, "sims"),
         );
-        context.print(`Sim ${grade.scenario} for ${missionId}: ${grade.outcome}${grade.sha === undefined ? "" : ` at ${grade.sha}`}`);
+        context.print(`Sim ${grade.scenario} for ${missionId}, expecting ${grade.expect}: ${grade.outcome}${grade.sha === undefined ? "" : ` at ${grade.sha}`}`);
         return grade.outcome === "passed" ? 0 : 1;
       }
       case "status":

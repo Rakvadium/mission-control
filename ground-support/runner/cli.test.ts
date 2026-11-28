@@ -522,3 +522,15 @@ test("one mission with corrupt records is reported as unreadable and needs you, 
   assert.match(all[1]?.detail ?? "", /can't be read/);
   assert.throws(() => collectStatuses(h.context, "m-2"));
 });
+
+test("sim-grade grades a mission that never docked as having no Fix, against what its key expects", async () => {
+  const h = harness();
+  for (const [name, key] of [["held", { expect: "no-fix" }], ["fixed", {}]] as const) {
+    mkdirSync(join(h.root, "sim-keys", name), { recursive: true });
+    writeFileSync(join(h.root, "sim-keys", name, "key.json"), JSON.stringify({ tag: `scenario/${name}`, acceptance: "test/acceptance.test.js", ...key }));
+  }
+  assert.equal(await h.run("sim-grade", "sim-1", "held"), 0, h.output.join("\n"));
+  assert.equal(await h.run("sim-grade", "sim-2", "fixed"), 1, h.output.join("\n"));
+  assert.deepEqual(h.output, ["Sim held for sim-1, expecting no-fix: passed", "Sim fixed for sim-2, expecting fix: no-fix"]);
+  assert.equal(JSON.parse(readFileSync(join(h.root, "flight-records", "sims", "sim-1.json"), "utf8")).outcome, "passed");
+});
