@@ -1,4 +1,4 @@
-import { attachStation, checkStation, commissionStation, CONFLICT, createItem, deleteItem, KIND_HINTS, KIND_NAMES, launchMission, messageCapcom, readFile, saveFile, showThread } from "/items.js";
+import { attachStation, checkStation, commissionStation, CONFLICT, createItem, deleteItem, KIND_HINTS, KIND_NAMES, launchMission, messageCapcom, readFile, saveFile, setRocketColor, showThread } from "/items.js";
 
 const W = 1800, H = 1180;
 const OUT = "#140f38";
@@ -18,9 +18,14 @@ const DESIGNS = [
 	{ pal: ["#ddffc8", "#6fd04c", "#1a5e26"], style: "continents" },
 	{ pal: ["#fff2d6", "#e0b070", "#6e461c"], style: "dunes" },
 ];
+const STYLES = [...new Set(DESIGNS.map((d) => d.style))];
 const TRAINING_MOON = { pal: ["#f1e2ff", "#a77ee8", "#3a2178"], style: "craters" };
 const RINGS = ["#ffe9a8", "#d9f0ff"];
-const ROCKET_COLORS = ["#ffd25e", "#ffb37a", "#7fd6ff", "#9ff0c8", "#c9b6ff", "#ffe28a", "#ff9fd0", "#8fe1ff", "#b9f58e", "#ffd0a8", "#d5b3ff", "#ffc2e2"];
+const SYSTEMS_AFTER = 12;
+const LOCAL_SYSTEM = "Local system";
+const NEBULAE = ["#7a4fe0", "#3f7fe8", "#d8509e", "#2fb39a", "#e07a3f", "#5a5ae8"];
+const TILT = -14;
+const ORBIT_SECONDS = 18;
 const STAGE_LABEL = {
 	"awaiting-approval": "Countdown hold · your approval",
 	reproduce: "Climbing to Reproduce",
@@ -46,10 +51,13 @@ function hash(text) {
 	return h >>> 0;
 }
 
-const data = { stations: [], home: null, statuses: [], launches: [] };
-const view = { filter: "all", focus: null, box: [0, 0, W, H], panel: { kind: "overview" }, detail: null, edit: null, form: null, confirm: null, note: null, checks: {}, threads: {}, drafts: {} };
+const data = { stations: [], home: null, statuses: [], launches: [], prefs: { rocketColors: [], rockets: {} } };
+const view = { filter: "all", focus: null, box: [0, 0, W, H], panel: { kind: "overview" }, detail: null, edit: null, form: null, confirm: null, note: null, checks: {}, threads: {}, drafts: {}, looks: {} };
 let STATIONS = [];
 let ROCKETS = [];
+let SYSTEMS = [];
+let WORLD = [0, 0, W, H];
+const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 function modeOf(s) {
 	if (s.stage === "awaiting-approval") return "pad";
@@ -76,33 +84,77 @@ function progressOf(s, mode) {
 function rocketOf(s) {
 	const mode = modeOf(s);
 	const tone = mode === "safe" || mode === "refused" || mode === "unreadable" ? "stop" : s.needsYou ? "hold" : mode === "landed" ? "go" : "info";
-	return { id: s.missionId, station: s.station, color: ROCKET_COLORS[hash(s.missionId) % ROCKET_COLORS.length], mode, tone, f: progressOf(s, mode), status: s };
+	const orbit = Boolean(data.stations.find((st) => st.name === s.station)?.sim) && LANE_MODES.includes(mode);
+	return { id: s.missionId, station: s.station, color: colorOf(s.missionId), mode, tone, orbit, f: progressOf(s, mode), status: s };
+}
+
+function lookOf(entry) {
+	const h = hash(entry.name), chosen = entry.skyport ?? {};
+	return {
+		style: STYLES.includes(chosen.style) ? chosen.style : DESIGNS[h % DESIGNS.length].style,
+		palette: Number.isInteger(chosen.palette) && DESIGNS[chosen.palette] ? chosen.palette : h % DESIGNS.length,
+		ring: typeof chosen.ring === "boolean" ? chosen.ring : (h >>> 8) % 3 === 0,
+		moon: typeof chosen.moon === "boolean" ? chosen.moon : (h >>> 16) % 3 === 0,
+	};
+}
+
+function dressed(entry, look) {
+	if (entry.sim) return { pal: TRAINING_MOON.pal, style: TRAINING_MOON.style, ring: null, moon: null };
+	const pal = DESIGNS[look.palette].pal;
+	return { pal, style: look.style, ring: look.ring ? RINGS[(hash(entry.name) >>> 12) % RINGS.length] : null, moon: look.moon ? pal[0] : null };
+}
+
+function fitBox(x0, y0, x1, y1) {
+	let w = x1 - x0, h = y1 - y0;
+	if (w / h > W / H) { const nh = w * H / W; y0 -= (nh - h) / 2; h = nh; } else { const nw = h * W / H; x0 -= (nw - w) / 2; w = nw; }
+	return [x0, y0, w, h];
 }
 
 function build() {
 	ROCKETS = data.statuses.filter((s) => s.stage !== "recovered" && s.stage !== "unreadable" && data.stations.some((st) => st.name === s.station)).map(rocketOf);
-	const n = data.stations.length;
-	STATIONS = data.stations.map((entry, i) => {
-		const h = hash(entry.name);
-		const design = entry.sim ? TRAINING_MOON : DESIGNS[h % DESIGNS.length];
+	const grouped = data.stations.length > SYSTEMS_AFTER;
+	const sized = data.stations.map((entry) => {
 		const active = ROCKETS.filter((rk) => rk.station === entry.name && rk.mode !== "landed").length;
 		const landed = data.statuses.filter((s) => s.station === entry.name && s.landed).length;
-		const r = (entry.sim ? 56 : 70) + Math.min(36, active * 12 + landed * 2);
+		return { ...entry, ...dressed(entry, lookOf(entry)), id: entry.name, landed, r: ((entry.sim ? 56 : 70) + Math.min(36, active * 12 + landed * 2)) * (grouped ? 0.72 : 1) };
+	});
+	STATIONS = grouped ? systemLayout(sized) : ringLayout(sized);
+	const before = WORLD.join();
+	WORLD = grouped ? fitBox(
+		Math.min(0, ...SYSTEMS.map((s) => s.x - s.r)) - 60, Math.min(0, ...SYSTEMS.map((s) => s.y - s.r - 70)) - 40,
+		Math.max(W, ...SYSTEMS.map((s) => s.x + s.r)) + 60, Math.max(H, ...SYSTEMS.map((s) => s.y + s.r + 50)) + 40,
+	) : [0, 0, W, H];
+	if (WORLD.join() !== before && !view.focus) view.box = WORLD.slice();
+}
+
+function ringLayout(sized) {
+	SYSTEMS = [];
+	const n = sized.length;
+	return sized.map((st, i) => {
 		const a = (i * 2 * Math.PI) / n;
 		const d = n > 7 ? (i % 2 ? 400 : 470) : 440;
-		const y = Math.min(H - r - 60, Math.max(r + 70, HUB.cy + Math.sin(a) * d * 0.98));
-		return {
-			...entry,
-			id: entry.name,
-			x: HUB.cx + Math.cos(a) * d * 1.32,
-			y,
-			r,
-			pal: design.pal,
-			style: design.style,
-			ring: !entry.sim && (h >>> 8) % 3 === 0 ? RINGS[(h >>> 12) % RINGS.length] : null,
-			moon: !entry.sim && (h >>> 16) % 3 === 0 ? design.pal[0] : null,
-			landed,
-		};
+		return { ...st, x: HUB.cx + Math.cos(a) * d * 1.32, y: Math.min(H - st.r - 60, Math.max(st.r + 70, HUB.cy + Math.sin(a) * d * 0.98)) };
+	});
+}
+
+const systemOf = (entry) => entry.system ?? LOCAL_SYSTEM;
+
+function systemLayout(sized) {
+	const names = [...new Set(sized.map(systemOf))].sort((a, b) => (a === LOCAL_SYSTEM) - (b === LOCAL_SYSTEM) || a.localeCompare(b));
+	const groups = names.map((name) => sized.filter((st) => systemOf(st) === name));
+	const spreads = groups.map((g) => Math.max(120, (g.length * 170) / (2 * Math.PI)));
+	const widest = Math.max(...spreads) + 110, n = groups.length;
+	const d = Math.max(HUB.r + widest + 140, n > 1 ? (widest * 2 + 120) / (2 * Math.sin(Math.PI / n)) : 0);
+	SYSTEMS = groups.map((g, j) => {
+		const a = ((j + 0.5) * 2 * Math.PI) / n - Math.PI / 2;
+		return { name: names[j], x: HUB.cx + Math.cos(a) * d * 1.32, y: HUB.cy + Math.sin(a) * d, r: spreads[j] + 110, spread: spreads[j], tint: NEBULAE[hash(names[j]) % NEBULAE.length], count: g.length };
+	});
+	return groups.flatMap((g, j) => {
+		const sys = SYSTEMS[j], toHub = Math.atan2(HUB.cy - sys.y, HUB.cx - sys.x);
+		return g.map((st, i) => {
+			const a = toHub + Math.PI / g.length + (i * 2 * Math.PI) / g.length;
+			return { ...st, x: sys.x + Math.cos(a) * sys.spread, y: sys.y + Math.sin(a) * sys.spread, out: { x: Math.cos(a), y: Math.sin(a) } };
+		});
 	});
 }
 
@@ -114,7 +166,7 @@ function defs() {
 		<filter id="blur-md" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="8"/></filter>
 		<filter id="blur-sm" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3"/></filter>
 		<filter id="soft-shadow" x="-30%" y="-30%" width="160%" height="160%"><feDropShadow dx="4" dy="7" stdDeviation="5" flood-color="#05041a" flood-opacity="0.55"/></filter>
-		<linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#070a24"/><stop offset="0.55" stop-color="#121543"/><stop offset="1" stop-color="#22185a"/></linearGradient>
+		<linearGradient id="sky" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="${H}"><stop offset="0" stop-color="#070a24"/><stop offset="0.55" stop-color="#121543"/><stop offset="1" stop-color="#22185a"/></linearGradient>
 		<linearGradient id="body-shade" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ffffff" stop-opacity="0.15"/><stop offset="0.22" stop-color="#ffffff" stop-opacity="0.55"/><stop offset="0.42" stop-color="#ffffff" stop-opacity="0"/><stop offset="0.72" stop-color="#000000" stop-opacity="0.05"/><stop offset="1" stop-color="#0c0830" stop-opacity="0.5"/></linearGradient>
 		<linearGradient id="fin" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff8a8f"/><stop offset="1" stop-color="#d63a52"/></linearGradient>
 		<linearGradient id="metal" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f4f6ff"/><stop offset="0.5" stop-color="#b8bfdc"/><stop offset="1" stop-color="#7a82a8"/></linearGradient>
@@ -198,7 +250,7 @@ function defs() {
 
 function background() {
 	const r = rng(29);
-	let s = `<rect width="${W}" height="${H}" fill="url(#sky)"/>
+	let s = `<rect x="${-W}" y="${-H}" width="${W * 3}" height="${H * 3}" fill="url(#sky)"/>
 		<g filter="url(#blur-xl)" opacity="0.75">
 			<ellipse cx="1100" cy="180" rx="420" ry="170" fill="#5a2fa8"/>
 			<ellipse cx="320" cy="260" rx="320" ry="140" fill="#1f4fae"/>
@@ -216,8 +268,8 @@ function background() {
 	return s;
 }
 
-function surface(st, i) {
-	const { x, y, r, pal, style } = st;
+function surface(st) {
+	const { x, y, r, pal, style } = st, i = hash(st.id) % 7;
 	const k = r / 100;
 	if (style === "bands") {
 		return [-0.55, -0.2, 0.15, 0.5].map((t, j) => `<path d="M${x - r * 1.2},${y + t * r} q${r * 0.4},${-14 * k} ${r * 0.8},0 t${r * 0.8},0 t${r * 0.8},0" fill="none" stroke="${j % 2 ? pal[0] : pal[2]}" stroke-opacity="${j % 2 ? 0.55 : 0.35}" stroke-width="${(j % 2 ? 14 : 20) * k}"/>`).join("") + `<ellipse cx="${x + r * 0.3}" cy="${y + r * 0.28}" rx="${r * 0.22}" ry="${r * 0.12}" fill="${pal[2]}" opacity="0.55" stroke="${OUT}" stroke-width="1.5"/>`;
@@ -252,7 +304,25 @@ function surface(st, i) {
 }
 
 function planetDefs() {
-	return STATIONS.map((st, i) => `<radialGradient id="pg-${i}" cx="32%" cy="28%" r="80%"><stop offset="0" stop-color="${st.pal[0]}"/><stop offset="0.45" stop-color="${st.pal[1]}"/><stop offset="1" stop-color="${st.pal[2]}"/></radialGradient>`).join("");
+	return STATIONS.map((st, i) => gradient(i, st.pal)).join("");
+}
+
+function systemSvg(sys, j) {
+	const r = rng(hash(sys.name) || 1);
+	const specks = Array.from({ length: 14 }, () => { const a = r() * Math.PI * 2, d = Math.sqrt(r()) * sys.r * 0.9; return `<circle cx="${(sys.x + Math.cos(a) * d).toFixed(1)}" cy="${(sys.y + Math.sin(a) * d).toFixed(1)}" r="${(0.8 + r() * 1.4).toFixed(2)}" fill="#fff" opacity="${(0.35 + r() * 0.5).toFixed(2)}" class="${r() > 0.5 ? "twinkle" : ""}"/>`; }).join("");
+	const label = `${sys.count} Station${sys.count === 1 ? "" : "s"}`, lw = label.length * 6.6 + 20;
+	return `<g class="system" data-system="${esc(sys.name)}" role="button" tabindex="0" aria-label="Star system ${esc(sys.name)}">
+		<radialGradient id="neb-${j}"><stop offset="0" stop-color="${sys.tint}" stop-opacity="0.42"/><stop offset="0.55" stop-color="${sys.tint}" stop-opacity="0.2"/><stop offset="1" stop-color="${sys.tint}" stop-opacity="0"/></radialGradient>
+		<ellipse cx="${sys.x - sys.r * 0.22}" cy="${sys.y + sys.r * 0.12}" rx="${sys.r * 0.7}" ry="${sys.r * 0.46}" fill="${sys.tint}" opacity="0.2" filter="url(#blur-xl)"/>
+		<circle cx="${sys.x}" cy="${sys.y}" r="${sys.r}" fill="url(#neb-${j})"/>
+		<circle cx="${sys.x}" cy="${sys.y}" r="${sys.r - 14}" fill="none" stroke="#e4dcff" stroke-opacity="0.2" stroke-width="2.4" stroke-dasharray="2 13" stroke-linecap="round"/>
+		${specks}
+		<g transform="translate(${sys.x},${(sys.y - sys.r - 22).toFixed(1)})">
+			<use href="#sparkle" x="${-sys.name.length * 6.4 - 30}" y="-17" width="18" height="18"/>
+			<text text-anchor="middle" font-weight="700" font-size="24" letter-spacing="0.5" fill="#f1ecff" stroke="${OUT}" stroke-width="5" paint-order="stroke" class="name">${esc(sys.name)}</text>
+			<g transform="translate(${-lw / 2},10)"><rect width="${lw}" height="20" rx="10" fill="#1d2257" stroke="${OUT}" stroke-width="2"/><rect width="${lw}" height="20" rx="10" fill="${sys.tint}" opacity="0.25"/><text x="${lw / 2}" y="14" text-anchor="middle" font-family="Nunito" font-weight="800" font-size="11" fill="#e4dcff">${label}</text></g>
+		</g>
+	</g>`;
 }
 
 function badge(x, y, text, color) {
@@ -274,7 +344,48 @@ function miniHoop(p, ang, color) {
 const needsYou = (rk) => rk.status.needsYou;
 function stationFlags(st) {
 	const here = ROCKETS.filter((r) => r.station === st.id && r.mode !== "landed");
-	return { active: here.length > 0, needs: here.some(needsYou), lane: here.some((r) => LANE_MODES.includes(r.mode)) };
+	return { active: here.length > 0, needs: here.some(needsYou), lane: here.some((r) => LANE_MODES.includes(r.mode) && !r.orbit), orbit: here.some((r) => r.orbit) };
+}
+
+function orbitOf(st) {
+	const rx = st.r * 1.9 + 24, ry = st.r * 0.9 + 22, t = TILT * Math.PI / 180;
+	return { rx, ry, reach: Math.hypot(rx * Math.sin(t), ry * Math.cos(t)), path: `M${st.x + rx},${st.y} A${rx},${ry} 0 1 1 ${st.x - rx},${st.y} A${rx},${ry} 0 1 1 ${st.x + rx},${st.y}` };
+}
+
+function orbitSvg(st) {
+	const o = orbitOf(st);
+	return `<g transform="rotate(${TILT} ${st.x} ${st.y})" pointer-events="none">
+		<path d="${o.path}" fill="none" stroke="#c9b6ff" stroke-opacity="0.16" stroke-width="16" filter="url(#blur-sm)"/>
+		<path d="${o.path}" fill="none" stroke="${OUT}" stroke-opacity="0.8" stroke-width="6.5" stroke-dasharray="8 10" stroke-linecap="round"/>
+		<path d="${o.path}" fill="none" stroke="#e4d6ff" stroke-opacity="0.85" stroke-width="2.6" stroke-dasharray="8 10" stroke-linecap="round" class="flow"/>
+	</g>`;
+}
+
+function planetBody(st, key) {
+	const { x, y, r } = st;
+	const ring = (half) => {
+		if (!st.ring) return "";
+		const id = `crg-${half}-${key}`;
+		return `<g transform="rotate(-16 ${x} ${y})"><clipPath id="${id}"><rect x="${x - r * 2}" y="${half === "back" ? y - r : y}" width="${r * 4}" height="${r}"/></clipPath><g clip-path="url(#${id})"><ellipse cx="${x}" cy="${y}" rx="${r * 1.55}" ry="${r * 0.28}" fill="none" stroke="${OUT}" stroke-width="${r * 0.12 + 6}"/><ellipse cx="${x}" cy="${y}" rx="${r * 1.55}" ry="${r * 0.28}" fill="none" stroke="${st.ring}" stroke-opacity="0.9" stroke-width="${r * 0.12}"/></g></g>`;
+	};
+	const moon = st.moon ? `<g><animateTransform attributeName="transform" type="rotate" from="0 ${x} ${y}" to="360 ${x} ${y}" dur="${16 + (hash(st.id) % 9)}s" repeatCount="indefinite"/><circle cx="${x + r + 30}" cy="${y}" r="${Math.max(8, r * 0.16)}" fill="${st.moon}" stroke="${OUT}" stroke-width="2.2"/></g>` : "";
+	return `<g class="body">
+		${ring("back")}
+		<circle cx="${x}" cy="${y}" r="${r + 14}" fill="${st.pal[1]}" opacity="0.16" filter="url(#blur-md)"/>
+		<circle cx="${x}" cy="${y}" r="${r}" fill="url(#pg-${key})"/>
+		<clipPath id="cpc-${key}"><circle cx="${x}" cy="${y}" r="${r}"/></clipPath>
+		<g clip-path="url(#cpc-${key})">${surface(st)}<circle cx="${x}" cy="${y}" r="${r}" fill="url(#terminator)"/></g>
+		<circle cx="${x}" cy="${y}" r="${r}" fill="none" stroke="${OUT}" stroke-width="${r > 80 ? 4.5 : 3.5}"/>
+		<path d="M${x - r * 0.72},${y - r * 0.45} A${r * 0.86},${r * 0.86} 0 0 1 ${x - r * 0.25},${y - r * 0.8}" fill="none" stroke="#fff" stroke-opacity="0.55" stroke-width="${Math.max(3, r * 0.04)}" stroke-linecap="round"/>
+		${ring("front")}${moon}
+	</g>`;
+}
+
+const gradient = (key, pal) => `<radialGradient id="pg-${key}" cx="32%" cy="28%" r="80%"><stop offset="0" stop-color="${pal[0]}"/><stop offset="0.45" stop-color="${pal[1]}"/><stop offset="1" stop-color="${pal[2]}"/></radialGradient>`;
+
+function previewSvg(st, look) {
+	const p = { ...st, ...dressed(st, look), x: 130, y: 100, r: 60 };
+	return `<defs>${gradient("pv", p.pal)}</defs><rect width="260" height="200" fill="url(#sky)"/>${[[30, 30], [220, 40], [60, 170], [236, 160], [140, 18], [18, 110]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="1.3" fill="#fff" opacity="0.7"/>`).join("")}${planetBody(p, "pv")}`;
 }
 
 function geometry(st) {
@@ -317,37 +428,24 @@ function hubWorld() {
 
 function stationSvg(st, i) {
 	const f = stationFlags(st), g = geometry(st), { x, y } = g.p, r = st.r;
-	const ring = (half) => {
-		if (!st.ring) return "";
-		const id = `crg-${half}-${i}`;
-		return `<g transform="rotate(-16 ${x} ${y})"><clipPath id="${id}"><rect x="${x - r * 2}" y="${half === "back" ? y - r : y}" width="${r * 4}" height="${r}"/></clipPath><g clip-path="url(#${id})"><ellipse cx="${x}" cy="${y}" rx="${r * 1.55}" ry="${r * 0.28}" fill="none" stroke="${OUT}" stroke-width="${r * 0.12 + 6}"/><ellipse cx="${x}" cy="${y}" rx="${r * 1.55}" ry="${r * 0.28}" fill="none" stroke="${st.ring}" stroke-opacity="0.9" stroke-width="${r * 0.12}"/></g></g>`;
-	};
-	const moon = st.moon ? `<g><animateTransform attributeName="transform" type="rotate" from="0 ${x} ${y}" to="360 ${x} ${y}" dur="${16 + i}s" repeatCount="indefinite"/><circle cx="${x + r + 30}" cy="${y}" r="${Math.max(8, r * 0.16)}" fill="${st.moon}" stroke="${OUT}" stroke-width="2.2"/></g>` : "";
 	const active = ROCKETS.filter((rk) => rk.station === st.id && rk.mode !== "landed").length;
 	const building = !st.commissioned && !st.sim;
 	const pill = building ? "under construction" : `${st.landed} landed${active ? ` · ${active} active` : ""}`, pw = pill.length * 6.6 + 20;
 	const k = f.active ? 1 : 0.84;
-	const lx0 = x - g.ux * (r * k + 22), ly0 = y - g.uy * (r * k + 22);
+	const out = st.out ?? { x: -g.ux, y: -g.uy };
+	const lx0 = x + out.x * (r * k + 22), ly0 = y + out.y * (r * k + 22);
 	let lx = lx0;
-	let anchor = -g.ux > 0.62 ? "start" : -g.ux < -0.62 ? "end" : "middle";
-	if ((anchor === "start" && lx + st.id.length * 11 > W - 20) || (anchor === "end" && lx - st.id.length * 11 < 20)) anchor = "fallback";
-	const ly = anchor === "fallback" ? y + r * k + 36 : anchor === "middle" ? (g.uy > 0 ? ly0 - 14 : ly0 + 18) : ly0 + 6;
+	let anchor = out.x > 0.62 ? "start" : out.x < -0.62 ? "end" : "middle";
+	if ((anchor === "start" && lx + st.id.length * 11 > WORLD[0] + WORLD[2] - 20) || (anchor === "end" && lx - st.id.length * 11 < WORLD[0] + 20)) anchor = "fallback";
+	const ly = f.orbit ? y + orbitOf(st).reach + 70 : anchor === "fallback" ? y + r * k + 36 : anchor === "middle" ? (out.y < 0 ? ly0 - 14 : ly0 + 18) : ly0 + 6;
+	if (f.orbit) anchor = "fallback";
 	if (anchor === "fallback") { anchor = "middle"; lx = x; }
 	const lane = f.lane ? laneSvg(g) : "";
 	return `<g class="station ${f.active ? "active" : "idle"} ${f.needs ? "needs" : ""}" data-station="${esc(st.id)}" tabindex="0" role="button" aria-label="Station ${esc(st.id)}">
-		${lane}
+		${lane}${f.orbit ? orbitSvg(st) : ""}
 		<g transform="translate(${x},${y}) scale(${k}) translate(${-x},${-y})">
 			${f.needs ? `<circle cx="${x}" cy="${y}" r="${r + 26}" fill="none" stroke="#ffc54d" stroke-width="5" class="halo"/><circle cx="${x}" cy="${y}" r="${r + 40}" fill="#ffc54d" opacity="0.12" filter="url(#blur-md)"/>` : ""}
-			<g class="body">
-				${ring("back")}
-				<circle cx="${x}" cy="${y}" r="${r + 14}" fill="${st.pal[1]}" opacity="0.16" filter="url(#blur-md)"/>
-				<circle cx="${x}" cy="${y}" r="${r}" fill="url(#pg-${i})"/>
-				<clipPath id="cpc-${i}"><circle cx="${x}" cy="${y}" r="${r}"/></clipPath>
-				<g clip-path="url(#cpc-${i})">${surface(st, i)}<circle cx="${x}" cy="${y}" r="${r}" fill="url(#terminator)"/></g>
-				<circle cx="${x}" cy="${y}" r="${r}" fill="none" stroke="${OUT}" stroke-width="${r > 80 ? 4.5 : 3.5}"/>
-				<path d="M${x - r * 0.72},${y - r * 0.45} A${r * 0.86},${r * 0.86} 0 0 1 ${x - r * 0.25},${y - r * 0.8}" fill="none" stroke="#fff" stroke-opacity="0.55" stroke-width="${Math.max(3, r * 0.04)}" stroke-linecap="round"/>
-				${ring("front")}${moon}
-			</g>
+			${planetBody(st, i)}
 			${building ? construction(st, g) : ""}
 		</g>
 		<text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="${anchor}" font-weight="700" font-size="${r > 80 ? 21 : 18}" fill="#f2f0ff" stroke="${OUT}" stroke-width="5" paint-order="stroke" class="name">${esc(st.id)}</text>
@@ -393,10 +491,13 @@ function pipColors(rk) {
 	return STAGES.map(([, , key]) => color[rk.status.pips[key]]);
 }
 
+const pipsSvg = (rk) => `<rect x="-26" y="-7" width="52" height="14" rx="7" fill="#11143a" stroke="${OUT}" stroke-width="1.6"/>${pipColors(rk).map((c, j) => `<circle cx="${-16.5 + j * 11}" cy="0" r="3.6" fill="${c}"/>`).join("")}`;
+
 function rocketSvg(rk, n, pads) {
 	const st = byId(rk.station), g = geometry(st);
 	const tone = needsYou(rk) ? "needs" : rk.mode === "landed" ? "landed" : "active";
-	const wrap = (inner, at, pips) => `<g class="rocket ${tone}" data-rocket="${esc(rk.id)}" data-station="${esc(rk.station)}" tabindex="0" role="button" aria-label="${esc(rk.id)}">${inner}${pips ? `<g transform="translate(${at.x.toFixed(1)},${(at.y + 42).toFixed(1)})" pointer-events="none"><rect x="-26" y="-7" width="52" height="14" rx="7" fill="#11143a" stroke="${OUT}" stroke-width="1.6"/>${pipColors(rk).map((c, j) => `<circle cx="${-16.5 + j * 11}" cy="0" r="3.6" fill="${c}"/>`).join("")}</g>` : ""}</g>`;
+	const open = `<g class="rocket ${tone}" data-rocket="${esc(rk.id)}" data-station="${esc(rk.station)}" tabindex="0" role="button" aria-label="${esc(rk.id)}">`;
+	const wrap = (inner, at, pips) => `${open}${inner}${pips ? `<g transform="translate(${at.x.toFixed(1)},${(at.y + 42).toFixed(1)})" pointer-events="none">${pipsSvg(rk)}</g>` : ""}</g>`;
 	const ship = (at, ang, size, opts = {}) => { const w = size, h = size * 1.94; return `<g class="${opts.cls || ""}"><g transform="translate(${at.x.toFixed(1)},${at.y.toFixed(1)}) rotate(${ang.toFixed(1)})">${opts.flame === false ? "" : `<use href="#flame" x="${-w * 0.22}" y="${h * 0.42}" width="${w * 0.44}" height="${h * 0.4}"/>`}<use href="#rocket" x="${-w / 2}" y="${-h / 2}" width="${w}" height="${h}" style="color:${rk.color}"/>${opts.extra || ""}<rect x="${-w * 0.8}" y="${-h * 0.6}" width="${w * 1.6}" height="${h * 1.2}" fill="transparent"/></g></g>`; };
 	const pulse = (at) => `<circle cx="${at.x}" cy="${at.y}" r="14" fill="#ffc54d" class="pulse" pointer-events="none"/>`;
 	if (rk.mode === "pad") {
@@ -409,9 +510,26 @@ function rocketSvg(rk, n, pads) {
 		const a = (-118 + k * 32) * Math.PI / 180, at = { x: g.p.x + Math.cos(a) * (st.r + 18), y: g.p.y + Math.sin(a) * (st.r + 18) };
 		return wrap(`${ship(at, a * 180 / Math.PI + 90, 28, { flame: false })}<use href="#flag" x="${(at.x + 10).toFixed(1)}" y="${(at.y - 44).toFixed(1)}" width="28" height="44" style="color:${rk.color}" pointer-events="none"/>`, at, false);
 	}
+	const lights = `<g class="blink"><circle cx="-13" cy="-6" r="4.6" fill="#ff5c8a" stroke="${OUT}" stroke-width="1.5"/><circle cx="13" cy="-6" r="4.6" fill="#ff5c8a" stroke="${OUT}" stroke-width="1.5"/></g>`;
+	if (rk.orbit) {
+		const mates = ROCKETS.filter((x) => x.station === rk.station && x.orbit), k = mates.indexOf(rk), o = orbitOf(st);
+		const origin = { x: 0, y: 0 }, waiting = rk.mode === "hold" || rk.mode === "beacon";
+		const craft = (waiting ? pulse(origin) : "") + ship(origin, rk.mode === "refused" ? -90 : 90, 34, { flame: !waiting && rk.mode !== "safe", cls: rk.mode === "refused" ? "bob" : "", extra: rk.mode === "safe" ? lights : "" });
+		const tag = `<g transform="rotate(${-TILT}) translate(0,40)" pointer-events="none">${pipsSvg(rk)}</g>`;
+		let inner;
+		if (still()) {
+			const a = (k / mates.length) * 2 * Math.PI + Math.PI / 2, px = st.x + o.rx * Math.cos(a), py = st.y + o.ry * Math.sin(a);
+			const heading = Math.atan2(o.ry * Math.cos(a), -o.rx * Math.sin(a)) * 180 / Math.PI;
+			inner = `<g transform="translate(${px.toFixed(1)},${py.toFixed(1)}) rotate(${heading.toFixed(1)})">${craft}</g><g transform="translate(${px.toFixed(1)},${py.toFixed(1)})">${tag}</g>`;
+		} else {
+			const motion = (turn) => `<animateMotion dur="${ORBIT_SECONDS}s" begin="${(-(k / mates.length) * ORBIT_SECONDS).toFixed(2)}s" repeatCount="indefinite" path="${o.path}"${turn ? ` rotate="auto"` : ""}/>`;
+			inner = `<g>${craft}${motion(true)}</g><g>${tag}${motion(false)}</g>`;
+		}
+		return `${open}<g transform="rotate(${TILT} ${st.x} ${st.y})">${inner}</g></g>`;
+	}
 	const at = lerpPt(g.S, g.E, rk.f);
 	if (rk.mode === "refused") return wrap(ship(at, g.ang - 90, 40, { cls: "bob" }), at, true);
-	if (rk.mode === "safe") return wrap(ship(at, g.ang + 90 + 70, 40, { flame: false, extra: `<g class="blink"><circle cx="-13" cy="-6" r="4.6" fill="#ff5c8a" stroke="${OUT}" stroke-width="1.5"/><circle cx="13" cy="-6" r="4.6" fill="#ff5c8a" stroke="${OUT}" stroke-width="1.5"/></g>` }), at, true);
+	if (rk.mode === "safe") return wrap(ship(at, g.ang + 90 + 70, 40, { flame: false, extra: lights }), at, true);
 	if (rk.mode === "hold") return wrap(pulse(at) + ship(at, g.ang + 90, 36, { flame: false }), at, true);
 	return wrap((rk.mode === "beacon" ? pulse(at) : "") + ship(at, g.ang + 90, rk.mode === "flight" ? 40 : 36, { cls: n % 2 ? "bob" : "bob-slow" }), at, true);
 }
@@ -431,10 +549,13 @@ function detailFor(st) {
 			out += `<g transform="translate(${lx.toFixed(1)},${ly.toFixed(1)})"><rect x="-38" y="-11" width="76" height="22" rx="7" fill="#1d2257" stroke="${OUT}" stroke-width="2"/><text y="5" text-anchor="middle" font-weight="600" font-size="12" fill="#eef2ff">${name}</text></g>`;
 		});
 	}
-	here.forEach((rk) => {
-		if ((!needsYou(rk) && rk.mode !== "refused") || rk.mode === "pad") return;
-		const base = lerpPt(g.S, g.E, rk.f), at = { x: base.x - g.uy * 130, y: base.y + g.ux * 130 + 40 };
-		const text = rk.mode === "refused" ? "refused · back to Crew" : rk.mode === "safe" ? "SAFE MODE" : rk.mode === "beacon" ? "your Go" : "your call";
+	const flagged = here.filter((rk) => (needsYou(rk) || rk.mode === "refused") && rk.mode !== "pad");
+	const aloft = flagged.filter((rk) => rk.orbit);
+	flagged.forEach((rk) => {
+		const base = lerpPt(g.S, g.E, rk.f);
+		const at = rk.orbit ? { x: g.p.x + (aloft.indexOf(rk) - (aloft.length - 1) / 2) * 190, y: g.p.y - orbitOf(st).reach + 20 } : { x: base.x - g.uy * 130, y: base.y + g.ux * 130 + 40 };
+		const said = rk.mode === "refused" ? "refused · back to Crew" : rk.mode === "safe" ? "SAFE MODE" : rk.mode === "beacon" ? "your Go" : "your call";
+		const text = rk.orbit ? `${rk.id} · ${said}` : said;
 		out += badge(at.x, at.y - 84, text, rk.mode === "safe" ? "#ff5c8a" : rk.mode === "refused" ? "var(--stop)" : "var(--hold)");
 	});
 	return out;
@@ -443,13 +564,17 @@ function detailFor(st) {
 function render() {
 	const scene = $("#sky-scene");
 	const hub = hubWorld();
-	scene.innerHTML = `<button class="zoomout" id="zoomout" hidden>← All Stations</button><svg viewBox="${view.box.join(" ")}" role="img" aria-label="Mission Control and its Stations">${defs()}<defs>${planetDefs()}</defs>${background()}<rect id="bg-hit" width="${W}" height="${H}" fill="transparent"/>${hub.svg}<g id="stations">${STATIONS.map(stationSvg).join("")}</g><g id="detail"></g><g id="rockets">${ROCKETS.map((rk, n) => rocketSvg(rk, n, hub.pads)).join("")}</g></svg>`;
+	scene.innerHTML = `<button class="zoomout" id="zoomout" hidden>← All Stations</button><div class="zoomctl"><button data-zoom="in" aria-label="Zoom in" title="Zoom in (+)">+</button><button data-zoom="out" aria-label="Zoom out" title="Zoom out (-)">−</button><button data-zoom="reset" title="Reset view (0)">Reset view</button></div><svg viewBox="${view.box.join(" ")}" role="img" aria-label="Mission Control and its Stations">${defs()}<defs>${planetDefs()}</defs><g transform="translate(${WORLD[0]},${WORLD[1]}) scale(${WORLD[2] / W})">${background()}</g><rect id="bg-hit" x="${WORLD[0]}" y="${WORLD[1]}" width="${WORLD[2]}" height="${WORLD[3]}" fill="transparent"/><g id="systems">${SYSTEMS.map(systemSvg).join("")}</g>${hub.svg}<g id="stations">${STATIONS.map(stationSvg).join("")}</g><g id="detail"></g><g id="rockets">${ROCKETS.map((rk, n) => rocketSvg(rk, n, hub.pads)).join("")}</g></svg>`;
 	const svg = scene.querySelector("svg");
 	const press = (el, go) => {
 		el.addEventListener("click", go);
 		el.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(e); } });
 	};
-	svg.querySelectorAll(".station").forEach((el) => press(el, () => focusStation(el.dataset.station)));
+	svg.querySelectorAll(".station").forEach((el) => {
+		press(el, () => focusStation(el.dataset.station));
+		el.addEventListener("dblclick", (e) => { e.stopPropagation(); focusStation(el.dataset.station, false); });
+	});
+	svg.querySelectorAll(".system").forEach((el) => press(el, () => focusSystem(el.dataset.system)));
 	svg.querySelectorAll(".rocket").forEach((el) => press(el, (e) => { e.stopPropagation(); focusStation(el.dataset.station, false); pickRocket(el.dataset.rocket); }));
 	press(svg.querySelector(".earth"), () => { if (view.focus) zoomOut(); showPanel({ kind: "earth" }); });
 	svg.querySelector("#bg-hit").addEventListener("click", () => { if (view.focus) unfocus(); });
@@ -459,7 +584,7 @@ function render() {
 		const id = view.focus;
 		view.focus = null;
 		if (byId(id)) focusStation(id, false, true);
-		else view.box = [0, 0, W, H];
+		else view.box = WORLD.slice();
 	}
 }
 
@@ -482,7 +607,7 @@ function applyFilter() {
 let boxFrame = 0;
 function animateBox(target, instant) {
 	cancelAnimationFrame(boxFrame);
-	const svg = $("#sky-scene svg"), from = view.box.slice(), start = performance.now(), ms = instant || matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 700;
+	const svg = $("#sky-scene svg"), from = view.box.slice(), start = performance.now(), ms = instant || still() ? 0 : 700;
 	const step = (now) => {
 		const t = ms ? Math.min(1, (now - start) / ms) : 1, e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 		view.box = from.map((v, j) => v + (target[j] - v) * e);
@@ -495,18 +620,96 @@ function animateBox(target, instant) {
 function focusStation(id, showCard = true, instant = false) {
 	const st = byId(id), g = geometry(st);
 	view.focus = id;
-	const pts = [g.S, { x: g.p.x - st.r * 1.7, y: g.p.y - st.r - 60 }, { x: g.p.x + st.r * 1.7, y: g.p.y + st.r + 80 }];
-	STAGES.forEach(([, t]) => { const q = lerpPt(g.S, g.E, t); pts.push({ x: q.x - g.uy * 110, y: q.y + g.ux * 110 }, { x: q.x + g.uy * 70, y: q.y - g.ux * 70 }); });
-	let x0 = Math.min(...pts.map((p) => p.x)) - 60, y0 = Math.min(...pts.map((p) => p.y)) - 80;
-	const x1 = Math.max(...pts.map((p) => p.x)) + 60, y1 = Math.max(...pts.map((p) => p.y)) + 50;
-	let w = x1 - x0, h = y1 - y0;
-	if (w / h > W / H) { const nh = w * H / W; y0 -= (nh - h) / 2; h = nh; } else { const nw = h * W / H; x0 -= (nw - w) / 2; w = nw; }
+	const pts = [{ x: g.p.x - st.r * 1.7, y: g.p.y - st.r - 60 }, { x: g.p.x + st.r * 1.7, y: g.p.y + st.r + 80 }];
+	if (stationFlags(st).orbit) {
+		const o = orbitOf(st);
+		pts.push({ x: g.p.x - o.rx - 40, y: g.p.y - o.reach - 110 }, { x: g.p.x + o.rx + 40, y: g.p.y + o.reach + 60 });
+	} else {
+		pts.push(g.S);
+		STAGES.forEach(([, t]) => { const q = lerpPt(g.S, g.E, t); pts.push({ x: q.x - g.uy * 110, y: q.y + g.ux * 110 }, { x: q.x + g.uy * 70, y: q.y - g.ux * 70 }); });
+	}
+	const box = fitBox(Math.min(...pts.map((p) => p.x)) - 60, Math.min(...pts.map((p) => p.y)) - 80, Math.max(...pts.map((p) => p.x)) + 60, Math.max(...pts.map((p) => p.y)) + 50);
 	$("#detail").innerHTML = detailFor(st);
 	$("#zoomout").hidden = false;
 	$("#sky-scene svg").classList.add("zoomed");
 	applyFilter();
-	animateBox([x0, y0, w, h], instant);
+	animateBox(box, instant);
 	if (showCard) showPanel({ kind: "station", id });
+}
+
+function focusSystem(name) {
+	const sys = SYSTEMS.find((s) => s.name === name);
+	if (view.focus) zoomOut();
+	animateBox(fitBox(sys.x - sys.r - 40, sys.y - sys.r - 80, sys.x + sys.r + 40, sys.y + sys.r + 40));
+}
+
+const clampWidth = (w) => Math.min(WORLD[2], Math.max(WORLD[2] / 12, w));
+
+function inWorld([x, y, w]) {
+	const cw = clampWidth(w), ch = cw * H / W;
+	return [Math.min(Math.max(x, WORLD[0] - cw / 2), WORLD[0] + WORLD[2] - cw / 2), Math.min(Math.max(y, WORLD[1] - ch / 2), WORLD[1] + WORLD[3] - ch / 2), cw, ch];
+}
+
+function setBox(box) {
+	cancelAnimationFrame(boxFrame);
+	view.box = inWorld(box);
+	$("#sky-scene svg")?.setAttribute("viewBox", view.box.map((v) => v.toFixed(1)).join(" "));
+}
+
+function zoomed(k, at = { x: view.box[0] + view.box[2] / 2, y: view.box[1] + view.box[3] / 2 }) {
+	const [x, y, w, h] = view.box, s = clampWidth(w * k) / w;
+	return [at.x - (at.x - x) * s, at.y - (at.y - y) * s, w * s, h * s];
+}
+
+function toWorld(e) {
+	const rect = $("#sky-scene svg").getBoundingClientRect(), [x, y, w, h] = view.box;
+	return { x: x + ((e.clientX - rect.left) / rect.width) * w, y: y + ((e.clientY - rect.top) / rect.height) * h };
+}
+
+function zoomControl(kind) {
+	if (kind === "reset") return zoomOut();
+	animateBox(inWorld(zoomed(kind === "in" ? 0.6 : 1 / 0.6)));
+}
+
+function wirePanZoom(scene) {
+	let drag = null, dragged = false;
+	scene.addEventListener("wheel", (e) => {
+		if (!scene.querySelector("svg")) return;
+		e.preventDefault();
+		setBox(zoomed(Math.exp(e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)), toWorld(e)));
+	}, { passive: false });
+	scene.addEventListener("pointerdown", (e) => {
+		dragged = false;
+		if (e.button === 0 && !e.target.closest("button")) drag = { id: e.pointerId, x: e.clientX, y: e.clientY, box: view.box.slice() };
+	});
+	scene.addEventListener("pointermove", (e) => {
+		if (!drag || e.pointerId !== drag.id) return;
+		const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+		if (!dragged && Math.hypot(dx, dy) < 5) return;
+		if (!dragged) {
+			dragged = true;
+			scene.setPointerCapture(e.pointerId);
+			scene.classList.add("panning");
+		}
+		const k = drag.box[2] / scene.querySelector("svg").getBoundingClientRect().width;
+		setBox([drag.box[0] - dx * k, drag.box[1] - dy * k, drag.box[2], drag.box[3]]);
+	});
+	const end = () => { drag = null; scene.classList.remove("panning"); };
+	scene.addEventListener("pointerup", end);
+	scene.addEventListener("pointercancel", end);
+	scene.addEventListener("click", (e) => {
+		if (dragged) {
+			dragged = false;
+			e.stopPropagation();
+			return;
+		}
+		const control = e.target.closest("[data-zoom]");
+		if (control) zoomControl(control.dataset.zoom);
+	}, true);
+	scene.addEventListener("dblclick", (e) => {
+		if (e.target.closest(".station, .rocket, .earth, button")) return;
+		animateBox(inWorld(zoomed(0.5, toWorld(e))));
+	});
 }
 
 function zoomOut() {
@@ -515,7 +718,7 @@ function zoomOut() {
 	$("#zoomout").hidden = true;
 	$("#sky-scene svg").classList.remove("zoomed");
 	applyFilter();
-	animateBox([0, 0, W, H]);
+	animateBox(WORLD.slice());
 }
 
 function unfocus() {
@@ -525,7 +728,7 @@ function unfocus() {
 
 const cardEl = () => $("#sky-card");
 const statusOf = (id) => data.statuses.find((s) => s.missionId === id);
-const colorOf = (id) => ROCKET_COLORS[hash(id) % ROCKET_COLORS.length];
+const colorOf = (id) => data.prefs.rockets[id] ?? data.prefs.rocketColors[hash(id) % data.prefs.rocketColors.length];
 const toneOf = (s) => rocketOf(s).tone;
 const labelOf = (s) => (modeOf(s) === "refused" ? `Turned back at ${STAGES.find(([, , key]) => s.pips[key] === "refused")[0]}` : STAGE_LABEL[s.stage]);
 
@@ -561,7 +764,7 @@ function overview() {
 		${active.length ? `<div class="kicker">Needs you</div>${list(waiting.map(shipButton), "Nothing needs you right now.")}` : `<p>No mission is in flight. ${plural(landed, "mission")} landed across ${plural(STATIONS.length, "Station")}.</p>`}
 		${capcomSection()}
 		<div class="section-head"><span class="kicker">Stations</span><button class="mini-btn" data-attach>+ Attach a Station</button></div>${list(STATIONS.map(stationButton), "The Station Catalog is empty.")}
-		<p class="hint">Tap a planet to fly in, or Mission Control to see what's at home. Pips under each rocket: Reproduce · Fix · Review · Your Go.</p>`;
+		<p class="hint">Tap a planet to fly in, or Mission Control to see what's at home. Scroll or pinch to zoom, drag to pan, and press 0 to see everything again. Pips under each rocket: Reproduce · Fix · Review · Your Go.</p>`;
 }
 
 const docked = (launch) => Boolean(launch.missionId) && data.statuses.some((s) => s.missionId === launch.missionId);
@@ -670,6 +873,20 @@ function commissioning(st) {
 		<div class="acts"><button class="mini-btn" data-recheck="${esc(st.id)}"${c.running ? " disabled" : ""}>${c.list ? "Recheck" : "Run the checks"}</button>${st.commissioned ? "" : `<button class="mini-btn go" data-commission="${esc(st.id)}"${c.running ? " disabled" : ""}>Commission</button>`}</div>`;
 }
 
+function designSection(st) {
+	const look = view.looks[st.id]?.look ?? lookOf(st), d = view.looks[st.id];
+	return `<div class="section-head"><span class="kicker">Planet design</span><span class="mini" style="background:${st.skyport ? "var(--go)" : "var(--muted)"}">${st.skyport ? "chosen" : "from its name"}</span></div>
+		<form id="design-form" class="new-form design">
+			<svg class="preview" id="design-preview" viewBox="0 0 260 200" role="img" aria-label="Preview of ${esc(st.id)}">${previewSvg(st, look)}</svg>
+			<label>Surface<select name="surface">${STYLES.map((s) => `<option value="${s}"${s === look.style ? " selected" : ""}>${s}</option>`).join("")}</select></label>
+			<fieldset class="swatches"><legend>Palette</legend>${DESIGNS.map((dz, j) => `<label class="swatch" title="Palette ${j + 1}"><input type="radio" name="palette" value="${j}"${j === look.palette ? " checked" : ""} aria-label="Palette ${j + 1}"><span style="background:radial-gradient(circle at 32% 28%, ${dz.pal[0]}, ${dz.pal[1]} 45%, ${dz.pal[2]})"></span></label>`).join("")}</fieldset>
+			<span class="acts"><label class="check"><input type="checkbox" name="ring"${look.ring ? " checked" : ""}> Ring</label><label class="check"><input type="checkbox" name="moon"${look.moon ? " checked" : ""}> Moon</label></span>
+			<p class="hint">Saved as <code>"skyport"</code> in this entry's json block.</p>
+			<p class="problem" id="design-error">${esc(d?.error ?? "")}</p>
+			<div class="acts"><button class="mini-btn go" id="design-save"${d ? "" : " disabled"}>Save design</button>${d ? `<button type="button" class="mini-btn" id="design-undo">Back to saved</button>` : ""}</div>
+		</form>`;
+}
+
 function stationPanel(id) {
 	const st = byId(id);
 	if (!st) return overview();
@@ -682,6 +899,7 @@ function stationPanel(id) {
 		<p>${esc(st.description)}</p>
 		${st.problem ? `<p class="problem">The runner can't read this entry: ${esc(st.problem)}</p>` : ""}
 		<button class="mini-btn" data-edit="stations/${esc(st.id)}.md" data-label="${esc(st.id)}" data-kind="Station Catalog entry" data-station="${esc(st.id)}">Edit Catalog entry</button>
+		${st.sim ? "" : designSection(st)}
 		${commissioning(st)}
 		<div class="runner">${plural(st.landed, "mission")} landed · ${flying.length} active</div>
 		<div class="kicker">Missions</div>${list(flying.map(shipButton), "Nothing heading here right now.")}
@@ -713,6 +931,8 @@ function rocketPanel(id) {
 	return `<div class="kicker">Bound for ${esc(s.station)}</div><h2 style="color:${color}">${esc(id)}</h2>
 		<span class="tag" style="background:${TONE[tone]}">${esc(labelOf(s))}</span>
 		${pips}
+		<div class="kicker">Rocket colour</div>
+		<div class="swatches">${data.prefs.rocketColors.map((c) => `<button class="swatch-btn" data-color="${c}" aria-pressed="${c === color}" aria-label="Rocket colour ${c}" style="background:${c}"></button>`).join("")}</div>
 		<div class="runner">${esc(s.detail)}</div>
 		${facts.length ? `<p class="hint">${esc(facts.join(" · "))}</p>` : ""}
 		<div class="stats three">${budgets.map(([l, v]) => `<div class="stat"><b>${v}</b><span>${l}</span></div>`).join("")}</div>
@@ -766,6 +986,66 @@ function renderCard() {
 	});
 	card.querySelector("[data-recheck]")?.addEventListener("click", (e) => recheck(e.currentTarget.dataset.recheck));
 	card.querySelector("[data-commission]")?.addEventListener("click", (e) => commission(e.currentTarget.dataset.commission));
+	card.querySelectorAll("[data-color]").forEach((b) => b.addEventListener("click", () => pickColor(view.panel.id, b.dataset.color)));
+	const design = card.querySelector("#design-form");
+	if (design) wireDesign(card, design, view.panel.id);
+}
+
+async function pickColor(id, color) {
+	const out = await setRocketColor(id, color);
+	if (!out.ok) {
+		view.note = { text: out.error, tone: "stop" };
+		return renderCard();
+	}
+	data.prefs.rockets[id] = color;
+	build();
+	render();
+	if (!busy()) renderCard();
+}
+
+function withLook(content, look) {
+	const block = /```json\n([\s\S]*?)\n```/.exec(content);
+	if (!block) throw new Error("this entry has no json block to keep its design in");
+	const parsed = JSON.parse(block[1]);
+	const value = `{ ${Object.entries(look).map(([k, v]) => `${JSON.stringify(k)}: ${JSON.stringify(v)}`).join(", ")} }`;
+	const body = "skyport" in parsed
+		? block[1].replace(/"skyport"\s*:\s*\{[^{}]*\}/, () => `"skyport": ${value}`)
+		: block[1].replace(/\s*\}\s*$/, () => `${Object.keys(parsed).length ? "," : ""}\n  "skyport": ${value}\n}`);
+	if (JSON.stringify(JSON.parse(body).skyport) !== JSON.stringify(look)) throw new Error("couldn't place the design in this entry's json block; use Edit Catalog entry");
+	return `${content.slice(0, block.index)}\`\`\`json\n${body}\n\`\`\`${content.slice(block.index + block[0].length)}`;
+}
+
+function wireDesign(card, form, id) {
+	const st = byId(id), path = `stations/${id}.md`;
+	form.addEventListener("input", () => {
+		const draft = (view.looks[id] ??= { base: readFile(path) });
+		draft.look = { style: form.surface.value, palette: Number(form.palette.value), ring: form.ring.checked, moon: form.moon.checked };
+		card.querySelector("#design-preview").innerHTML = previewSvg(st, draft.look);
+		card.querySelector("#design-save").disabled = false;
+	});
+	card.querySelector("#design-undo")?.addEventListener("click", () => { delete view.looks[id]; renderCard(); });
+	form.addEventListener("submit", async (e) => {
+		e.preventDefault();
+		const draft = view.looks[id];
+		if (!draft?.look) return;
+		const fail = (error) => { draft.error = error; if (showingStation(id)) renderCard(); };
+		const base = await draft.base;
+		if (!base.ok) return fail(base.error);
+		let next;
+		try {
+			next = withLook(base.content, draft.look);
+		} catch (error) {
+			return fail(`Couldn't save the design: ${error.message}`);
+		}
+		const out = await saveFile(path, next, base.hash);
+		if (!out.ok) {
+			if (out.conflict) draft.base = readFile(path);
+			return fail(out.conflict ? `${CONFLICT}. Nothing was written. It has been read again, so Save design applies your design to what is on disk now.` : out.error);
+		}
+		delete view.looks[id];
+		view.note = { text: `Saved the planet design to ${path}.`, tone: "go" };
+		await load(["stations"]);
+	});
 }
 
 function wireAttach(card) {
@@ -968,6 +1248,7 @@ async function load(parts) {
 		if (parts.includes("stations")) data.stations = await get("/api/stations");
 		if (parts.includes("home")) data.home = await get("/api/home");
 		if (parts.includes("launches")) data.launches = await get("/api/launches");
+		if (parts.includes("prefs")) data.prefs = await get("/api/prefs");
 	} catch (error) {
 		if (!busy()) cardEl().innerHTML = `<div class="kicker">Skyport</div><h2>Couldn't load the factory's state</h2><p class="problem">${esc(error.message)}</p><p class="hint">The scene keeps the last state it loaded and retries on the next change.</p>`;
 		return;
@@ -981,6 +1262,14 @@ async function load(parts) {
 document.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
 document.querySelectorAll("#skyport [data-filter]").forEach((b) => b.addEventListener("click", () => { view.filter = b.dataset.filter; applyFilter(); }));
 window.addEventListener("keydown", (e) => { if (e.key === "Escape" && view.focus && !busy() && !$("#skyport").hidden) unfocus(); });
+window.addEventListener("keydown", (e) => {
+	if ($("#skyport").hidden || e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.("input, textarea, select, [contenteditable]")) return;
+	const kind = { "+": "in", "=": "in", "-": "out", _: "out", 0: "reset" }[e.key];
+	if (!kind) return;
+	e.preventDefault();
+	zoomControl(kind);
+});
+wirePanZoom($("#sky-scene"));
 window.addEventListener("beforeunload", (e) => { if (editDirty()) e.preventDefault(); });
 
 const events = new EventSource("/api/events");
@@ -995,4 +1284,4 @@ events.addEventListener("status", () => queue(["status"]));
 events.addEventListener("change", () => queue(["stations", "home"]));
 
 showTab(location.hash.length > 1 ? "docs" : "skyport");
-load(["status", "stations", "home", "launches"]);
+load(["status", "stations", "home", "launches", "prefs"]);
