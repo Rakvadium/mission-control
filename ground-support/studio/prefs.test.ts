@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -25,4 +25,14 @@ test("a rocket colour is refused for an unsafe mission id or a colour outside th
     assert.throws(() => setRocketColor(file, { missionId: "fix-nav-404", color }), ItemError, String(color));
   }
   assert.deepEqual(readPrefs(file), { rockets: {} });
+});
+
+test("an unreadable preferences file reads as no preferences, and the next colour replaces it", () => {
+  const file = join(mkdtempSync(join(tmpdir(), "prefs-")), "skyport-prefs.json");
+  for (const text of ["{\"rockets\":", "[]", "{\"rockets\":[1]}"]) {
+    writeFileSync(file, text);
+    assert.deepEqual(readPrefs(file), { rockets: {} }, text);
+  }
+  setRocketColor(file, { missionId: "fix-nav-404", color: ROCKET_COLORS[1] });
+  assert.deepEqual(readPrefs(file), { rockets: { "fix-nav-404": ROCKET_COLORS[1] } });
 });

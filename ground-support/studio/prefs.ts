@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { ItemError } from "./items.ts";
 import { MISSION_ID } from "./skyport.ts";
 
@@ -7,8 +7,13 @@ export const ROCKET_COLORS: readonly string[] = ["#ffd25e", "#ffb37a", "#7fd6ff"
 export type Prefs = { readonly rockets: Readonly<Record<string, string>> };
 
 export function readPrefs(file: string): Prefs {
-  const raw = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Partial<Prefs>) : {};
-  return { rockets: raw.rockets ?? {} };
+  if (!existsSync(file)) return { rockets: {} };
+  try {
+    const raw = JSON.parse(readFileSync(file, "utf8")) as unknown;
+    const rockets = typeof raw === "object" && raw !== null ? (raw as { rockets?: unknown }).rockets : undefined;
+    if (typeof rockets === "object" && rockets !== null && !Array.isArray(rockets)) return { rockets: rockets as Record<string, string> };
+  } catch {}
+  return { rockets: {} };
 }
 
 export function setRocketColor(file: string, input: Record<string, unknown>): { missionId: string; color: string } {
@@ -17,6 +22,7 @@ export function setRocketColor(file: string, input: Record<string, unknown>): { 
   const color = String(input.color ?? "");
   if (!ROCKET_COLORS.includes(color)) throw new ItemError(`${color || "(none)"} isn't one of the Skyport's rocket colours`);
   const prefs = readPrefs(file);
-  writeFileSync(file, `${JSON.stringify({ ...prefs, rockets: { ...prefs.rockets, [missionId]: color } }, null, 2)}\n`);
+  writeFileSync(`${file}.tmp`, `${JSON.stringify({ ...prefs, rockets: { ...prefs.rockets, [missionId]: color } }, null, 2)}\n`);
+  renameSync(`${file}.tmp`, file);
   return { missionId, color };
 }
