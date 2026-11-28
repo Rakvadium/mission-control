@@ -28,6 +28,9 @@ test("the server serves every script and stylesheet the page and its modules loa
       [await put(JSON.stringify({ missionId: "m-1", color: "#ffd25e" }), "text/plain"), "expected json"],
       [await put(JSON.stringify({ missionId: "../m-1", color: "#ffd25e" })), "a mission id is lowercase letters, digits and hyphens, at most 40"],
       [await put(JSON.stringify({ missionId: "m-1", color: "#000000" })), "#000000 isn't one of the Skyport's rocket colours"],
+      [await put("null"), "expected an object with missionId and color"],
+      [await put("[]"), "expected an object with missionId and color"],
+      [await put(JSON.stringify({ missionId: 7, color: "#ffd25e" })), "a mission id is lowercase letters, digits and hyphens, at most 40"],
     ] as const) assert.deepEqual([res.status, await res.json()], [400, { error }]);
     const prefs = (await (await fetch(`${base}/api/prefs`)).json()) as { rocketColors: string[]; rockets: Record<string, string> };
     assert.equal(prefs.rocketColors.length, 12);

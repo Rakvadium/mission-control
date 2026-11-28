@@ -11,16 +11,18 @@ export function readPrefs(file: string): Prefs {
   try {
     const raw = JSON.parse(readFileSync(file, "utf8")) as unknown;
     const rockets = typeof raw === "object" && raw !== null ? (raw as { rockets?: unknown }).rockets : undefined;
-    if (typeof rockets === "object" && rockets !== null && !Array.isArray(rockets)) return { rockets: rockets as Record<string, string> };
+    if (typeof rockets === "object" && rockets !== null && !Array.isArray(rockets)) {
+      return { rockets: Object.fromEntries(Object.entries(rockets).filter(([id, color]) => MISSION_ID.test(id) && typeof color === "string" && ROCKET_COLORS.includes(color))) };
+    }
   } catch {}
   return { rockets: {} };
 }
 
-export function setRocketColor(file: string, input: Record<string, unknown>): { missionId: string; color: string } {
-  const missionId = String(input.missionId ?? "");
-  if (!MISSION_ID.test(missionId)) throw new ItemError("a mission id is lowercase letters, digits and hyphens, at most 40");
-  const color = String(input.color ?? "");
-  if (!ROCKET_COLORS.includes(color)) throw new ItemError(`${color || "(none)"} isn't one of the Skyport's rocket colours`);
+export function setRocketColor(file: string, input: unknown): { missionId: string; color: string } {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) throw new ItemError("expected an object with missionId and color");
+  const { missionId, color } = input as Record<string, unknown>;
+  if (typeof missionId !== "string" || !MISSION_ID.test(missionId)) throw new ItemError("a mission id is lowercase letters, digits and hyphens, at most 40");
+  if (typeof color !== "string" || !ROCKET_COLORS.includes(color)) throw new ItemError(`${typeof color === "string" && color ? color : "(none)"} isn't one of the Skyport's rocket colours`);
   const prefs = readPrefs(file);
   writeFileSync(`${file}.tmp`, `${JSON.stringify({ ...prefs, rockets: { ...prefs.rockets, [missionId]: color } }, null, 2)}\n`);
   renameSync(`${file}.tmp`, file);

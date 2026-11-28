@@ -36,3 +36,17 @@ test("an unreadable preferences file reads as no preferences, and the next colou
   setRocketColor(file, { missionId: "fix-nav-404", color: ROCKET_COLORS[1] });
   assert.deepEqual(readPrefs(file), { rockets: { "fix-nav-404": ROCKET_COLORS[1] } });
 });
+
+test("a rocket colour needs a plain object with string fields", () => {
+  const file = join(mkdtempSync(join(tmpdir(), "prefs-")), "skyport-prefs.json");
+  for (const input of [null, [], "fix-nav-404", 7, { missionId: 404, color: ROCKET_COLORS[0] }, { missionId: "fix-nav-404", color: [ROCKET_COLORS[0]] }]) {
+    assert.throws(() => setRocketColor(file, input), ItemError, JSON.stringify(input));
+  }
+  assert.deepEqual(readPrefs(file), { rockets: {} });
+});
+
+test("reading preferences keeps only safe mission ids with palette colours", () => {
+  const file = join(mkdtempSync(join(tmpdir(), "prefs-")), "skyport-prefs.json");
+  writeFileSync(file, JSON.stringify({ rockets: { "fix-nav-404": ROCKET_COLORS[3], constructor: ROCKET_COLORS[4], "../x": ROCKET_COLORS[0], "m-2": "red;background:url(x)", "m-3": 5 } }));
+  assert.deepEqual(readPrefs(file), { rockets: { "fix-nav-404": ROCKET_COLORS[3], constructor: ROCKET_COLORS[4] } });
+});
