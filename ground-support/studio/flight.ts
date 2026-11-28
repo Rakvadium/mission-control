@@ -118,7 +118,9 @@ export function flightPlan(root: string): FlightPlan {
 
   let roster: Record<string, Record<string, string>> = {};
   try {
-    roster = existsSync(join(root, ROSTER)) ? (JSON.parse(readFileSync(join(root, ROSTER), "utf8")) as Record<string, Record<string, string>>) : {};
+    const parsed: unknown = existsSync(join(root, ROSTER)) ? JSON.parse(readFileSync(join(root, ROSTER), "utf8")) : {};
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new Error("expected an object of roles");
+    roster = Object.fromEntries(Object.entries(parsed).filter(([, role]) => typeof role === "object" && role !== null)) as Record<string, Record<string, string>>;
   } catch (error) {
     problems.push(`${ROSTER} can't be read: ${(error as Error).message}`);
   }
@@ -130,10 +132,9 @@ export function flightPlan(root: string): FlightPlan {
 
   const usage = existsSync(join(root, CLI)) ? (/const USAGE = `([\s\S]*?)`/.exec(readFileSync(join(root, CLI), "utf8"))?.[1] ?? "") : "";
   const runnerDir = join(root, "ground-support", "runner");
-  const runnerSource = existsSync(runnerDir)
-    ? readdirSync(runnerDir).filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts")).map((f) => readFileSync(join(runnerDir, f), "utf8")).join("\n")
-    : "";
-  const writers = runnerSource.split(/\n(?=(?:export )?(?:async )?function )/).filter((chunk) => /\b(?:writeFileSync|mkdirSync|cpSync|renameSync)\(/.test(chunk));
+  const runnerFiles = existsSync(runnerDir) ? readdirSync(runnerDir).filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts")).map((f) => readFileSync(join(runnerDir, f), "utf8")) : [];
+  const runnerSource = runnerFiles.join("\n");
+  const writers = runnerFiles.flatMap((file) => file.split(/\n(?=(?:export )?(?:async )?function )/)).filter((chunk) => /\b(?:writeFileSync|mkdirSync|cpSync|renameSync)\(/.test(chunk));
   const writes = (record: string): boolean => {
     const literal = `"${record.replace(/\./g, "\\.")}"`;
     const names = [literal, ...[...runnerSource.matchAll(new RegExp(`const (\\w+) = ${literal};`, "g"))].map((m) => m[1] ?? "")];

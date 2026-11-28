@@ -149,6 +149,10 @@ test("the Flight Plan reports an unreadable Crew Roster and a retry budget the r
   assert.equal(plan.retryBudget, null);
   assert.match(plan.problems[0] ?? "", /has no retryBudget/);
   assert.match(plan.problems[1] ?? "", /crew-roster\.json can't be read/);
+  writeFileSync(join(root, "ground-support", "crew-roster.json"), "null");
+  assert.match(flightPlan(root).problems[1] ?? "", /crew-roster\.json can't be read: expected an object of roles/);
+  writeFileSync(join(root, "ground-support", "crew-roster.json"), '{ "crew": null, "reviewer": { "provider": "openai" } }');
+  assert.deepEqual(flightPlan(root).lanes.map((l) => l.id), ["flight-director", "reviewer", "runner"]);
 });
 
 test("a mission's Flight Log places each recorded event on its lane by the runner's timestamps", () => {
