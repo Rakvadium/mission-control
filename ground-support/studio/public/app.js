@@ -343,7 +343,7 @@ $("#save").addEventListener("click", save);
 $("#reload").addEventListener("click", reload);
 $("#source").addEventListener("input", () => (isDirty() ? setStatus("unsaved", "dirty") : setStatus("saved")));
 document.addEventListener("keydown", (evt) => {
-	if ((evt.ctrlKey || evt.metaKey) && evt.key === "s") {
+	if ((evt.ctrlKey || evt.metaKey) && evt.key === "s" && !$("#docs").hidden) {
 		evt.preventDefault();
 		save();
 	}

@@ -565,7 +565,7 @@ function editorCard() {
 	return `<div class="kicker">Editing · ${esc(e.kind)}</div><h2>${esc(e.label)}</h2><code>${esc(e.path)}</code>
 		${e.error ? `<p class="problem">${esc(e.error)}</p>` : ""}
 		${e.conflict ? `<p class="hint">Your edits are still here and nothing was written. Reload to start again from what is on disk now.</p><button class="mini-btn" id="edit-reload">Reload from disk</button>` : ""}
-		<textarea id="edit-src" class="source" spellcheck="false" aria-label="${esc(e.path)}">${esc(e.draft)}</textarea>
+		<textarea id="edit-src" class="source" spellcheck="false" aria-label="${esc(e.path)}"></textarea>
 		<p class="problem" id="edit-warn" aria-live="polite"></p>
 		<div class="acts"><button class="btn" id="edit-save">Save</button><button class="btn ghost" id="edit-cancel">Cancel</button></div>`;
 }
@@ -674,8 +674,9 @@ function renderCard() {
 function wireEditor(card) {
 	card.innerHTML = editorCard();
 	const src = card.querySelector("#edit-src");
+	src.value = view.edit.draft;
 	src.addEventListener("input", () => (view.edit.draft = src.value));
-	src.addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); saveEdit(); } });
+	src.addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); e.stopPropagation(); saveEdit(); } });
 	card.querySelector("#edit-save").addEventListener("click", saveEdit);
 	card.querySelector("#edit-cancel").addEventListener("click", () => closeEditor(null));
 	card.querySelector("#edit-reload")?.addEventListener("click", () => openEditor(view.edit.path, view.edit.label, view.edit.kind, view.edit.station, true));
@@ -716,19 +717,25 @@ function closeEditor(note) {
 
 async function saveEdit() {
 	const e = view.edit;
-	if (!e) return;
-	const out = await saveFile(e.path, e.draft, e.hash);
+	if (!e || e.saving) return;
+	const sent = e.draft;
+	e.saving = true;
+	const out = await saveFile(e.path, sent, e.hash);
+	e.saving = false;
+	if (view.edit !== e) return;
 	if (!out.ok) {
 		Object.assign(e, { error: out.conflict ? CONFLICT : out.error, conflict: out.conflict });
 		return renderCard();
 	}
-	Object.assign(e, { hash: out.hash, original: e.draft, error: null, conflict: false });
+	Object.assign(e, { hash: out.hash, original: sent, error: null, conflict: false });
 	await load(["stations", "home"]);
+	if (view.edit !== e) return;
 	const problem = e.station && data.stations.find((st) => st.name === e.station)?.problem;
 	if (problem) {
 		e.error = `Saved, but the runner can't read this entry: ${problem}`;
 		return renderCard();
 	}
+	if (e.draft !== sent) return renderCard();
 	closeEditor({ text: `Saved ${e.path}.`, tone: "go" });
 }
 
