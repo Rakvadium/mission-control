@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { type Context, main } from "./cli.ts";
+import { collectStatuses, type Context, main } from "./cli.ts";
 import type { Forge, PullRequestState } from "./forge.ts";
 import type { Harness as CrewHarness } from "./kit.ts";
+import { writeLandRecord } from "./land.ts";
+import { approveScope } from "./scope-lock.ts";
 import { commit, makeStation, sh } from "./test-station.ts";
 
 type Harness = {
@@ -14,6 +16,7 @@ type Harness = {
   readonly root: string;
   readonly stationPath: string;
   readonly dockPath: string;
+  readonly context: Context;
   pullRequest: PullRequestState;
 };
 
@@ -52,6 +55,9 @@ function harness(reviewerProvider = "openai", crewHarness: CrewHarness = "claude
     root,
     stationPath,
     dockPath: join(root, "docks", "site-m-1"),
+    get context() {
+      return context;
+    },
     pullRequest: { state: "open", headSha: "" },
   };
   const forge: Forge = {
@@ -486,4 +492,33 @@ test("mc status reports each mission's stage as it flies, and dock records the K
   h.output.length = 0;
   assert.equal(await h.run("status"), 0);
   assert.match(h.output.join("\n"), /landed\s+●●●●\s+m-1\s+\(site\)/);
+});
+
+test("collectStatuses lists missions that need you first, then those in flight, then finished ones, each in mission id order", () => {
+  const h = harness();
+  const records = (id: string) => join(h.root, "flight-records", id);
+  for (const id of ["m-4", "m-2", "m-3", "m-1"]) {
+    mkdirSync(records(id), { recursive: true });
+    writeFileSync(join(records(id), "state.json"), JSON.stringify({ missionId: id, station: "site", dock: { path: join(h.root, "docks", id) }, kitDigest: "" }));
+  }
+  mkdirSync(join(h.root, "flight-records", "sims"));
+  const approval = { briefDigest: "sha256:b", baseSha: "b".repeat(40), allowedFiles: ["**"] };
+  approveScope(records("m-2"), approval);
+  approveScope(records("m-4"), approval);
+  writeLandRecord(records("m-4"), { pullRequest: 5, headSha: "a".repeat(40), mergedSha: "e".repeat(40), evidencePath: "/e.json", mergedBy: "runner" });
+
+  assert.deepEqual(collectStatuses(h.context).map((s) => [s.missionId, s.stage]), [["m-1", "awaiting-approval"], ["m-3", "awaiting-approval"], ["m-2", "reproduce"], ["m-4", "landed"]]);
+  assert.deepEqual(collectStatuses(h.context, "m-2").map((s) => s.missionId), ["m-2"]);
+});
+
+test("one mission with corrupt records is reported as unreadable and needs you, and the rest still load", () => {
+  const h = harness();
+  for (const [id, text] of [["m-1", JSON.stringify({ missionId: "m-1", station: "site", dock: { path: join(h.root, "docks", "m-1") }, kitDigest: "" })], ["m-2", "{ not json"]] as [string, string][]) {
+    mkdirSync(join(h.root, "flight-records", id), { recursive: true });
+    writeFileSync(join(h.root, "flight-records", id, "state.json"), text);
+  }
+  const all = collectStatuses(h.context);
+  assert.deepEqual(all.map((s) => [s.missionId, s.stage, s.needsYou]), [["m-1", "awaiting-approval", true], ["m-2", "unreadable", true]]);
+  assert.match(all[1]?.detail ?? "", /can't be read/);
+  assert.throws(() => collectStatuses(h.context, "m-2"));
 });

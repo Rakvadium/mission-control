@@ -86,7 +86,7 @@ export function frontmatter(raw: string): Record<string, string> {
   return fields;
 }
 
-function firstParagraph(raw: string): string {
+export function firstParagraph(raw: string): string {
   const lines = raw.split(/\r?\n/);
   const heading = lines.findIndex((l) => /^#\s/.test(l));
   const out: string[] = [];

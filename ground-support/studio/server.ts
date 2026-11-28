@@ -1,9 +1,12 @@
 import { existsSync, readdirSync, readFileSync, statSync, watch } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { join, relative, resolve } from "node:path";
+import { collectStatuses } from "../runner/cli.ts";
+import { homeContext } from "../runner/home.ts";
 import { applyImport, exportZip, planImport, previewExport, stageZip, stash, takeStaged, type Staged } from "./archive.ts";
 import { buildGraph, EDITABLE_DIRS } from "./graph.ts";
 import { ConflictError, createItem, deleteItem, ItemError, readItemFile, saveItemFile, toPosix } from "./items.ts";
+import { homeInventory, missionDetail, stationCatalog } from "./skyport.ts";
 
 const root = resolve(import.meta.dirname, "..", "..");
 const trashDir = join(import.meta.dirname, ".trash");
@@ -14,25 +17,35 @@ const staticFiles: Record<string, [string, string]> = {
   "/": ["index.html", "text/html"],
   "/app.js": ["app.js", "text/javascript"],
   "/style.css": ["style.css", "text/css"],
+  "/skyport.js": ["skyport.js", "text/javascript"],
+  "/skyport.css": ["skyport.css", "text/css"],
 };
 
 const clients = new Set<ServerResponse>();
-let pending: NodeJS.Timeout | undefined;
-const watched: [string, boolean, (file: string) => boolean][] = [
-  ...EDITABLE_DIRS.map((dir): [string, boolean, (file: string) => boolean] => [join(root, dir), true, () => true]),
-  [root, false, (file) => file === "AGENTS.md"],
-  [join(root, "ground-support"), false, (file) => file === "crew-roster.json"],
-  [join(root, "ground-support", "runner"), false, (file) => file === "cli.ts" || file === "submit.ts"],
+const timers = new Map<string, NodeJS.Timeout>();
+const notify = (event: string, file: string): void => {
+  clearTimeout(timers.get(event));
+  timers.set(event, setTimeout(() => {
+    for (const res of clients) res.write(`event: ${event}
+data: ${JSON.stringify({ file })}
+
+`);
+  }, 150));
+};
+const watched: [string, boolean, (file: string) => boolean, string][] = [
+  ...EDITABLE_DIRS.map((dir): [string, boolean, (file: string) => boolean, string] => [join(root, dir), true, () => true, "change"]),
+  [root, false, (file) => file === "AGENTS.md", "change"],
+  [join(root, "ground-support"), false, (file) => file === "crew-roster.json", "change"],
+  [join(root, "ground-support", "runner"), false, (file) => file === "cli.ts" || file === "submit.ts", "change"],
+  [homeContext().flightRecordsRoot, true, () => true, "status"],
 ];
-for (const [dir, recursive, wanted] of watched) {
+for (const [dir, recursive, wanted, event] of watched) {
   if (!existsSync(dir)) continue;
-  watch(dir, { recursive }, (_event, filename) => {
+  const watcher = watch(dir, { recursive }, (_event, filename) => {
     if (filename && !wanted(filename)) return;
-    clearTimeout(pending);
-    pending = setTimeout(() => {
-      for (const res of clients) res.write(`event: change\ndata: ${JSON.stringify({ file: filename ?? "" })}\n\n`);
-    }, 150);
+    notify(event, filename ?? "");
   });
+  watcher.on("error", () => watcher.close());
 }
 
 function send(res: ServerResponse, status: number, body: unknown, type = "application/json"): void {
@@ -73,6 +86,13 @@ async function route(req: IncomingMessage, res: ServerResponse, url: URL): Promi
   if (req.method === "GET" && file) return send(res, 200, readFileSync(join(import.meta.dirname, "public", file[0])), file[1]);
 
   if (req.method === "GET" && url.pathname === "/api/graph") return send(res, 200, buildGraph(root));
+  if (req.method === "GET" && url.pathname === "/api/status") return send(res, 200, collectStatuses(homeContext()));
+  if (req.method === "GET" && url.pathname === "/api/stations") return send(res, 200, stationCatalog(homeContext().catalogDir));
+  if (req.method === "GET" && url.pathname === "/api/home") return send(res, 200, homeInventory(buildGraph(root)));
+  if (req.method === "GET" && url.pathname === "/api/mission") {
+    const detail = missionDetail(homeContext(), url.searchParams.get("id") ?? "");
+    return detail ? send(res, 200, detail) : send(res, 404, { error: "no such mission in Flight Records" });
+  }
 
   if (req.method === "GET" && url.pathname === "/api/events") {
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
