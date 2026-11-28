@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createDock, removeDock } from "./dock.ts";
@@ -13,7 +13,8 @@ function text(path: string): string {
 const SKILL = "---\nname: verify\ndescription: Verify the site.\n---\n";
 
 function dockAt(seed: Record<string, string>) {
-  const { root, stationPath } = makeStation(seed);
+  const root = realpathSync.native(makeStation(seed).root);
+  const stationPath = join(root, "station");
   const docksRoot = join(root, "docks");
   const dock = createDock({ missionId: "m-1", station: "site", stationPath, baseBranch: "main", docksRoot });
   const paths = { missionControl: join(root, "mission-control"), flightRecords: join(root, "flight-records"), simKeys: join(root, "sim-keys"), backups: join(root, "backups") };

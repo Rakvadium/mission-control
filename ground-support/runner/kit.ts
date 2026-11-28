@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { type Dirent, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { type Dirent, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { excludeFromGit, git } from "./git.ts";
 
@@ -25,14 +25,21 @@ const TRUST_RECORDS: Readonly<Partial<Record<Harness, TrustRecord>>> = {
     table: "projects",
     trusted: /^trust_level\s*=\s*["']trusted["']$/,
     folders: (dockPath) => [dockPath, mainCheckout(dockPath)],
-    same: (entry, folder) => (process.platform === "win32" ? entry.toLowerCase() === folder.toLowerCase() : entry === folder),
+    same: (entry, folder) =>
+      process.platform === "win32"
+        ? !/[\\/]$|\//.test(entry) && canonical(entry).toLowerCase() === folder.toLowerCase()
+        : !/.\/$/.test(entry) && canonical(entry) === folder,
   },
   "grok-build": {
     file: [".grok", "trusted_folders.toml"],
     table: "folders",
     trusted: /^trusted\s*=\s*true$/,
     folders: (dockPath) => [mainCheckout(dockPath)],
-    same: (entry, folder) => (process.platform === "win32" ? entry.split("/").join("\\") : entry).replace(/[\\/]+$/, "") === folder,
+    same: (entry, folder) => {
+      const spelled = (process.platform === "win32" ? entry.split("/").join("\\") : entry).replace(/[\\/]+$/, "");
+      const caseOnly = process.platform === "win32" && spelled.toLowerCase() === folder.toLowerCase();
+      return spelled === folder || (!caseOnly && canonical(spelled) === folder);
+    },
   },
 };
 
@@ -118,7 +125,7 @@ export function requireTrustedDock(dockPath: string, harness: Harness, userHome:
   }
   const file = join(userHome, ...record.file);
   const entries = existsSync(file) ? trustedEntries(readFileSync(file, "utf8"), record) : [];
-  const folders = [...new Set(record.folders(resolve(dockPath)))];
+  const folders = [...new Set(record.folders(canonical(dockPath)).map(canonical))];
   if (!entries.some((entry) => folders.some((folder) => record.same(entry, folder)))) {
     throw new Error(`the Crew harness ${harness} doesn't trust ${folders.join(" or ")}, so it would skip the Kit's permission denies in ${dockPath}; trust it in ${file} before the Crew starts`);
   }
@@ -141,6 +148,10 @@ function trustedEntries(text: string, record: TrustRecord): string[] {
 
 function mainCheckout(dockPath: string): string {
   return dirname(resolve(dockPath, git(dockPath, ["rev-parse", "--git-common-dir"])));
+}
+
+function canonical(path: string): string {
+  return existsSync(path) ? realpathSync.native(path) : resolve(path);
 }
 
 function crewSettings(dockPath: string, harness: Harness, paths: KitPaths): CrewSettings {
@@ -186,7 +197,7 @@ function crewSettings(dockPath: string, harness: Harness, paths: KitPaths): Crew
     case "codex": {
       const gitDir = resolve(dockPath, git(dockPath, ["rev-parse", "--git-dir"]));
       const commonDir = resolve(dockPath, git(dockPath, ["rev-parse", "--git-common-dir"]));
-      const key = (path: string) => JSON.stringify(resolve(path));
+      const key = (path: string) => JSON.stringify(canonical(path));
       const filesystem = [
         `":tmpdir" = "read"`,
         ...protectedPaths.map((path) => `${key(path)} = "read"`),
