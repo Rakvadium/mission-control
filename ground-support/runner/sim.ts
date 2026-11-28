@@ -4,15 +4,21 @@ import type { Station } from "./catalog.ts";
 import { gateAttempts } from "./gate.ts";
 import { git, removeWorktree } from "./git.ts";
 import { runCheck } from "./run-check.ts";
+import { currentScopeLock } from "./scope-lock.ts";
 
-export type Scenario = { readonly name: string; readonly tag: string; readonly acceptance: string; readonly expect: "fix" | "no-fix"; readonly dir: string };
+export type Scenario = { readonly name: string; readonly tag: string; readonly dir: string } & (
+  | { readonly expect: "fix"; readonly acceptance: string }
+  | { readonly expect: "no-fix" }
+);
+
+export type DockedMission = { readonly station: Station; readonly baseSha: string };
 
 export type Grade = {
   readonly missionId: string;
   readonly scenario: string;
   readonly expect: Scenario["expect"];
   readonly sha: string | undefined;
-  readonly outcome: "passed" | "failed" | "no-fix" | "error";
+  readonly outcome: "passed" | "failed" | "no-fix" | "no-records" | "error";
   readonly at: string;
 };
 
@@ -22,15 +28,24 @@ export function readScenario(simKeys: string, name: string): Scenario {
   if (!/^[a-z0-9-]+$/.test(name) || !existsSync(file)) {
     throw new Error(`no Sim scenario named ${name} in ${simKeys}`);
   }
-  const key = JSON.parse(readFileSync(file, "utf8")) as { tag?: unknown; acceptance?: unknown; expect?: unknown };
-  if (typeof key.tag !== "string" || typeof key.acceptance !== "string") {
-    throw new Error(`${file} needs a "tag" and an "acceptance" path`);
+  const key: unknown = JSON.parse(readFileSync(file, "utf8"));
+  if (typeof key !== "object" || key === null) {
+    throw new Error(`${file} must hold a JSON object`);
   }
-  const expect = key.expect ?? "fix";
+  const { tag, acceptance, expect = "fix" } = key as { tag?: unknown; acceptance?: unknown; expect?: unknown };
+  if (typeof tag !== "string" || tag === "") {
+    throw new Error(`${file} needs a "tag"`);
+  }
   if (expect !== "fix" && expect !== "no-fix") {
     throw new Error(`${file} has "expect" ${JSON.stringify(expect)}; it takes "fix" or "no-fix"`);
   }
-  return { name, tag: key.tag, acceptance: key.acceptance, expect, dir };
+  if (expect === "no-fix") {
+    return { name, tag, expect, dir };
+  }
+  if (typeof acceptance !== "string" || !/^[\w.-]+(\/[\w.-]+)*$/.test(acceptance) || acceptance.split("/").some((part) => part === "." || part === "..")) {
+    throw new Error(`${file} needs an "acceptance" path relative to the checkout, with / between parts and no . or ..`);
+  }
+  return { name, tag, expect, acceptance, dir };
 }
 
 export function resetScenario(station: Station, scenario: Scenario, docksRoot: string): string {
@@ -46,29 +61,42 @@ export function resetScenario(station: Station, scenario: Scenario, docksRoot: s
   return sha;
 }
 
+function currentFix(recordsDir: string): string | undefined {
+  const lock = currentScopeLock(recordsDir);
+  const last = gateAttempts(recordsDir)
+    .filter((attempt) => attempt.gate === "fix" && attempt.scopeLockId === lock?.id && attempt.verdict !== "infrastructure")
+    .at(-1);
+  return lock !== undefined && last?.verdict === "accepted" ? last.head : undefined;
+}
+
 export async function gradeMission(
-  station: Station | undefined,
+  docked: DockedMission | undefined,
   scenario: Scenario,
   missionId: string,
   recordsDir: string,
   scratchRoot: string,
   gradesDir: string,
 ): Promise<Grade> {
-  if (station !== undefined && !station.sim) {
-    throw new Error(`${station.name} isn't a Sim Station, so it has no answer key`);
+  if (docked === undefined && gateAttempts(recordsDir).length > 0) {
+    throw new Error(`${missionId} has gate records but no state.json`);
   }
-  const accepted = gateAttempts(recordsDir).filter((attempt) => attempt.gate === "fix" && attempt.verdict === "accepted");
-  const sha = accepted.at(-1)?.head;
-  let outcome: Grade["outcome"] = scenario.expect === "fix" ? "no-fix" : "passed";
+  if (docked !== undefined && !docked.station.sim) {
+    throw new Error(`${docked.station.name} isn't a Sim Station, so it has no answer key`);
+  }
+  if (docked !== undefined) {
+    const tagged = git(docked.station.path, ["rev-parse", `${scenario.tag}^{commit}`]);
+    if (tagged !== docked.baseSha) {
+      throw new Error(`${missionId} docked at ${docked.baseSha}, but scenario ${scenario.name} is ${tagged}`);
+    }
+  }
+  const sha = currentFix(recordsDir);
+  let outcome: Grade["outcome"] = docked === undefined ? "no-records" : scenario.expect === "fix" ? "no-fix" : "passed";
   if (sha !== undefined && scenario.expect === "no-fix") {
     outcome = "failed";
-  } else if (sha !== undefined) {
-    if (station === undefined) {
-      throw new Error(`${missionId} has an accepted Fix but no state.json`);
-    }
+  } else if (sha !== undefined && docked !== undefined && scenario.expect === "fix") {
     mkdirSync(scratchRoot, { recursive: true });
     const checkout = join(mkdtempSync(join(scratchRoot, `${missionId}-grade-`)), "tree");
-    git(station.path, ["worktree", "add", "--quiet", "--detach", checkout, sha]);
+    git(docked.station.path, ["worktree", "add", "--quiet", "--detach", checkout, sha]);
     try {
       const target = join(checkout, scenario.acceptance);
       mkdirSync(dirname(target), { recursive: true });
@@ -83,7 +111,7 @@ export async function gradeMission(
       });
       outcome = result.outcome === "passed" ? "passed" : result.outcome === "failed" ? "failed" : "error";
     } finally {
-      removeWorktree(station.path, checkout);
+      removeWorktree(docked.station.path, checkout);
     }
   }
   const grade: Grade = { missionId, scenario: scenario.name, expect: scenario.expect, sha, outcome, at: new Date().toISOString() };

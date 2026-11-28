@@ -16,7 +16,7 @@ function dockAt(seed: Record<string, string>) {
   const { root, stationPath } = makeStation(seed);
   const docksRoot = join(root, "docks");
   const dock = createDock({ missionId: "m-1", station: "site", stationPath, baseBranch: "main", docksRoot });
-  const paths = { missionControl: join(root, "mission-control"), flightRecords: join(root, "flight-records"), simKeys: join(root, "sim-keys") };
+  const paths = { missionControl: join(root, "mission-control"), flightRecords: join(root, "flight-records"), simKeys: join(root, "sim-keys"), backups: join(root, "backups") };
   return { dockPath: dock.path, stationPath, paths, remove: () => removeDock(dock, docksRoot) };
 }
 
@@ -51,6 +51,9 @@ test("the Kit denies edits to the Crew's settings, Mission Control and Flight Re
     }
   }
   assert.ok(rules.some((rule) => rule.startsWith("Read(//") && rule.endsWith("/sim-keys/**)")), "the Crew can't read the Sim answer keys");
+  for (const verb of ["Read", "Edit"]) {
+    assert.ok(rules.some((rule) => rule.startsWith(`${verb}(//`) && rule.endsWith("/backups/**)")), `the Crew can't ${verb} the backups of the answer keys`);
+  }
   assert.ok(rules.includes("Bash(git push *)") && rules.includes("Bash(gh *)"));
   assert.equal(digest, kitDigest(d.dockPath));
   assert.match(digest, /^sha256:[0-9a-f]{64}$/);

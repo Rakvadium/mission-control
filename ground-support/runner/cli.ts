@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameS
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { type Profile, readStation, type Station } from "./catalog.ts";
-import { createDock, type Dock } from "./dock.ts";
+import { createDock, type Dock, MISSION_ID } from "./dock.ts";
 import { checkEnvironment } from "./environment.ts";
 import type { Forge } from "./forge.ts";
 import { git } from "./git.ts";
@@ -22,6 +22,7 @@ import { type MissionStatus, missionStatus, unreadableStatus } from "./status.ts
 export type Context = {
   readonly missionControl: string;
   readonly simKeys: string;
+  readonly backups: string;
   readonly catalogDir: string;
   readonly docksRoot: string;
   readonly flightRecordsRoot: string;
@@ -116,16 +117,19 @@ export async function main(argv: readonly string[], context: Context): Promise<n
       }
       case "sim-grade": {
         const missionId = need(first, "mission-id");
-        const docked = existsSync(join(recordsDir(context, missionId), "state.json"));
+        if (!MISSION_ID.test(missionId)) {
+          throw new Error(`invalid mission id: ${missionId}`);
+        }
+        const state = existsSync(join(recordsDir(context, missionId), "state.json")) ? readState(context, missionId) : undefined;
         const grade = await gradeMission(
-          docked ? readStation(context.catalogDir, readState(context, missionId).station) : undefined,
+          state === undefined ? undefined : { station: readStation(context.catalogDir, state.station), baseSha: state.dock.baseSha },
           readScenario(context.simKeys, need(second, "scenario")),
           missionId,
           recordsDir(context, missionId),
           context.scratchRoot,
           join(context.flightRecordsRoot, "sims"),
         );
-        context.print(`Sim ${grade.scenario} for ${missionId}, expecting ${grade.expect}: ${grade.outcome}${grade.sha === undefined ? "" : ` at ${grade.sha}`}`);
+        context.print(`Sim ${grade.scenario} for ${missionId}, expecting ${grade.expect}: ${grade.outcome}${grade.sha === undefined ? "" : ` at ${grade.sha}`}${grade.outcome === "no-records" ? ` (no records found for ${missionId})` : ""}`);
         return grade.outcome === "passed" ? 0 : 1;
       }
       case "status":
@@ -159,6 +163,7 @@ function dock(context: Context, stationName: string, missionId: string, briefFil
     missionControl: context.missionControl,
     flightRecords: context.flightRecordsRoot,
     simKeys: context.simKeys,
+    backups: context.backups,
   });
   const state: MissionState = { missionId, station: station.name, dock: created, kitDigest: digest };
   writeState(context, state);
