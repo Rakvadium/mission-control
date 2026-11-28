@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -86,7 +87,7 @@ test("a Grok Build Crew gets its denies in .claude/settings.local.json with plai
 
   const rules = denies(d.dockPath);
   assert.deepEqual(packed, rules);
-  assert.ok(rules.includes("Edit(./.claude/**)") && rules.includes("Edit(./.grok/**)"));
+  assert.ok(rules.includes("Edit(./.claude/**)") && rules.includes("Edit(./.grok/**)") && rules.includes("Edit(~/.grok/**)") && rules.includes("Edit(~/.claude/**)"), "Grok can write outside the Dock, so its own and Claude's user settings are denied");
   for (const [verb, path] of [["Edit", d.paths.missionControl], ["Edit", d.paths.flightRecords], ["Read", d.paths.simKeys], ["Edit", d.paths.simKeys], ["Read", d.paths.backups], ["Edit", d.paths.backups]] as const) {
     assert.ok(rules.includes(`${verb}(${path.split("\\").join("/")}/**)`), `${verb} ${path}`);
   }
@@ -113,7 +114,7 @@ test("a Cursor Crew gets .cursor/cli.json denying writes to Mission Control, Fli
     assert.ok(rules.includes(`Read(${path})`) && rules.includes(`Read(${join(path, "*")})`), path);
   }
   assert.ok(rules.includes("Write(*/.cursor/*)"));
-  assert.ok(rules.includes("Shell(git push)") && rules.includes("Shell(gh)") && rules.includes("Shell(*:*mc.ts*)"));
+  assert.ok(rules.includes("Shell(git push)") && rules.includes("Shell(gh)") && rules.includes("Shell(git.exe push)") && rules.includes("Shell(gh.exe)") && rules.includes("Shell(*:*mc.ts*)"));
   assert.equal(digest, kitDigest(d.dockPath, "cursor"));
   assert.equal(sh(d.dockPath, "status", "--porcelain"), "");
 });
@@ -144,10 +145,10 @@ test("a Codex Crew gets a sandbox profile that can write the Dock and its git me
     assert.ok(config.split("\n").includes(line), line);
   }
   assert.ok(config.split("\n").some((line) => line.startsWith(JSON.stringify(join(common, "worktrees")).slice(0, -1)) && line.endsWith(`= "write"`)), "the Dock's own git dir is writable");
-  assert.match(rules, /prefix_rule\(pattern = \["git", "push"\], decision = "forbidden"\)/);
+  assert.match(rules, /prefix_rule\(pattern = \[\["git", "git.exe"\], "push"\], decision = "forbidden"\)/);
   assert.match(rules, /prefix_rule\(pattern = \[\["gh", "gh.exe"\]\], decision = "forbidden"\)/);
   assert.ok(rules.includes(JSON.stringify(`${d.paths.missionControl.split("\\").join("/")}/ground-support/runner/mc.ts`)));
-  assert.ok(packed.some((rule) => rule.includes(`"git", "push"`)) && packed.includes(entry(d.paths.missionControl, "read")));
+  assert.ok(packed.some((rule) => rule.includes(`"git.exe"], "push"`)) && packed.includes(entry(d.paths.missionControl, "read")));
   assert.equal(digest, kitDigest(d.dockPath, "codex"));
   assert.equal(sh(d.dockPath, "status", "--porcelain"), "");
 });
@@ -201,6 +202,59 @@ test("a Codex Dock is refused when untrusted, when only a parent folder is trust
   refused(`[projects.'${join(d.dockPath, "..")}']\ntrust_level = "trusted"\n`);
   refused(`[projects.'${d.dockPath}${process.platform === "win32" ? "\\" : "/"}']\ntrust_level = "trusted"\n`);
   refused(`[projects.'${d.dockPath}']\n[other]\ntrust_level = "trusted"\n`);
+});
+
+test("trust records the parser can't read with confidence are refused", () => {
+  const d = dockAt({ "a.txt": "a" });
+  const dock = d.dockPath;
+  const escaped = JSON.stringify(dock).slice(1, -1);
+  const refused = (text: string) => {
+    writeHome(d.home, CODEX_TRUST, text);
+    assert.throws(() => requireTrustedDock(dock, "codex", d.home), /codex doesn't trust/, text);
+  };
+  refused(`notes = """\n[projects.'${dock}']\ntrust_level = "trusted"\n"""\n`);
+  refused(`notes = '''\n[projects.'${dock}']\ntrust_level = "trusted"\n`);
+  refused(`[projects.'${dock}']\ntrust_level = "trusted'\n`);
+  refused(`[projects.'${dock}']\ntrust_level = "trusted"\ntrust_level = "untrusted"\n`);
+  refused(`[projects.'${dock}']\ntrust_level = "trusted"\ntrust_level = "trusted"\n`);
+  refused(`[projects.'${dock}']\ntrust_level = "trusted"\n[projects.'${dock}']\ntrust_level = "untrusted"\n`);
+  refused(`[projects."${escaped}\\q"]\ntrust_level = "trusted"\n`);
+  writeHome(d.home, GROK_TRUST, `[folders.'${d.stationPath}']\ntrusted = true\ntrusted = false\n`);
+  assert.throws(() => requireTrustedDock(dock, "grok-build", d.home), /grok-build doesn't trust/);
+
+  writeHome(d.home, CODEX_TRUST, `notes = """\n[projects.'elsewhere']\n"""\n[projects."${escaped}"] # trusted at launch\ntrust_level = "trusted" # by CAPCOM\n`);
+  assert.doesNotThrow(() => requireTrustedDock(dock, "codex", d.home));
+  writeHome(d.home, CODEX_TRUST, `[projects."${escaped.replaceAll("\\\\", "\\u005C")}"]\ntrust_level = "trusted"\n`);
+  assert.doesNotThrow(() => requireTrustedDock(dock, "codex", d.home), "\\u escapes");
+  writeHome(d.home, CODEX_TRUST, `[projects."${escaped}\\U0001F680"]\ntrust_level = "trusted"\n`);
+  assert.throws(() => requireTrustedDock(dock, "codex", d.home), /codex doesn't trust/, "a valid \\U escape that names another folder");
+});
+
+test("a Station that tracks a file the Kit writes is refused before anything is written", () => {
+  for (const [harness, file] of [["cursor", ".cursor/cli.json"], ["codex", ".codex/rules/crew.rules"], ["claude-code", ".claude/settings.local.json"]] as const) {
+    const d = dockAt({ "a.txt": "a", [file]: "{}" });
+    assert.throws(() => packKit(d.dockPath, harness, d.paths), new RegExp(`the Station tracks ${file.replaceAll(".", "\\.")}`), harness);
+    assert.equal(text(join(d.dockPath, file)), "{}", harness);
+    assert.equal(sh(d.dockPath, "status", "--porcelain"), "", harness);
+  }
+});
+
+test("the Codex digest frames each file, so moving bytes from one file to the other is detected", () => {
+  const d = dockAt({ "a.txt": "a" });
+  const { digest } = packKit(d.dockPath, "codex", d.paths);
+  const config = join(d.dockPath, ".codex", "config.toml");
+  const rules = join(d.dockPath, ".codex", "rules", "crew.rules");
+  const configBytes = readFileSync(config);
+  writeFileSync(config, configBytes.subarray(0, configBytes.length - 1));
+  writeFileSync(rules, Buffer.concat([configBytes.subarray(configBytes.length - 1), readFileSync(rules)]));
+
+  assert.notEqual(kitDigest(d.dockPath, "codex"), digest);
+});
+
+test("a single-file Kit's digest is the plain sha256 of that file, as missions docked before framing recorded it", () => {
+  const d = dockAt({ "a.txt": "a" });
+  const { digest } = packKit(d.dockPath, "claude-code", d.paths);
+  assert.equal(digest, `sha256:${createHash("sha256").update(readFileSync(join(d.dockPath, ".claude", "settings.local.json"))).digest("hex")}`);
 });
 
 test("a Grok Build Dock passes only when Grok trusts the Station's main checkout, with any separators or trailing slash", () => {

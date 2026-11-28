@@ -14,6 +14,7 @@ type CrewSettings = { readonly files: Readonly<Record<string, string>>; readonly
 type TrustRecord = {
   readonly file: readonly string[];
   readonly table: string;
+  readonly key: string;
   readonly trusted: RegExp;
   readonly folders: (dockPath: string) => readonly string[];
   readonly same: (entry: string, folder: string) => boolean;
@@ -23,7 +24,8 @@ const TRUST_RECORDS: Readonly<Partial<Record<Harness, TrustRecord>>> = {
   codex: {
     file: [".codex", "config.toml"],
     table: "projects",
-    trusted: /^trust_level\s*=\s*["']trusted["']$/,
+    key: "trust_level",
+    trusted: /^(?:"trusted"|'trusted')$/,
     folders: (dockPath) => [dockPath, mainCheckout(dockPath)],
     same: (entry, folder) =>
       process.platform === "win32"
@@ -33,7 +35,8 @@ const TRUST_RECORDS: Readonly<Partial<Record<Harness, TrustRecord>>> = {
   "grok-build": {
     file: [".grok", "trusted_folders.toml"],
     table: "folders",
-    trusted: /^trusted\s*=\s*true$/,
+    key: "trusted",
+    trusted: /^true$/,
     folders: (dockPath) => [mainCheckout(dockPath)],
     same: (entry, folder) => {
       const spelled = (process.platform === "win32" ? entry.split("/").join("\\") : entry).replace(/[\\/]+$/, "");
@@ -68,10 +71,14 @@ export function requireMeasuredDenies(harness: Harness): void {
 
 export function packKit(dockPath: string, harness: Harness, paths: KitPaths): PackedKit {
   requireMeasuredDenies(harness);
+  const settings = crewSettings(dockPath, harness, paths);
+  const tracked = Object.keys(settings.files).filter((file) => git(dockPath, ["ls-files", "--", file]) !== "");
+  if (tracked.length > 0) {
+    throw new Error(`the Station tracks ${tracked.join(", ")}, which the Kit writes for the Crew harness ${harness}; the Station must stop tracking it before a Dock can be packed`);
+  }
   if (harness === "claude-code") {
     linkSkills(dockPath);
   }
-  const settings = crewSettings(dockPath, harness, paths);
   for (const [file, text] of Object.entries(settings.files)) {
     mkdirSync(dirname(join(dockPath, file)), { recursive: true });
     writeFileSync(join(dockPath, file), text);
@@ -107,13 +114,17 @@ export function kitManifest(missionControl: string, dockPath: string, harness: H
 }
 
 export function kitDigest(dockPath: string, harness: Harness): string | undefined {
-  const files = (SETTINGS[harness] ?? []).map((file) => join(dockPath, file));
-  if (files.length === 0 || !files.every((file) => existsSync(file))) {
+  const files = SETTINGS[harness] ?? [];
+  if (files.length === 0 || !files.every((file) => existsSync(join(dockPath, file)))) {
     return undefined;
   }
   const hash = createHash("sha256");
   for (const file of files) {
-    hash.update(readFileSync(file));
+    const bytes = readFileSync(join(dockPath, file));
+    if (files.length > 1) {
+      hash.update(`${file}\0${bytes.length}\0`);
+    }
+    hash.update(bytes);
   }
   return `sha256:${hash.digest("hex")}`;
 }
@@ -132,18 +143,54 @@ export function requireTrustedDock(dockPath: string, harness: Harness, userHome:
 }
 
 function trustedEntries(text: string, record: TrustRecord): string[] {
-  const header = new RegExp(`^\\[${record.table}\\.(?:'([^']*)'|"((?:[^"\\\\]|\\\\.)*)")\\]$`);
-  const entries: string[] = [];
-  let current: string | undefined;
+  const header = /^\[\s*([A-Za-z0-9_-]+)\s*\.\s*('[^']*'|"(?:[^"\\]|\\.)*")\s*\]\s*(?:#.*)?$/;
+  const assignment = /^([A-Za-z0-9_-]+|"[^"\\]*"|'[^']*')\s*=\s*(.*?)\s*(?:#[^"']*)?$/;
+  const tables = new Map<string, string[] | undefined>();
+  let current: string[] | undefined;
+  let multiline: string | undefined;
   for (const line of text.split(/\r?\n/).map((raw) => raw.trim())) {
+    const inside = multiline !== undefined;
+    for (const delimiter of ['"""', "'''"]) {
+      if ((multiline ?? delimiter) === delimiter && line.split(delimiter).length % 2 === 0) {
+        multiline = multiline === undefined ? delimiter : undefined;
+      }
+    }
+    if (inside || line.includes('"""') || line.includes("'''")) {
+      continue;
+    }
     if (line.startsWith("[")) {
       const match = header.exec(line);
-      current = match === null ? undefined : (match[1] ?? (JSON.parse(`"${match[2]}"`) as string));
-    } else if (current !== undefined && record.trusted.test(line)) {
-      entries.push(current);
+      const key = match?.[1] === record.table && match[2] !== undefined ? tomlKey(match[2]) : undefined;
+      current = key === undefined || tables.has(key) ? undefined : [];
+      if (key !== undefined) {
+        tables.set(key, current);
+      }
+      continue;
+    }
+    const pair = assignment.exec(line);
+    if (current !== undefined && pair !== null && pair[1]?.replace(/^(["'])(.*)\1$/, "$2") === record.key) {
+      current.push(pair[2] ?? "");
     }
   }
-  return entries;
+  if (multiline !== undefined) {
+    return [];
+  }
+  return [...tables].filter(([, values]) => values?.length === 1 && record.trusted.test(values[0] ?? "")).map(([key]) => key);
+}
+
+function tomlKey(quoted: string): string | undefined {
+  if (quoted.startsWith("'")) {
+    return quoted.slice(1, -1);
+  }
+  const escapes: Readonly<Record<string, string>> = { b: "\b", t: "\t", n: "\n", f: "\f", r: "\r", e: "\x1b", '"': '"', "\\": "\\" };
+  let valid = true;
+  const key = quoted.slice(1, -1).replace(/\\(u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|.?)/g, (_, code: string) => {
+    const point = code.length > 1 ? Number.parseInt(code.slice(1), 16) : Number.NaN;
+    const text = point <= 0x10ffff && !(point >= 0xd800 && point <= 0xdfff) ? String.fromCodePoint(point) : escapes[code];
+    valid &&= text !== undefined;
+    return text ?? "";
+  });
+  return valid ? key : undefined;
 }
 
 function mainCheckout(dockPath: string): string {
@@ -174,6 +221,8 @@ function crewSettings(dockPath: string, harness: Harness, paths: KitPaths): Crew
       const deny = [
         "Edit(./.claude/**)",
         "Edit(./.grok/**)",
+        "Edit(~/.grok/**)",
+        "Edit(~/.claude/**)",
         ...protectedPaths.map((path) => `Edit(${posixPath(path)}/**)`),
         ...secretPaths.flatMap((path) => [`Read(${posixPath(path)}/**)`, `Edit(${posixPath(path)}/**)`]),
         "Bash(git push *)",
@@ -189,7 +238,9 @@ function crewSettings(dockPath: string, harness: Harness, paths: KitPaths): Crew
         ...secretPaths.flatMap((path) => under("Read", path)),
         ...new Set([`Write(*${sep}.cursor${sep}*)`, "Write(*/.cursor/*)"]),
         "Shell(git push)",
+        "Shell(git.exe push)",
         "Shell(gh)",
+        "Shell(gh.exe)",
         "Shell(*:*mc.ts*)",
       ];
       return { files: { ".cursor/cli.json": json({ permissions: { allow: [], deny } }) }, denies: deny };
@@ -209,7 +260,7 @@ function crewSettings(dockPath: string, harness: Harness, paths: KitPaths): Crew
       ];
       const mcTs = [...new Set([join(resolve(paths.missionControl), "ground-support", "runner", "mc.ts"), `${posixPath(paths.missionControl)}/ground-support/runner/mc.ts`])];
       const rules = [
-        `prefix_rule(pattern = ["git", "push"], decision = "forbidden")`,
+        `prefix_rule(pattern = [["git", "git.exe"], "push"], decision = "forbidden")`,
         `prefix_rule(pattern = [["gh", "gh.exe"]], decision = "forbidden")`,
         `prefix_rule(pattern = [["node", "node.exe"], ${JSON.stringify(mcTs)}], decision = "forbidden")`,
       ];

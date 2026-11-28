@@ -3,12 +3,12 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameS
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { type Profile, readStation, type Station } from "./catalog.ts";
-import { createDock, type Dock, MISSION_ID } from "./dock.ts";
+import { createDock, type Dock, MISSION_ID, removeDock } from "./dock.ts";
 import { checkEnvironment } from "./environment.ts";
 import type { Forge } from "./forge.ts";
 import { git } from "./git.ts";
 import { gatherLandFacts, land, type LandRecord, readLandRecord, writeLandRecord } from "./land.ts";
-import { type Harness, type KitManifest, kitDigest, kitManifest, packKit, requireMeasuredDenies, requireTrustedDock } from "./kit.ts";
+import { type Harness, type KitManifest, kitDigest, kitManifest, type PackedKit, packKit, parseHarness, requireMeasuredDenies, requireTrustedDock } from "./kit.ts";
 import { appendEntry, type LogEntry, type LogPaths, readLog } from "./mission-log.ts";
 import { type Exit, recover } from "./recovery.ts";
 import { fix } from "./fix.ts";
@@ -160,12 +160,18 @@ function dock(context: Context, stationName: string, missionId: string, briefFil
   });
   mkdirSync(join(created.path, ".mission"), { recursive: true });
   writeFileSync(join(created.path, ".mission", "brief.md"), brief);
-  const kit = packKit(created.path, context.roster.crew.harness, {
-    missionControl: context.missionControl,
-    flightRecords: context.flightRecordsRoot,
-    simKeys: context.simKeys,
-    backups: context.backups,
-  });
+  let kit: PackedKit;
+  try {
+    kit = packKit(created.path, context.roster.crew.harness, {
+      missionControl: context.missionControl,
+      flightRecords: context.flightRecordsRoot,
+      simKeys: context.simKeys,
+      backups: context.backups,
+    });
+  } catch (error) {
+    removeDock(created, context.docksRoot);
+    throw error;
+  }
   const state: MissionState = { missionId, station: station.name, dock: created, kitDigest: kit.digest };
   writeState(context, state);
   const manifest = kitManifest(context.missionControl, created.path, context.roster.crew.harness, context.profile.name, kit);
@@ -487,7 +493,8 @@ function readState(context: Context, missionId: string): MissionState {
 
 function readGatedState(context: Context, missionId: string): MissionState {
   const state = readState(context, missionId);
-  const { harness } = JSON.parse(readFileSync(join(recordsDir(context, missionId), "kit.json"), "utf8")) as KitManifest;
+  const kitPath = join(recordsDir(context, missionId), "kit.json");
+  const harness = existsSync(kitPath) ? parseHarness((JSON.parse(readFileSync(kitPath, "utf8")) as KitManifest).harness) : "claude-code";
   if (kitDigest(state.dock.path, harness) !== state.kitDigest) {
     throw new Error(`the Crew's permission settings in ${state.dock.path} changed since Dock; the Flight Director decides what follows`);
   }

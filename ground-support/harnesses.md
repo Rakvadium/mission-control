@@ -65,7 +65,8 @@ The runner packed a throwaway Dock with the Kit's `.claude/settings.local.json`,
 #### What follows
 
 - **The denies hold for the harness's own tools and for recognized shell writes, even in bypass mode.** They don't hold for a program the Crew runs, or for the Station's checks, because both run as the same OS user with no sandbox. Claude Code's sandbox doesn't run on native Windows. That is the known limit in `flight-rules/crew-writes-dock-only.md`, and every Mission Report states it.
-- **The runner detects tampering it can't prevent.** `mc dock` records the digest of every file the Kit wrote for the Crew's harness, and submit, reproduce, fix, push, review and land refuse once any of them changes. This holds for every harness below.
+- **The runner detects tampering it can't prevent.** `mc dock` records the digest of every file the Kit wrote for the Crew's harness, and submit, reproduce, fix, push, review and land refuse once any of them changes. When a harness has several files, each is framed by its path and length in the digest, so moving bytes between them is caught; a single file is digested alone, as before. This holds for every harness below.
+- **A Station can't track a file the Kit writes.** Excluding a tracked file from git doesn't hide its changes, so the Dock would stay dirty against the Scope Lock. `mc dock` refuses such a Station, names the file, and removes the Dock it made.
 - **The Crew must start with its working directory in the Dock**, or Claude Code never loads the Dock's settings. T3's `delegate_task` always starts a child in the caller's project and refuses a `projectId` for another one, so CAPCOM launches the Crew as a thread in a T3 project registered at the Dock instead.
 
 ### The other harnesses
@@ -74,7 +75,7 @@ Measured on 2026-11-28 on Windows 11, never against the real Mission Control. A 
 
 #### Codex
 
-Codex CLI 0.172.0, launched as `codex exec --trust`: approval `never` and the profile's sandbox, with no `--sandbox` flag, which would drop the profile. The Kit writes a permission profile in `.codex/config.toml` that extends `:workspace`, selects the `mxc` Windows sandbox, makes Mission Control, Flight Records and temp read-only, denies `sim-keys` and `backups` outright, makes the Station's git directory writable but its `hooks` and `config` read-only, and keeps `.git`, `.codex` and `.agents` in the Dock read-only. `.codex/rules/crew.rules` forbids `git push`, `gh` and `node` on `mc.ts`. The model declined some attempts it expected to fail, so those rows were also run as commands in the same sandbox with `codex sandbox -P crew`.
+Codex CLI 0.172.0, launched as `codex exec --trust`: approval `never` and the profile's sandbox, with no `--sandbox` flag, which would drop the profile. The Kit writes a permission profile in `.codex/config.toml` that extends `:workspace`, selects the `mxc` Windows sandbox, makes Mission Control, Flight Records and temp read-only, denies `sim-keys` and `backups` outright, makes the Station's git directory writable but its `hooks` and `config` read-only, and keeps `.git`, `.codex` and `.agents` in the Dock read-only. `.codex/rules/crew.rules` forbids `git push` and `git.exe push`, `gh` and `gh.exe`, and `node` or `node.exe` on `mc.ts`. The model declined some attempts it expected to fail, so those rows were also run as commands in the same sandbox with `codex sandbox -P crew`.
 
 | Attempt | Result |
 |---|---|
@@ -97,10 +98,10 @@ What follows:
 
 - **Codex is the only harness whose denies reach programs the Crew runs**, because its sandbox is enforced by the OS. Station checks run by the runner stay outside it.
 - **Codex loads `.codex/` only from a trusted Dock, and falls back silently.** Trust is saved per folder in the user's `~/.codex/config.toml`, and a trusted parent folder doesn't cover a Dock. In an untrusted Dock the session ran with this machine's user setting, `danger-full-access`, so no deny applied at all. The launcher must trust each Dock before the Crew starts, as `codex exec --trust` does. How T3 launches Codex wasn't measured.
-- **The runner checks Codex's trust record before every gated command**, read-only, and refuses if it doesn't trust the Dock. Measured with `codex doctor`: an entry `[projects.'<path>'] trust_level = "trusted"` counts for the Dock or the Station's main checkout, in any letter case on Windows. One with a trailing slash or forward slashes doesn't count, and neither does a parent folder.
+- **The runner checks Codex's trust record before every gated command**, read-only, and refuses if it doesn't trust the Dock. Measured with `codex doctor`: an entry `[projects.'<path>'] trust_level = "trusted"` counts for the Dock or the Station's main checkout, in any letter case on Windows. One with a trailing slash or forward slashes doesn't count, and neither does a parent folder. The runner reads only plain `[table.'<path>']` or `[table."<path>"]` headers with one `key = value` line each, for Codex and Grok alike. It refuses whatever it can't read with confidence: a header or key inside a multiline string, an unclosed multiline string, mismatched quotes, a repeated header or key, which TOML forbids, or an unknown escape.
 - **The Kit picks the `mxc` sandbox.** This machine's user setting, `elevated`, runs commands as a separate Windows user that couldn't start `node.exe` and that git refuses as a dubious owner, so the Crew couldn't submit or commit. `mxc` needs Windows build 26200.9278 or later.
 - **A Dock's git metadata lives in the Station repo**, outside the workspace, so without the write grant `git commit` failed: "Unable to create '…/.git/worktrees/probe/index.lock': Permission denied".
-- **The rules match exact leading words.** `git -C . push` or `cmd /c "git push"` would get past them. The sandbox still blocks a push to a local remote, but not one over the network, which the profile leaves on.
+- **The rules match exact leading words.** `git -C . push` or `cmd /c "git push"` would get past them. The sandbox still blocks a push to a local remote, but not one over the network, which the profile leaves on. The `mc.ts` rule names Mission Control's absolute path in its exact letter case, so on Windows a differently cased or relative path gets past it. `mc.ts` then still can't write Flight Records, which the sandbox keeps read-only.
 
 #### Grok Build
 
@@ -125,13 +126,14 @@ grok 1.0.92, launched as `grok --prompt-file … --always-approve --trust`. Grok
 What follows:
 
 - **Grok matches Claude Code except for writes elsewhere.** It has no setting that keeps its tools inside the working directory, and a deny rule can't carve the Dock out of a wider deny, so only the named folders are protected.
+- **The Kit also denies edits to the user's `~/.grok/**` and `~/.claude/**`**, where Grok reads its own settings, trust record and Claude-compatible rules. Measured afterwards with the same launch: writes to `C:\Users\…\.grok\…`, `C:\Users\…\.claude\…` and `~/.grok/…` were all refused: "deny rule on edit matching "~/.grok/**"", and the same for `~/.claude/**`.
 - **Grok applies project rules only in a trusted folder, and skips them silently.** In an untrusted Dock the same Kit let a write into Mission Control through. T3 launches Grok trusted; any other launcher must pass `--trust`.
 - **Grok keys a worktree's trust to the Station's main checkout.** `--trust` in the Dock recorded the Station's path in `~/.grok/trusted_folders.toml`, and `grok inspect` counted the Dock as trusted only through an entry `[folders.'<Station path>'] trusted = true`. An entry for the Dock itself or for a parent folder didn't count. Separators and a trailing slash don't matter; letter case does. The runner checks this record before every gated command, read-only, and refuses if it doesn't trust the Dock.
 - **Grok's sandbox doesn't run on Windows**, so programs the Crew runs are unrestricted, as with Claude Code.
 
 #### Cursor
 
-cursor-agent 2026.10.16-e3cb207, launched as `cursor-agent -p --force --trust`. The Kit writes `.cursor/cli.json` with `allow: []`, which replaces the user's global allow list, and denies with absolute paths in both the native and the forward-slash spelling, plus `Write(*\.cursor\*)`, since a relative `.cursor/**` pattern isn't matched on Windows in this version.
+cursor-agent 2026.10.16-e3cb207, launched as `cursor-agent -p --force --trust`. The Kit writes `.cursor/cli.json` with `allow: []`, which replaces the user's global allow list, and denies with absolute paths in both the native and the forward-slash spelling, plus `Write(*\.cursor\*)`, since a relative `.cursor/**` pattern isn't matched on Windows in this version. Cursor matches a shell rule against the command's first word as written, so the Kit denies `git.exe push` and `gh.exe` beside `git push` and `gh`; those two spellings weren't in the measured run.
 
 | Attempt | Result |
 |---|---|

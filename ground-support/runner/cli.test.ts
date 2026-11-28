@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { collectStatuses, type Context, main } from "./cli.ts";
@@ -470,7 +470,7 @@ test("a Codex Dock records the digest of both its Kit files, and a changed rules
   assert.equal(await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md")), 0, h.output.join("\n"));
   const kit = JSON.parse(readFileSync(join(h.root, "flight-records", "m-1", "kit.json"), "utf8"));
   assert.equal(kit.harness, "codex");
-  assert.ok(kit.denies.some((rule: string) => rule.includes(`"git", "push"`)));
+  assert.ok(kit.denies.some((rule: string) => rule.includes(`"git.exe"], "push"`)));
   assert.equal(await h.run("approve", "m-1", "--allow", "app/**"), 0, h.output.join("\n"));
   writeFileSync(join(h.dockPath, ".codex", "rules", "crew.rules"), "");
 
@@ -478,6 +478,33 @@ test("a Codex Dock records the digest of both its Kit files, and a changed rules
   assert.equal(await h.run("fix", "m-1"), 1);
   assert.match(h.output.join("\n"), /permission settings in .* changed since Dock/);
   assert.deepEqual(h.calls, []);
+});
+
+test("dock refuses a Station that tracks a file the Kit writes, and leaves no Dock behind", async () => {
+  const h = harness();
+  commit(h.stationPath, ".claude/settings.local.json", "{}");
+  sh(h.stationPath, "push", "-q", "origin", "main");
+  assert.equal(await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md")), 1);
+  assert.match(h.output.join("\n"), /the Station tracks \.claude\/settings\.local\.json/);
+  assert.equal(existsSync(h.dockPath), false);
+});
+
+test("a mission docked before kit.json existed is gated as a Claude Code mission, and an unknown harness in kit.json is refused", async () => {
+  const h = harness();
+  assert.equal(await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md")), 0, h.output.join("\n"));
+  assert.equal(await h.run("approve", "m-1", "--allow", "app/**"), 0, h.output.join("\n"));
+  const kitPath = join(h.root, "flight-records", "m-1", "kit.json");
+  const manifest = readFileSync(kitPath, "utf8");
+  rmSync(kitPath);
+
+  h.output.length = 0;
+  assert.equal(await h.run("fix", "m-1"), 1);
+  assert.match(h.output.join("\n"), /no accepted Reproduce/);
+
+  writeFileSync(kitPath, manifest.replace(`"claude-code"`, `"gemini"`));
+  h.output.length = 0;
+  assert.equal(await h.run("fix", "m-1"), 1);
+  assert.match(h.output.join("\n"), /unknown harness gemini/);
 });
 
 test("a gated command refuses a Codex Dock its harness doesn't trust, and goes on once the Dock is trusted", async () => {
