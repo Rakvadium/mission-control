@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -59,6 +59,8 @@ test("CAPCOM's message is the request, then the Station when the request doesn't
   assert.equal(capcomTitle("Bug on caleb-mills-dev: the nav link 404s on mobile", "fix-nav"), "CAPCOM: fix-nav");
   assert.equal(capcomTitle("Bug on caleb-mills-dev: the nav link 404s on mobile\nmore"), "CAPCOM: Bug on caleb-mills-dev: the nav link…");
   assert.equal(capcomTitle("Fix the sum"), "CAPCOM: Fix the sum");
+  assert.equal(capcomTitle(`Fix ${"x".repeat(200)}`).length, 60);
+  assert.equal(capcomMessage("Bug on sim.station", "sim+station"), "Bug on sim.station\nStation: sim+station");
 });
 
 test("the Crew Roster's capcom harness maps to T3's provider instance id, and the model passes through", () => {
@@ -86,6 +88,22 @@ test("a launch starts CAPCOM's thread in the Mission Control root with the messa
     },
   ]);
   assert.deepEqual(readLaunches(l.file), [{ threadId: THREAD, title: "CAPCOM: sim-fix-1", station: "sim-station", missionId: "sim-fix-1", request: "The sum is off by one.\nSee test/sum.test.js.", at: "2026-11-28T10:00:00.000Z" }]);
+});
+
+test("an unreadable launches file is set aside, not lost, and the launch is recorded fresh", async () => {
+  const l = launcher();
+  writeFileSync(l.file, "{\"half\":");
+  await launchMission(l, { station: "sim-station", request: "Fix the sum" });
+  assert.deepEqual(readLaunches(l.file).map((launch) => launch.title), ["CAPCOM: Fix the sum"]);
+  const aside = readdirSync(l.root).filter((name) => name.startsWith("launches.json.unreadable-"));
+  assert.equal(aside.length, 1);
+  assert.equal(readFileSync(join(l.root, aside[0]!), "utf8"), "{\"half\":");
+  assert.equal(existsSync(`${l.file}.tmp`), false);
+});
+
+test("an empty thread id in T3's JSON falls through to the id in its text", async () => {
+  const l = launcher(`process.stdout.write(JSON.stringify({threadId:"",note:"thread ${THREAD}"}));`);
+  assert.equal((await launchMission(l, { station: "sim-station", request: "Fix the sum" })).threadId, THREAD);
 });
 
 test("a thread id is read from plain text when T3 prints no JSON, and launches append in order", async () => {

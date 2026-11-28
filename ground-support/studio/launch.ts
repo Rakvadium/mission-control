@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import { runCheck } from "../runner/run-check.ts";
@@ -15,6 +15,7 @@ export const MISSING_CLI = "T3's command-line tool wasn't found; open T3 Code on
 const PROVIDERS: Readonly<Record<string, string>> = { "claude-code": "claudeAgent", codex: "codex", antigravity: "antigravity", "grok-build": "grok", cursor: "cursor" };
 const TIMEOUT_MS = 60_000;
 const TITLE_WORDS = 6;
+const TITLE_CHARS = 60;
 
 const envValue = (env: Readonly<Record<string, string>>, key: string): string | undefined => {
   const match = Object.keys(env).find((name) => name.toUpperCase() === key);
@@ -46,7 +47,8 @@ export function capcomFlags(root: string): string[] {
 
 export function capcomMessage(request: string, station: string, missionId?: string): string {
   const lines = [request.trim()];
-  if (!new RegExp(`(?<![\\w-])${station}(?![\\w-])`).test(request)) lines.push(`Station: ${station}`);
+  const name = station.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  if (!new RegExp(`(?<![\\w-])${name}(?![\\w-])`).test(request)) lines.push(`Station: ${station}`);
   if (missionId !== undefined) lines.push(`Use mission id ${missionId}.`);
   return lines.join("\n");
 }
@@ -54,11 +56,23 @@ export function capcomMessage(request: string, station: string, missionId?: stri
 export function capcomTitle(request: string, missionId?: string): string {
   if (missionId !== undefined) return `CAPCOM: ${missionId}`;
   const words = (request.trim().split(/\r?\n/)[0] ?? "").split(/\s+/).filter(Boolean);
-  return `CAPCOM: ${words.slice(0, TITLE_WORDS).join(" ")}${words.length > TITLE_WORDS ? "…" : ""}`;
+  const title = `CAPCOM: ${words.slice(0, TITLE_WORDS).join(" ")}${words.length > TITLE_WORDS ? "…" : ""}`;
+  return title.length > TITLE_CHARS ? `${title.slice(0, TITLE_CHARS - 1)}…` : title;
 }
 
 export function readLaunches(file: string): LaunchRecord[] {
-  return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as LaunchRecord[]) : [];
+  if (!existsSync(file)) return [];
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
+    if (Array.isArray(parsed)) return parsed as LaunchRecord[];
+  } catch {}
+  renameSync(file, `${file}.unreadable-${Date.now()}`);
+  return [];
+}
+
+function writeLaunches(file: string, launches: readonly LaunchRecord[]): void {
+  writeFileSync(`${file}.tmp`, `${JSON.stringify(launches, null, 2)}\n`);
+  renameSync(`${file}.tmp`, file);
 }
 
 async function t3(launcher: Launcher, args: string[], input = ""): Promise<string> {
@@ -94,11 +108,11 @@ export async function launchMission(launcher: Launcher, input: Record<string, un
   const title = capcomTitle(request, missionId);
   const out = await t3(launcher, ["thread", "start", "--title", title, ...capcomFlags(launcher.root), "--json", launcher.root, "-"], capcomMessage(request, station, missionId));
   const json = parse(out);
-  const threadId = [json?.threadId, (json?.thread as Record<string, unknown> | undefined)?.threadId, json?.id].find((id) => typeof id === "string") as string | undefined
+  const threadId = [json?.threadId, (json?.thread as Record<string, unknown> | undefined)?.threadId, json?.id].find((id) => typeof id === "string" && id !== "") as string | undefined
     ?? /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.exec(out)?.[0];
   if (threadId === undefined) throw new Error(`t3 thread start printed no thread id: ${out.slice(0, 200)}`);
   const record: LaunchRecord = { threadId, title, station, ...(missionId === undefined ? {} : { missionId }), request, at: at.toISOString() };
-  writeFileSync(launcher.file, `${JSON.stringify([...readLaunches(launcher.file), record], null, 2)}\n`);
+  writeLaunches(launcher.file, [...readLaunches(launcher.file), record]);
   return { threadId, title };
 }
 

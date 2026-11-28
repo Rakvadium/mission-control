@@ -98,15 +98,15 @@ function execute(check: Check, launch: Launch): Promise<CheckResult> {
     const child = spawn(launch.file, launch.args, {
       cwd: check.cwd,
       env: check.env,
-      stdio: ["pipe", "pipe", "pipe"],
+      stdio: [check.input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
       detached: process.platform !== "win32",
       windowsHide: true,
       windowsVerbatimArguments: launch.verbatim,
     });
-    child.stdin.on("error", () => {});
-    child.stdin.end(check.input ?? "");
-    const stdout = capture(child.stdout, check.outputCapBytes);
-    const stderr = capture(child.stderr, check.outputCapBytes);
+    child.stdin?.on("error", () => {});
+    child.stdin?.end(check.input);
+    const stdout = capture(child.stdout!, check.outputCapBytes);
+    const stderr = capture(child.stderr!, check.outputCapBytes);
     let timedOut = false;
     let settled = false;
     const timers: NodeJS.Timeout[] = [];
@@ -127,8 +127,9 @@ function execute(check: Check, launch: Launch): Promise<CheckResult> {
         timers.push(
           setTimeout(() => {
             killTree(child, "SIGKILL");
-            child.stdout.destroy();
-            child.stderr.destroy();
+            child.stdin?.destroy();
+            child.stdout!.destroy();
+            child.stderr!.destroy();
           }, KILL_GRACE_MS),
         );
       }, check.timeoutMs),

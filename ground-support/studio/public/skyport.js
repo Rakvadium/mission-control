@@ -805,7 +805,8 @@ function wireLaunch(card) {
 		const go = card.querySelector("#launch-go");
 		go.disabled = true;
 		go.textContent = "Launching…";
-		const out = await launchMission({ station: form.station.value, request: form.request.value, missionId: form.missionId.value.trim() });
+		const out = await launchMission({ station: form.station.value, request: form.request.value, missionId: form.missionId.value.trim() }).catch((error) => ({ ok: false, error: `Couldn't launch: ${error.message}` }));
+		if (!form.isConnected) return;
 		if (!out.ok) {
 			go.disabled = false;
 			go.textContent = "Launch";
@@ -821,15 +822,15 @@ const showingCapcom = () => !busy() && view.panel.kind === "overview";
 async function refreshThread(id) {
 	view.threads[id] = { ...view.threads[id], loading: true, error: null };
 	if (showingCapcom()) renderCard();
-	const out = await showThread(id);
-	view.threads[id] = out.ok ? { view: out } : { view: view.threads[id].view, error: out.error };
+	const out = await showThread(id).catch((error) => ({ ok: false, error: `Couldn't read the thread: ${error.message}` }));
+	view.threads[id] = { ...view.threads[id], loading: false, ...(out.ok ? { view: out } : { error: out.error }) };
 	if (showingCapcom()) renderCard();
 }
 
 async function sendToCapcom(id, text) {
 	view.threads[id] = { ...view.threads[id], sending: true, error: null, sent: null };
 	if (showingCapcom()) renderCard();
-	const out = await messageCapcom(id, text);
+	const out = await messageCapcom(id, text).catch((error) => ({ ok: false, error: `Couldn't send: ${error.message}` }));
 	view.threads[id] = { ...view.threads[id], sending: false, ...(out.ok ? { sent: `Sent to CAPCOM: ${text.trim()}` } : { error: out.error }) };
 	if (out.ok) view.drafts[id] = "";
 	if (showingCapcom()) renderCard();
