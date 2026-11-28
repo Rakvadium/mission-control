@@ -462,7 +462,7 @@ The core principle: **scripts enforce, agents propose.** Agents draft, build and
 
 ## P6 Special modes
 
-All Deferred. Whether these stay a numbered Phase is open.
+All Deferred except Sim, Sim Station and SimSup, which are MVP. Whether these stay a numbered Phase is open.
 
 **Sim** [NASA] · MVP
 - Real: flight control teams train in scripted simulations, with a SimSup injecting faults.
@@ -485,7 +485,11 @@ All Deferred. Whether these stay a numbered Phase is open.
   - Sim records stay separate from real ones
   - the Reviewer never sees the answer key, and grading happens only in the runner
 
-  In the MVP: `stations/sim-station.md` lists the three seeded-bug scenarios. `mc sim-reset` points the Station at a scenario, the Kit denies the Crew any access to `../sim-keys/`, and `mc sim-grade` runs the hidden acceptance test against the last accepted Fix, recording the grade in `flight-records/sims/`. Sim missions end at the Fix gate.
+  In the MVP: `../sim-keys/README.md` lists the scenarios, one of each kind above. `mc sim-reset` points the Station at a scenario, and the Kit denies the Crew any access to `../sim-keys/` and to the backups folder beside it. `mc sim-grade` grades from Flight Records alone, against the outcome the scenario's key expects. The current Fix is the last accepted Fix under the current Scope Lock, unless a later Fix attempt under that lock was refused, held or entered Safe Mode. For a Fix, it runs the hidden acceptance test against the current Fix; for no Fix, it passes only when there is no current Fix. It refuses a mission docked on another scenario's commit, or one with gate records but no `state.json`. A mission with no records at all, because CAPCOM held before docking or the mission ID is wrong, grades as `no-records`, which never passes: SimSup confirms the Hold from CAPCOM's thread. It records the grade in `flight-records/sims/`. Sim missions end at the Fix gate.
+
+**SimSup** [NASA] · MVP
+- Real: the Simulation Supervisor, who scripts a simulation and injects its faults.
+- Factory: whoever runs a Sim, the Flight Director or an agent they assign. SimSup resets the Sim Station, hands CAPCOM the scenario's request, plays the Flight Director for every question and Hold using only what the scenario's key says, and runs `mc sim-grade`. CAPCOM, the Crew and the Reviewer never see the key.
 
 **Prototype** [NASA] · Deferred
 - Real: technology demonstrations prove an approach before an operational mission.

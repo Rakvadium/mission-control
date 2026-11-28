@@ -21,7 +21,7 @@ export type Dock = {
 
 export class DockRefused extends Error {}
 
-const MISSION_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
+export const MISSION_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const MISSION_DIR = ".mission/";
 
 export function createDock(request: DockRequest): Dock {

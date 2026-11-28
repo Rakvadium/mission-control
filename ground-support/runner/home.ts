@@ -18,6 +18,7 @@ export function homeContext(): Context {
   return {
     missionControl: home,
     simKeys: resolve(home, "..", "sim-keys"),
+    backups: resolve(home, "..", "backups"),
     catalogDir: join(home, "stations"),
     docksRoot: resolve(home, "..", "docks"),
     flightRecordsRoot: resolve(home, "..", "flight-records"),

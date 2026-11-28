@@ -70,6 +70,7 @@ function harness(reviewerProvider = "openai", crewHarness: CrewHarness = "claude
   const context: Context = {
     missionControl: join(root, "mission-control"),
     simKeys: join(root, "sim-keys"),
+    backups: join(root, "backups"),
     catalogDir,
     docksRoot: join(root, "docks"),
     flightRecordsRoot: join(root, "flight-records"),
@@ -521,4 +522,22 @@ test("one mission with corrupt records is reported as unreadable and needs you, 
   assert.deepEqual(all.map((s) => [s.missionId, s.stage, s.needsYou]), [["m-1", "awaiting-approval", true], ["m-2", "unreadable", true]]);
   assert.match(all[1]?.detail ?? "", /can't be read/);
   assert.throws(() => collectStatuses(h.context, "m-2"));
+});
+
+test("sim-grade reports a mission with no records as no-records, never as a pass, and refuses an invalid mission id", async () => {
+  const h = harness();
+  for (const [name, key] of [["held", { expect: "no-fix" }], ["fixed", {}]] as const) {
+    mkdirSync(join(h.root, "sim-keys", name), { recursive: true });
+    writeFileSync(join(h.root, "sim-keys", name, "key.json"), JSON.stringify({ tag: `scenario/${name}`, acceptance: "test/acceptance.test.js", ...key }));
+  }
+  assert.equal(await h.run("sim-grade", "sim-1", "held"), 1, h.output.join("\n"));
+  assert.equal(await h.run("sim-grade", "sim-2", "fixed"), 1, h.output.join("\n"));
+  assert.equal(await h.run("sim-grade", "../escape", "held"), 1, h.output.join("\n"));
+  assert.deepEqual(h.output, [
+    "Sim held for sim-1, expecting no-fix: no-records (no records found for sim-1)",
+    "Sim fixed for sim-2, expecting fix: no-records (no records found for sim-2)",
+    "error: invalid mission id: ../escape",
+  ]);
+  assert.equal(JSON.parse(readFileSync(join(h.root, "flight-records", "sims", "sim-1.json"), "utf8")).outcome, "no-records");
+  assert.equal(existsSync(join(h.root, "flight-records", "sims", "..", "escape.json")), false);
 });
