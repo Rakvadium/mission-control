@@ -2,10 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { readStation } from "../runner/catalog.ts";
 import { type Context, collectStatuses, readMissionLog } from "../runner/cli.ts";
-import { gateAttempts, type GateAttempt } from "../runner/gate.ts";
 import type { LogEntry } from "../runner/mission-log.ts";
-import { storedReviews } from "../runner/review.ts";
-import type { ScopeLock } from "../runner/scope-lock.ts";
 import { CLI, firstParagraph, ROSTER, SUBMIT } from "./graph.ts";
 import { ItemError } from "./items.ts";
 import { MISSION_ID } from "./skyport.ts";
@@ -113,13 +110,18 @@ export function flightPlan(root: string): FlightPlan {
   try {
     const block = /```json\r?\n([\s\S]*?)\r?\n```/.exec(profileRaw)?.[1];
     const value = block === undefined ? undefined : (JSON.parse(block) as { retryBudget?: unknown }).retryBudget;
-    retryBudget = typeof value === "number" ? value : null;
+    retryBudget = typeof value === "number" && Number.isInteger(value) && value > 0 ? value : null;
   } catch {
     retryBudget = null;
   }
   if (retryBudget === null) problems.push(`${profilePath} has no retryBudget for the runner`);
 
-  const roster = existsSync(join(root, ROSTER)) ? (JSON.parse(readFileSync(join(root, ROSTER), "utf8")) as Record<string, Record<string, string>>) : {};
+  let roster: Record<string, Record<string, string>> = {};
+  try {
+    roster = existsSync(join(root, ROSTER)) ? (JSON.parse(readFileSync(join(root, ROSTER), "utf8")) as Record<string, Record<string, string>>) : {};
+  } catch (error) {
+    problems.push(`${ROSTER} can't be read: ${(error as Error).message}`);
+  }
   const lanes: Lane[] = [
     FLIGHT_DIRECTOR,
     ...Object.entries(roster).map(([id, a]) => ({ id, label: id === "capcom" ? "CAPCOM" : `${id[0]?.toUpperCase()}${id.slice(1)}`, provider: a.provider ?? "", harness: a.harness ?? "", model: a.model ?? "" })),
@@ -131,7 +133,13 @@ export function flightPlan(root: string): FlightPlan {
   const runnerSource = existsSync(runnerDir)
     ? readdirSync(runnerDir).filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts")).map((f) => readFileSync(join(runnerDir, f), "utf8")).join("\n")
     : "";
-  const logKinds = new Set([...runnerSource.matchAll(/appendEntry\([^"]*"([a-z-]+)"/g)].map((m) => m[1]));
+  const writers = runnerSource.split(/\n(?=(?:export )?(?:async )?function )/).filter((chunk) => /\b(?:writeFileSync|mkdirSync|cpSync|renameSync)\(/.test(chunk));
+  const writes = (record: string): boolean => {
+    const literal = `"${record.replace(/\./g, "\\.")}"`;
+    const names = [literal, ...[...runnerSource.matchAll(new RegExp(`const (\\w+) = ${literal};`, "g"))].map((m) => m[1] ?? "")];
+    return writers.some((chunk) => names.some((name) => new RegExp(`(?<![\\w-])${name}(?![\\w-])`).test(chunk)));
+  };
+  const logKinds =new Set([...runnerSource.matchAll(/appendEntry\([^"]*"([a-z-]+)"/g)].map((m) => m[1]));
 
   const steps: PlanStep[] = STEPS.map((spec) => {
     const stage = spec.stage === undefined ? null : stages.find((s) => s.name === spec.stage) ?? null;
@@ -141,18 +149,16 @@ export function flightPlan(root: string): FlightPlan {
     if (stage !== null && lane !== undefined && !stage.owner.toLowerCase().includes(lane.label.toLowerCase())) {
       problems.push(`${profilePath} gives ${stage.name} to ${stage.owner}, not ${lane.label}`);
     }
-    if (stage !== null && spec.kind === "gate" && !stage.gate.startsWith("Automatic")) problems.push(`${profilePath} doesn't make ${stage.name} an automatic gate`);
-    if (stage !== null && spec.kind === "hold" && !stage.gate.startsWith("Built-in Hold")) problems.push(`${profilePath} doesn't make ${stage.name} a Built-in Hold`);
     const gateCommand = stage === null ? undefined : /`(mc [a-z-]+)`/.exec(stage.gate)?.[1];
     if (spec.kind === "gate" && gateCommand !== undefined && !(spec.runs ?? []).includes(gateCommand)) {
       problems.push(`${profilePath} gates ${stage?.name} with ${gateCommand}, which the Flight Plan doesn't run`);
     }
     for (const command of spec.runs ?? []) {
-      const known = command === "submit.ts" ? existsSync(join(root, SUBMIT)) : new RegExp(`^\\s*${command}\\b`, "m").test(usage);
+      const known = command === "submit.ts" ? existsSync(join(root, SUBMIT)) : new RegExp(`^\\s*${command}(?![\\w-])`, "m").test(usage);
       if (!known) problems.push(`the runner has no ${command}`);
     }
     for (const record of spec.records ?? []) {
-      if (!runnerSource.includes(`"${record}"`)) problems.push(`the runner never writes ${record}`);
+      if (!writes(record)) problems.push(`the runner never writes ${record}`);
     }
     for (const kind of spec.logs ?? []) {
       if (!logKinds.has(kind)) problems.push(`the runner never logs ${kind}`);
@@ -187,7 +193,16 @@ export function flightPlan(root: string): FlightPlan {
     };
   });
   for (const stage of stages) {
-    if (!STEPS.some((s) => s.stage === stage.name)) problems.push(`${profilePath} Stage ${stage.number}, ${stage.name}, has no place on the Flight Plan`);
+    const kinds = STEPS.filter((s) => s.stage === stage.name).map((s) => s.kind);
+    if (kinds.length === 0) {
+      problems.push(`${profilePath} Stage ${stage.number}, ${stage.name}, has no place on the Flight Plan`);
+      continue;
+    }
+    const automatic = stage.gate.startsWith("Automatic");
+    const hold = stage.gate.startsWith("Built-in Hold");
+    if (kinds.includes("gate") !== automatic) problems.push(automatic ? `${profilePath} makes ${stage.name} an automatic gate, which the Flight Plan doesn't draw` : `${profilePath} doesn't make ${stage.name} an automatic gate`);
+    if (kinds.includes("hold") !== hold) problems.push(hold ? `${profilePath} makes ${stage.name} a Built-in Hold, which the Flight Plan doesn't draw` : `${profilePath} doesn't make ${stage.name} a Built-in Hold`);
+    if (automatic && !/`mc [a-z-]+`/.test(stage.gate)) problems.push(`${profilePath} names no mc command for the ${stage.name} gate`);
   }
 
   const edges: PlanEdge[] = [
@@ -228,15 +243,27 @@ export type FlightLog = {
 };
 
 const short = (sha: unknown): string => (typeof sha === "string" ? sha.slice(0, 7) : "");
-const VERDICT_TONE: Record<GateAttempt["verdict"], Tone> = { accepted: "done", refused: "refused", infrastructure: "refused", hold: "hold", "safe-mode": "hold" };
+const texts = (value: unknown): string[] => (Array.isArray(value) ? value.map(String) : []);
+const objects = (value: unknown): Record<string, unknown>[] => (Array.isArray(value) ? value.filter((v): v is Record<string, unknown> => typeof v === "object" && v !== null) : []);
+const VERDICT_TONE: Record<string, Tone> = { accepted: "done", refused: "refused", infrastructure: "refused", hold: "hold", "safe-mode": "hold" };
 
-function scopeLocks(recordsDir: string): ScopeLock[] {
-  const directory = join(recordsDir, "scope-locks");
+function records(recordsDir: string, folder: string, keep: RegExp, problems: string[]): { source: string; value: Record<string, unknown> }[] {
+  const directory = join(recordsDir, folder);
   if (!existsSync(directory)) return [];
   return readdirSync(directory)
-    .filter((name) => /^\d{4}\.json$/.test(name))
+    .filter((name) => keep.test(name))
     .sort()
-    .map((name) => JSON.parse(readFileSync(join(directory, name), "utf8")) as ScopeLock);
+    .flatMap((name) => {
+      const source = `${folder}/${name}`;
+      try {
+        const value = JSON.parse(readFileSync(join(directory, name), "utf8")) as unknown;
+        if (typeof value === "object" && value !== null && !Array.isArray(value)) return [{ source, value: value as Record<string, unknown> }];
+        problems.push(`${source} isn't a record`);
+      } catch (error) {
+        problems.push(`${source} can't be read: ${(error as Error).message}`);
+      }
+      return [];
+    });
 }
 
 export function flightLog(context: Context, missionId: string): FlightLog | undefined {
@@ -244,11 +271,12 @@ export function flightLog(context: Context, missionId: string): FlightLog | unde
   const recordsDir = join(context.flightRecordsRoot, missionId);
   if (!existsSync(join(recordsDir, "state.json"))) return undefined;
   const problems: string[] = [];
-  const [status] = collectStatuses(context, missionId);
+  const status = collectStatuses(context).find((s) => s.missionId === missionId);
   if (status === undefined) return undefined;
+  if (status.stage === "unreadable") problems.push(status.detail);
   let sim = false;
   try {
-    sim = readStation(context.catalogDir, status.station).sim;
+    sim = status.station !== "" && readStation(context.catalogDir, status.station).sim;
   } catch (error) {
     problems.push((error as Error).message);
   }
@@ -260,50 +288,66 @@ export function flightLog(context: Context, missionId: string): FlightLog | unde
   }
 
   const raw: Omit<FlightEvent, "minutes">[] = [];
-  const locks = scopeLocks(recordsDir);
-  for (const lock of locks) {
-    raw.push({ at: lock.approvedAt, lane: "flight-director", tone: "done", title: `Pre-launch approved · Scope Lock ${lock.id}`, detail: [`allowed ${lock.allowedFiles.join(", ")}`, `base ${short(lock.baseSha)}`], source: `scope-locks/${String(lock.id).padStart(4, "0")}.json` });
+  const add = (source: string, build: () => Omit<FlightEvent, "minutes" | "source">): void => {
+    try {
+      const event = build();
+      if (typeof event.at !== "string" || Number.isNaN(Date.parse(event.at))) problems.push(`${source} has no timestamp`);
+      else raw.push({ ...event, source });
+    } catch (error) {
+      problems.push(`${source} can't be read: ${(error as Error).message}`);
+    }
+  };
+  const locks = records(recordsDir, "scope-locks", /^\d{4}\.json$/, problems);
+  for (const { source, value: l } of locks) {
+    add(source, () => ({ at: l.approvedAt as string, lane: "flight-director", tone: "done", title: `Pre-launch approved · Scope Lock ${String(l.id)}`, detail: [`allowed ${texts(l.allowedFiles).join(", ")}`, `base ${short(l.baseSha)}`] }));
   }
-  const attempts = gateAttempts(recordsDir);
-  for (const a of attempts) {
-    const gate = a.gate === "fix" ? "Fix" : "Reproduce";
-    const expected = a.steps.filter((s) => s.outcome === s.expected).length;
-    raw.push({
-      at: a.at,
+  const attempts = records(recordsDir, "gates", /\.json$/, problems);
+  for (const { source, value: a } of attempts) {
+    const steps = objects(a.steps);
+    const expected = steps.filter((s) => s.outcome === s.expected).length;
+    const flakes = texts(a.flakes);
+    add(source, () => ({
+      at: a.at as string,
       lane: "runner",
-      tone: VERDICT_TONE[a.verdict] ?? "refused",
-      title: `${gate} ${a.verdict}`,
+      tone: VERDICT_TONE[String(a.verdict)] ?? "refused",
+      title: `${a.gate === "fix" ? "Fix" : "Reproduce"} ${String(a.verdict)}`,
       detail: [
-        ...a.reasons,
-        ...(a.steps.length > 0 ? [`${expected} of ${a.steps.length} steps as expected`] : []),
-        `head ${short(a.head)} · Scope Lock ${a.scopeLockId}`,
-        a.charged ? "charged against the retry budget" : "not charged",
-        ...(a.flakes.length > 0 ? [`flakes: ${a.flakes.join(", ")}`] : []),
+        ...texts(a.reasons),
+        ...(steps.length > 0 ? [`${expected} of ${steps.length} steps as expected`] : []),
+        `head ${short(a.head)} · Scope Lock ${String(a.scopeLockId)}`,
+        a.charged === true ? "charged against the retry budget" : "not charged",
+        ...(flakes.length > 0 ? [`flakes: ${flakes.join(", ")}`] : []),
       ],
-      source: "gates/",
-    });
+    }));
   }
-  const reviews = storedReviews(recordsDir);
+  const reviews = records(recordsDir, "reviews", /\.json$/, problems);
   let rounds = 0;
-  for (const r of reviews) {
+  for (const { source, value: r } of reviews) {
     if (r.verdict === "request-changes") rounds += 1;
     const tone: Tone = r.verdict === "approve" ? "done" : rounds >= status.budget.reviewLimit ? "hold" : "refused";
-    raw.push({
-      at: r.at,
+    add(source, () => ({
+      at: r.at as string,
       lane: "reviewer",
       tone,
-      title: `Review ${r.verdict}`,
-      detail: [...r.blocking.map((f) => `blocking: ${f.summary}${f.file === undefined ? "" : ` (${f.file})`}`), `${r.nonBlocking.length} non-blocking`, `sha ${short(r.sha)} · ${r.reviewerProvider} thread ${r.threadId}`],
-      source: "reviews/",
-    });
+      title: `Review ${String(r.verdict)}`,
+      detail: [
+        ...objects(r.blocking).map((f) => `blocking: ${String(f.summary)}${typeof f.file === "string" ? ` (${f.file})` : ""}`),
+        `${objects(r.nonBlocking).length} non-blocking`,
+        `sha ${short(r.sha)} · ${String(r.reviewerProvider)} thread ${String(r.threadId)}`,
+      ],
+    }));
   }
-  const covered = new Set([...(locks.length > 0 ? ["approved"] : []), ...(attempts.length > 0 ? ["reproduce", "fix"] : []), ...(reviews.length > 0 ? ["reviewed"] : [])]);
+  const covered = new Set<string>([
+    ...(locks.length > 0 ? ["approved"] : []),
+    ...["reproduce", "fix"].filter((gate) => attempts.some((a) => a.value.gate === gate)),
+    ...(reviews.length > 0 ? ["reviewed"] : []),
+  ]);
   for (const entry of entries) {
     if (covered.has(entry.kind)) continue;
-    raw.push({ ...logEvent(entry, status.kit), source: `mission.log #${entry.seq}` });
+    add(`mission.log #${entry.seq}`, () => logEvent(entry, status.kit));
   }
 
-  raw.sort((a, b) => a.at.localeCompare(b.at));
+  raw.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   const start = raw[0] === undefined ? 0 : Date.parse(raw[0].at);
   return {
     missionId,
@@ -312,7 +356,7 @@ export function flightLog(context: Context, missionId: string): FlightLog | unde
     stage: status.stage,
     outcome: status.detail,
     pullRequest: status.pullRequest ?? null,
-    fixRuns: attempts.filter((a) => a.gate === "fix").length,
+    fixRuns: attempts.filter((a) => a.value.gate === "fix").length,
     reviewRounds: reviews.length,
     events: raw.map((e) => ({ ...e, minutes: (Date.parse(e.at) - start) / 60000 })),
     problems,
@@ -325,12 +369,12 @@ function logEvent(entry: LogEntry, kit: { readonly harness: string; readonly fli
   const base = { at: entry.at };
   switch (entry.kind) {
     case "docked":
-      return { ...base, lane: "capcom", tone: "done", title: "Docked", detail: [`on ${String(d.branch ?? "")} from ${short(d.baseSha)}`, `packed for ${String(d.crewHarness ?? "")}`, ...(kit ? [`Kit: ${kit.flightRules.length} Flight Rules, ${kit.principles.length} Principles, ${kit.profile}`] : [])] };
+      return { ...base, lane: "capcom", tone: "done", title: "Docked", detail: [`on ${String(d.branch ?? "")} from ${short(d.baseSha)}`, `packed for ${String(d.crewHarness ?? "")}`, ...(kit ? [`Kit: ${texts(kit.flightRules).length} Flight Rules, ${texts(kit.principles).length} Principles, ${String(kit.profile)}`] : [])] };
     case "approved":
-      return { ...base, lane: "flight-director", tone: "done", title: `Pre-launch approved · Scope Lock ${String(d.id ?? "")}`, detail: Array.isArray(d.allowedFiles) ? [`allowed ${d.allowedFiles.join(", ")}`] : [] };
+      return { ...base, lane: "flight-director", tone: "done", title: `Pre-launch approved · Scope Lock ${String(d.id ?? "")}`, detail: [`allowed ${texts(d.allowedFiles).join(", ")}`] };
     case "reproduce":
     case "fix":
-      return { ...base, lane: "runner", tone: VERDICT_TONE[d.verdict as GateAttempt["verdict"]] ?? "refused", title: `${entry.kind === "fix" ? "Fix" : "Reproduce"} ${String(d.verdict ?? "")}`, detail: [...reasons, `head ${short(d.head)}`] };
+      return { ...base, lane: "runner", tone: VERDICT_TONE[String(d.verdict)] ?? "refused", title: `${entry.kind === "fix" ? "Fix" : "Reproduce"} ${String(d.verdict ?? "")}`, detail: [...reasons, `head ${short(d.head)}`] };
     case "reviewed":
       return { ...base, lane: "reviewer", tone: d.verdict === "approve" ? "done" : "refused", title: `Review ${String(d.verdict ?? "")}`, detail: [`${String(d.blocking ?? 0)} blocking`, `sha ${short(d.sha)}`] };
     case "pushed":

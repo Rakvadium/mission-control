@@ -46,7 +46,7 @@ const watched: [string, boolean, (file: string) => boolean, string][] = [
   ...EDITABLE_DIRS.map((dir): [string, boolean, (file: string) => boolean, string] => [join(root, dir), true, () => true, "change"]),
   [root, false, (file) => file === "AGENTS.md", "change"],
   [join(root, "ground-support"), false, (file) => file === "crew-roster.json", "change"],
-  [join(root, "ground-support", "runner"), false, (file) => file === "cli.ts" || file === "submit.ts", "change"],
+  [join(root, "ground-support", "runner"), false, (file) => file.endsWith(".ts") && !file.endsWith(".test.ts"), "change"],
   [homeContext().flightRecordsRoot, true, () => true, "status"],
 ];
 for (const [dir, recursive, wanted, event] of watched) {

@@ -7,7 +7,10 @@ const STAGE_TONE = { landed: "done", recovered: "done", hold: "hold", "safe-mode
 const REPLAY_MS = 450;
 const LANE_COLORS = ["var(--hold)", "var(--info)", "var(--go)", "#ff9fd0", "#c9b6ff"];
 
-const flight = { plan: null, planError: "", statuses: [], sims: new Set(), mission: null, log: null, logError: "", shown: null, timer: 0 };
+const DEFAULT_LANES = [["flight-director", "Flight Director"], ["capcom", "CAPCOM"], ["crew", "Crew"], ["reviewer", "Reviewer"], ["runner", "Runner"]].map(([id, label]) => ({ id, label, provider: "", model: "" }));
+
+const flight = { plan: null, planError: "", statuses: [], sims: new Set(), mission: null, log: null, logError: "", shown: null, timer: 0, ticket: 0, keyStep: null };
+const lanesNow = () => flight.plan?.lanes ?? DEFAULT_LANES;
 
 const laneTop = (lanes, id) => TOP + Math.max(0, lanes.findIndex((l) => l.id === id)) * LANE_H;
 const laneMid = (lanes, id) => laneTop(lanes, id) + LANE_H / 2;
@@ -114,14 +117,16 @@ function renderPlan() {
 	const edges = [...plan.edges].sort((a, b) => order[a.kind] - order[b.kind]).map((e) => edgeSvg(e, plan, at)).join("");
 	$("#plan-canvas").innerHTML = `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Flight Plan for the ${esc(plan.profile.title)} Profile">${markers}${lanesSvg(plan.lanes, width)}${edges}${plan.steps.map((s) => nodeSvg(s, at.get(s.id))).join("")}</svg>`;
 	const svg = $("#plan-canvas svg");
+	const kept = flight.keyStep;
 	svg.querySelectorAll(".node").forEach((node) => {
-		const on = () => focusStep(node.dataset.step);
-		node.addEventListener("mouseenter", on);
-		node.addEventListener("focus", on);
-		node.addEventListener("mouseleave", () => { if (document.activeElement !== node) focusStep(null); });
-		node.addEventListener("blur", () => focusStep(null));
+		node.addEventListener("mouseenter", () => focusStep(node.dataset.step));
+		node.addEventListener("mouseleave", () => focusStep(flight.keyStep));
+		node.addEventListener("focus", () => focusStep((flight.keyStep = node.dataset.step)));
+		node.addEventListener("blur", () => focusStep((flight.keyStep = null)));
 	});
-	focusStep(null);
+	const refocus = kept === null ? null : svg.querySelector(`.node[data-step="${CSS.escape(kept)}"]`);
+	if (refocus) refocus.focus();
+	else focusStep((flight.keyStep = null));
 }
 
 function focusStep(id) {
@@ -187,8 +192,10 @@ function chipsHtml() {
 }
 
 function renderLog() {
+	const focused = document.activeElement?.closest?.("#log-chips .chip")?.dataset.mission;
 	$("#log-chips").innerHTML = chipsHtml();
 	$("#log-chips").querySelectorAll(".chip").forEach((b) => b.addEventListener("click", () => pickMission(b.dataset.mission)));
+	if (focused !== undefined) $(`#log-chips .chip[data-mission="${CSS.escape(focused)}"]`)?.focus();
 	const log = flight.log;
 	$("#replay").disabled = !log || log.events.length === 0;
 	if (!log) {
@@ -202,7 +209,7 @@ function renderLog() {
 
 function drawLog() {
 	const log = flight.log;
-	const lanes = flight.plan?.lanes ?? [];
+	const lanes = lanesNow();
 	const width = flight.plan ? planLayout(flight.plan).width : 1178;
 	const height = TOP + lanes.length * LANE_H + 16;
 	const x0 = LABEL_W + 36, x1 = width - 44;
@@ -236,7 +243,7 @@ function drawLog() {
 	});
 }
 
-const laneLabel = (id) => flight.plan?.lanes.find((l) => l.id === id)?.label ?? id;
+const laneLabel = (id) => lanesNow().find((l) => l.id === id)?.label ?? id;
 const clock = (at) => new Date(at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
 function showTip(tip, dot, event) {
@@ -255,7 +262,7 @@ function logCard(log) {
 	const tone = TONE[STAGE_TONE[log.stage]] ?? "var(--info)";
 	return `<div class="kicker">Flight Log</div><h2>${esc(log.missionId)}</h2>
 		<div class="tags"><span class="tag" style="background:${tone}">${esc(log.stage)}</span>${log.sim ? `<span class="tag" style="background:var(--info)">Sim</span>` : ""}</div>
-		<table class="kv"><tr><td>Station</td><td>${esc(log.station)}</td></tr><tr><td>Outcome</td><td>${esc(log.outcome)}</td></tr><tr><td>Fix gate runs</td><td>${log.fixRuns}</td></tr><tr><td>Review rounds</td><td>${log.reviewRounds}</td></tr><tr><td>PR</td><td>${log.pullRequest === null ? "none" : `#${log.pullRequest}`}</td></tr></table>
+		<table class="kv"><tr><td>Station</td><td>${esc(log.station)}</td></tr><tr><td>Outcome</td><td>${esc(log.outcome)}</td></tr><tr><td>Fix gate runs</td><td>${log.fixRuns}</td></tr><tr><td>Review rounds</td><td>${log.reviewRounds}</td></tr><tr><td>PR</td><td>${log.pullRequest === null ? "none" : `#${esc(log.pullRequest)}`}</td></tr></table>
 		${log.problems.map((p) => `<p class="problem">${esc(p)}</p>`).join("")}
 		<div class="kicker">Timeline</div>
 		${log.events.length ? `<ol class="timeline">${log.events.map((e) => `<li class="${e.tone}"><time>+${minutes(e.minutes)} min · ${esc(laneLabel(e.lane))}</time><b>${esc(e.title)}</b>${e.detail[0] ? `<span>${esc(e.detail[0])}</span>` : ""}</li>`).join("")}</ol>` : `<p class="hint">No recorded events.</p>`}`;
@@ -273,6 +280,11 @@ function replay() {
 	flight.shown = 0;
 	drawLog();
 	flight.timer = setInterval(() => {
+		if (!flight.log || $("#flight-log").hidden) {
+			stopReplay();
+			if (flight.log) drawLog();
+			return;
+		}
 		flight.shown += 1;
 		if (flight.shown >= flight.log.events.length) stopReplay();
 		drawLog();
@@ -297,15 +309,21 @@ async function loadPlan() {
 }
 
 async function loadLog() {
+	const ticket = ++flight.ticket;
 	try {
 		const [statuses, stations] = await Promise.all([getJson("/api/status"), getJson("/api/stations")]);
+		if (ticket !== flight.ticket) return;
 		flight.statuses = statuses;
 		flight.sims = new Set(stations.filter((s) => s.sim).map((s) => s.name));
 		if (!statuses.some((s) => s.missionId === flight.mission)) flight.mission = statuses[0]?.missionId ?? null;
+		const log = flight.mission ? await getJson(`/api/flight-log?mission=${encodeURIComponent(flight.mission)}`) : null;
+		if (ticket !== flight.ticket) return;
 		stopReplay();
-		flight.log = flight.mission ? await getJson(`/api/flight-log?mission=${encodeURIComponent(flight.mission)}`) : null;
+		flight.log = log;
 		flight.logError = "";
 	} catch (error) {
+		if (ticket !== flight.ticket) return;
+		stopReplay();
 		flight.log = null;
 		flight.logError = `Couldn't load the Flight Log: ${error.message}`;
 	}
@@ -313,6 +331,7 @@ async function loadLog() {
 }
 
 function pickMission(id) {
+	stopReplay();
 	flight.mission = id;
 	flight.log = null;
 	renderLog();
@@ -320,6 +339,11 @@ function pickMission(id) {
 }
 
 $("#replay").addEventListener("click", replay);
+document.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => {
+	if (flight.shown === null) return;
+	stopReplay();
+	if (flight.log) drawLog();
+}));
 const events = new EventSource("/api/events");
 events.addEventListener("status", () => loadLog());
 events.addEventListener("change", () => loadPlan());

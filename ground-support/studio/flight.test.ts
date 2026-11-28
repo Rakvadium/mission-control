@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import { test } from "node:test";
@@ -108,21 +108,47 @@ test("the Flight Plan places every Profile Stage on the Crew Roster's lanes and 
   assert.ok(plan.budgets.some((b) => b.limit === "Review rounds" && b.value.startsWith("2")));
 });
 
-test("the Flight Plan reports a Stage, Flight Rule or command that no longer matches what it shows", () => {
+test("the Flight Plan reports a Stage, Flight Rule, command or record that no longer matches what it shows", () => {
   const root = copyHome();
   const profile = join(root, "profiles", "bug-fix.md");
-  writeFileSync(profile, readFileSync(profile, "utf8").replace("**Verify**", "**Check**").replace("| Built-in Hold: Land now", "| Automatic: Land now"));
+  const edited = readFileSync(profile, "utf8")
+    .replace("**Verify**", "**Check**")
+    .replace("| Built-in Hold: Land now", "| Automatic: Land now")
+    .replace("| Crew | — | — |", "| Crew | Automatic (`mc fix`) | — |")
+    .replace("Automatic (`mc reproduce`)", "Automatic (mc reproduce)");
+  writeFileSync(profile, edited);
   rmSync(join(root, "flight-rules", "no-push-to-main.md"));
   const cli = join(root, "ground-support", "runner", "cli.ts");
-  writeFileSync(cli, readFileSync(cli, "utf8").replace(/ {2}mc push <mission-id>\r?\n/, ""));
+  writeFileSync(cli, readFileSync(cli, "utf8").replace(/ {2}mc push <mission-id>/, "  mc push-x <mission-id>"));
+  const land = join(root, "ground-support", "runner", "land.ts");
+  const source = readFileSync(land, "utf8");
+  const writer = source.lastIndexOf('"land.json"');
+  writeFileSync(land, `${source.slice(0, writer)}"landed.json"${source.slice(writer + '"land.json"'.length)}`);
   const plan = flightPlan(root);
   assert.deepEqual(plan.problems, [
     "profiles/bug-fix.md has no Stage named Verify",
     "the runner has no mc push",
     "flight-rules/no-push-to-main.md is missing",
-    "profiles/bug-fix.md doesn't make Validate + Land a Built-in Hold",
+    "the runner never writes land.json",
+    "profiles/bug-fix.md names no mc command for the Reproduce gate",
+    "profiles/bug-fix.md makes Fix an automatic gate, which the Flight Plan doesn't draw",
     "profiles/bug-fix.md Stage 5, Check, has no place on the Flight Plan",
+    "profiles/bug-fix.md makes Validate + Land an automatic gate, which the Flight Plan doesn't draw",
+    "profiles/bug-fix.md doesn't make Validate + Land a Built-in Hold",
+    "profiles/bug-fix.md names no mc command for the Validate + Land gate",
   ]);
+});
+
+test("the Flight Plan reports an unreadable Crew Roster and a retry budget the runner would refuse", () => {
+  const root = copyHome();
+  writeFileSync(join(root, "ground-support", "crew-roster.json"), "{ not json");
+  const profile = join(root, "profiles", "bug-fix.md");
+  writeFileSync(profile, readFileSync(profile, "utf8").replace('{ "retryBudget": 3 }', '{ "retryBudget": 2.5 }'));
+  const plan = flightPlan(root);
+  assert.deepEqual(plan.lanes.map((l) => l.id), ["flight-director", "runner"]);
+  assert.equal(plan.retryBudget, null);
+  assert.match(plan.problems[0] ?? "", /has no retryBudget/);
+  assert.match(plan.problems[1] ?? "", /crew-roster\.json can't be read/);
 });
 
 test("a mission's Flight Log places each recorded event on its lane by the runner's timestamps", () => {
@@ -160,6 +186,34 @@ test("a Flight Log keeps the gate and review records when the Mission Log fails 
   assert.deepEqual(log?.events.map((e) => e.lane), ["flight-director", "runner", "runner", "runner", "reviewer", "runner", "reviewer"]);
   assert.equal(flightLog(ctx, "m-2"), undefined);
   assert.throws(() => flightLog(ctx, "../m-1"), ItemError);
+});
+
+test("a Flight Log reports corrupt or partial records and still shows every event it can read", () => {
+  const root = mkdtempSync(join(tmpdir(), "flight-"));
+  const ctx = context(root);
+  landedMission(ctx.flightRecordsRoot, "m-1");
+  const records = join(ctx.flightRecordsRoot, "m-1");
+  const [gate] = readdirSync(join(records, "gates")).sort();
+  const [review] = readdirSync(join(records, "reviews")).sort();
+  writeFileSync(join(records, "gates", gate!), "{ torn");
+  writeFileSync(join(records, "reviews", review!), JSON.stringify({ verdict: "request-changes", blocking: "none" }));
+  writeFileSync(join(records, "kit.json"), "not json");
+  const log = flightLog(ctx, "m-1");
+  assert.ok(log);
+  assert.equal(log.stage, "unreadable");
+  assert.ok(log.problems.some((p) => p.startsWith(`gates/${gate} can't be read`)));
+  assert.ok(log.problems.includes(`reviews/${review} has no timestamp`));
+  assert.deepEqual(log.events.map((e) => e.title), [
+    "Docked",
+    "Pre-launch approved · Scope Lock 1",
+    "Fix refused",
+    "Fix accepted",
+    "Pushed · PR #7",
+    "Fix accepted",
+    "Review approve",
+    `Landed as ${SHA("5").slice(0, 7)}`,
+    "Recovered · landed",
+  ]);
 });
 
 test("the Studio serves the Flight Plan and a mission's Flight Log read-only from Flight Records", async () => {
