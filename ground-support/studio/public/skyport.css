@@ -40,8 +40,8 @@ header .tabs button[aria-selected="true"] { background: var(--line); color: #fff
 :is(#skyport, .flight) .stage { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; align-items: start; }
 :is(#skyport, .flight) .stage.editing { grid-template-columns: minmax(0, 1fr) min(560px, 46%); }
 @media (max-width: 1080px) { #skyport .stage, #skyport .stage.editing { grid-template-columns: minmax(0, 1fr); } }
-#skyport .scene { position: relative; border: 2px solid var(--panel-edge); border-radius: 26px; overflow: hidden; overflow-x: auto; min-width: 0; background: #0a0d2c; box-shadow: 0 30px 80px rgba(0, 0, 0, 0.45), inset 0 0 0 1px rgba(255, 255, 255, 0.04); }
-#skyport .scene svg { display: block; width: 100%; min-width: 860px; height: auto; }
+#skyport .scene { position: relative; border: 2px solid var(--panel-edge); border-radius: 26px; overflow: hidden; min-width: 0; background: #0a0d2c; box-shadow: 0 30px 80px rgba(0, 0, 0, 0.45), inset 0 0 0 1px rgba(255, 255, 255, 0.04); }
+#skyport .scene svg { display: block; width: 100%; height: auto; }
 #skyport .zoomout { position: absolute; top: 14px; left: 14px; z-index: 2; font: 600 0.9rem/1 var(--display); color: var(--outline); background: var(--info); border: 2px solid var(--outline); border-radius: 12px; padding: 9px 13px; cursor: pointer; box-shadow: 0 4px 0 rgba(0, 0, 0, 0.4); }
 #skyport .scene svg { cursor: grab; touch-action: none; user-select: none; }
 #skyport .scene.panning svg { cursor: grabbing; }
