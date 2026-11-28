@@ -1,4 +1,4 @@
 node_modules/
 ground-support/studio/.trash/
 ground-support/studio/backups/
-ground-support/studio/launches.json
+ground-support/studio/launches.json*

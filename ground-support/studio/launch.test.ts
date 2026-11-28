@@ -60,7 +60,7 @@ test("CAPCOM's message is the request, then the Station when the request doesn't
   assert.equal(capcomTitle("Bug on caleb-mills-dev: the nav link 404s on mobile\nmore"), "CAPCOM: Bug on caleb-mills-dev: the nav link…");
   assert.equal(capcomTitle("Fix the sum"), "CAPCOM: Fix the sum");
   assert.equal(capcomTitle(`Fix ${"x".repeat(200)}`).length, 60);
-  assert.equal(capcomMessage("Bug on sim.station", "sim+station"), "Bug on sim.station\nStation: sim+station");
+  assert.equal(capcomMessage("Bug on sim+station", "sim.station"), "Bug on sim+station\nStation: sim.station");
 });
 
 test("the Crew Roster's capcom harness maps to T3's provider instance id, and the model passes through", () => {
