@@ -161,7 +161,7 @@ function trustedEntries(text: string, record: TrustRecord): string[] {
       current.push(pair[2] ?? "");
     }
     if (inside || line.includes('"""') || line.includes("'''")) {
-      if (!inside && pair === null) {
+      if (!inside && !/^("""|''')/.test(pair?.[2] ?? "")) {
         return [];
       }
       continue;

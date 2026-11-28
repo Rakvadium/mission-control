@@ -222,6 +222,8 @@ test("trust records the parser can't read with confidence are refused", () => {
   refused(`[projects.'${dock}']\ntrust_level = "trusted"\ntrust_level = """untrusted"""\n`);
   refused(`[projects.'${dock}']\ntrust_level = "trusted"\ntrust_level = '''\nuntrusted'''\n`);
   refused(`# a """ in a comment\n[projects.'${dock}']\ntrust_level = "trusted"\n# """\n`);
+  refused(`foo = "x" # """\n[projects.'${dock}']\ntrust_level = "trusted"\ntrust_level = "untrusted"\n# """\n`);
+  refused(`foo = '"""'\n[projects.'${dock}']\ntrust_level = "trusted"\n`);
   writeHome(d.home, GROK_TRUST, `[folders.'${d.stationPath}']\ntrusted = true\ntrusted = false\n`);
   assert.throws(() => requireTrustedDock(dock, "grok-build", d.home), /grok-build doesn't trust/);
 
