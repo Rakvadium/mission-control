@@ -1,5 +1,4 @@
 import { execFileSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { CatalogCheck, Station } from "./catalog.ts";
@@ -55,7 +54,7 @@ export function recordAttempt<A extends Unrecorded<GateAttempt>>(recordsDir: str
   const full = { ...attempt, at: new Date().toISOString() };
   const directory = join(recordsDir, "gates");
   mkdirSync(directory, { recursive: true });
-  const path = join(directory, `${full.at.replace(/[:.]/g, "-")}-${randomBytes(4).toString("hex")}.json`);
+  const path = join(directory, `${full.at.replace(/[:.]/g, "-")}-${process.hrtime.bigint().toString().padStart(20, "0")}.json`);
   writeFileSync(`${path}.tmp`, `${JSON.stringify(full, null, 2)}\n`, { flag: "wx" });
   renameSync(`${path}.tmp`, path);
   return full;

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { safeModeReason } from "./gate.ts";
+import { gateAttempts, recordAttempt, safeModeReason } from "./gate.ts";
 
 function records(attempts: { charged: boolean; reasons?: string[]; verdict?: string }[]): string {
   const dir = mkdtempSync(join(tmpdir(), "gate-records-"));
@@ -31,4 +31,11 @@ test("Safe Mode starts when the same real failure happens twice in a row", () =>
   assert.match(safeModeReason(records([same, same]), 5) ?? "", /same real failure happened twice in a row/);
   assert.equal(safeModeReason(records([same, { charged: false, reasons: ["lint must pass"] }, same]), 5), undefined);
   assert.equal(safeModeReason(records([same, { charged: true, reasons: ["other"] }]), 5), undefined);
+});
+
+test("attempts read back in the order they were written, even within one millisecond", () => {
+  const dir = mkdtempSync(join(tmpdir(), "gate-order-"));
+  const heads = Array.from({ length: 40 }, (_, i) => String(i).padStart(40, "0"));
+  for (const head of heads) recordAttempt(dir, { gate: "fix", missionId: "m-1", scopeLockId: 1, head, verdict: "refused", reasons: [], steps: [], charged: true, flakes: [] });
+  assert.deepEqual(gateAttempts(dir).map((a) => a.head), heads);
 });

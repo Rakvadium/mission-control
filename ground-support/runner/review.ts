@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -53,7 +52,7 @@ export function recordReview(recordsDir: string, review: Omit<StoredReview, "at"
   const full = { ...review, at: new Date().toISOString() };
   const directory = join(recordsDir, "reviews");
   mkdirSync(directory, { recursive: true });
-  const path = join(directory, `${full.at.replace(/[:.]/g, "-")}-${randomBytes(4).toString("hex")}.json`);
+  const path = join(directory, `${full.at.replace(/[:.]/g, "-")}-${process.hrtime.bigint().toString().padStart(20, "0")}.json`);
   writeFileSync(`${path}.tmp`, `${JSON.stringify(full, null, 2)}\n`, { flag: "wx" });
   renameSync(`${path}.tmp`, path);
   return { ...full, path };
