@@ -116,7 +116,7 @@ function build() {
 	const sized = data.stations.map((entry) => {
 		const active = ROCKETS.filter((rk) => rk.station === entry.name && rk.mode !== "landed").length;
 		const landed = data.statuses.filter((s) => s.station === entry.name && s.landed).length;
-		return { ...entry, ...dressed(entry, lookOf(entry)), id: entry.name, landed, r: ((entry.sim ? 56 : 70) + Math.min(36, active * 12 + landed * 2)) * (grouped ? 0.72 : 1) };
+		return { ...entry, ...dressed(entry, view.looks[entry.name]?.look ?? lookOf(entry)), id: entry.name, landed, r: ((entry.sim ? 56 : 70) + Math.min(36, active * 12 + landed * 2)) * (grouped ? 0.72 : 1) };
 	});
 	STATIONS = grouped ? systemLayout(sized) : ringLayout(sized);
 	const before = WORLD.join();
@@ -426,12 +426,11 @@ function hubWorld() {
 	</g>` };
 }
 
-function stationSvg(st, i) {
-	const f = stationFlags(st), g = geometry(st), { x, y } = g.p, r = st.r;
+function nameTag(st, f, g) {
+	const { x, y } = g.p, r = st.r;
 	const active = ROCKETS.filter((rk) => rk.station === st.id && rk.mode !== "landed").length;
-	const building = !st.commissioned && !st.sim;
-	const pill = building ? "under construction" : `${st.landed} landed${active ? ` · ${active} active` : ""}`, pw = pill.length * 6.6 + 20;
-	const k = f.active ? 1 : 0.84;
+	const pill = !st.commissioned && !st.sim ? "under construction" : `${st.landed} landed${active ? ` · ${active} active` : ""}`, pw = pill.length * 6.6 + 20;
+	const k = f.active ? 1 : 0.84, size = r > 80 ? 21 : 18, w = st.id.length * size * 0.62;
 	const out = st.out ?? { x: -g.ux, y: -g.uy };
 	const lx0 = x + out.x * (r * k + 22), ly0 = y + out.y * (r * k + 22);
 	let lx = lx0;
@@ -440,6 +439,14 @@ function stationSvg(st, i) {
 	const ly = f.orbit ? y + orbitOf(st).reach + 70 : anchor === "fallback" ? y + r * k + 36 : anchor === "middle" ? (out.y < 0 ? ly0 - 14 : ly0 + 18) : ly0 + 6;
 	if (f.orbit) anchor = "fallback";
 	if (anchor === "fallback") { anchor = "middle"; lx = x; }
+	const left = anchor === "middle" ? lx - Math.max(w, pw) / 2 : anchor === "start" ? lx : lx - Math.max(w, pw);
+	return { lx, ly, anchor, size, active, pill, pw, k, box: [left, ly - size, left + Math.max(w, pw), ly + 32] };
+}
+
+function stationSvg(st, i) {
+	const f = stationFlags(st), g = geometry(st), { x, y } = g.p, r = st.r;
+	const { lx, ly, anchor, size, active, pill, pw, k } = nameTag(st, f, g);
+	const building = !st.commissioned && !st.sim;
 	const lane = f.lane ? laneSvg(g) : "";
 	return `<g class="station ${f.active ? "active" : "idle"} ${f.needs ? "needs" : ""}" data-station="${esc(st.id)}" tabindex="0" role="button" aria-label="Station ${esc(st.id)}">
 		${lane}${f.orbit ? orbitSvg(st) : ""}
@@ -448,7 +455,7 @@ function stationSvg(st, i) {
 			${planetBody(st, i)}
 			${building ? construction(st, g) : ""}
 		</g>
-		<text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="${anchor}" font-weight="700" font-size="${r > 80 ? 21 : 18}" fill="#f2f0ff" stroke="${OUT}" stroke-width="5" paint-order="stroke" class="name">${esc(st.id)}</text>
+		<text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="${anchor}" font-weight="700" font-size="${size}" fill="#f2f0ff" stroke="${OUT}" stroke-width="5" paint-order="stroke" class="name">${esc(st.id)}</text>
 		<g class="pill" transform="translate(${(anchor === "middle" ? lx - pw / 2 : anchor === "start" ? lx : lx - pw).toFixed(1)},${(ly + 10).toFixed(1)})"><rect width="${pw}" height="20" rx="10" fill="#1d2257" stroke="${OUT}" stroke-width="2"/><text x="${pw / 2}" y="14" text-anchor="middle" font-family="Nunito" font-weight="800" font-size="11" fill="${active ? "#ffe6a8" : "#c9d0f5"}">${esc(pill)}</text></g>
 	</g>`;
 }
@@ -534,18 +541,29 @@ function rocketSvg(rk, n, pads) {
 	return wrap((rk.mode === "beacon" ? pulse(at) : "") + ship(at, g.ang + 90, rk.mode === "flight" ? 40 : 36, { cls: n % 2 ? "bob" : "bob-slow" }), at, true);
 }
 
+function stageLabels(g) {
+	const off = { x: -g.uy, y: g.ux }, gap = 0.16 * Math.hypot(g.E.x - g.S.x, g.E.y - g.S.y);
+	const along = Math.abs(g.ux) * 76 + Math.abs(g.uy) * 22, across = Math.abs(g.uy) * 76 + Math.abs(g.ux) * 22;
+	const stagger = gap < along + 6;
+	return STAGES.map(([, t], j) => {
+		const q = lerpPt(g.S, g.E, t), d = 66 + (stagger && j % 2 ? across + 6 : 0);
+		return { x: q.x - off.x * d, y: q.y - off.y * d };
+	});
+}
+
 function detailFor(st) {
 	const g = geometry(st), here = ROCKETS.filter((r) => r.station === st.id && r.mode !== "landed");
 	let out = "";
 	if (stationFlags(st).lane) {
-		STAGES.forEach(([name, t, key]) => {
+		const labels = stageLabels(g);
+		STAGES.forEach(([name, t, key], j) => {
 			const q = lerpPt(g.S, g.E, t), off = { x: -g.uy, y: g.ux };
 			const anyPast = here.some((r) => r.status.pips[key] === "passed");
 			const refused = here.some((r) => r.status.pips[key] === "refused" || (r.mode === "safe" && r.status.pips[key] === "hold"));
 			if (name === "Review") out += `<g transform="translate(${(q.x + off.x * 100).toFixed(1)},${(q.y + off.y * 100).toFixed(1)})"><g class="bob-slow"><use href="#satellite" x="-56" y="-35" width="112" height="70"/></g></g>`;
 			else if (name === "Your Go") out += `<g transform="translate(${(q.x + off.x * 84).toFixed(1)},${(q.y + off.y * 84).toFixed(1)})"><g class="bob"><use href="#buoy" x="-22" y="-44" width="44" height="66"/></g></g>`;
 			else out += miniHoop(q, g.ang, refused ? "#ff7d6e" : anyPast ? "#63e6a0" : "#8fa8ff");
-			const lx = q.x - off.x * 66, ly = q.y - off.y * 66;
+			const { x: lx, y: ly } = labels[j];
 			out += `<g transform="translate(${lx.toFixed(1)},${ly.toFixed(1)})"><rect x="-38" y="-11" width="76" height="22" rx="7" fill="#1d2257" stroke="${OUT}" stroke-width="2"/><text y="5" text-anchor="middle" font-weight="600" font-size="12" fill="#eef2ff">${name}</text></g>`;
 		});
 	}
@@ -618,15 +636,16 @@ function animateBox(target, instant) {
 }
 
 function focusStation(id, showCard = true, instant = false) {
-	const st = byId(id), g = geometry(st);
+	const st = byId(id), g = geometry(st), f = stationFlags(st), [nx0, ny0, nx1, ny1] = nameTag(st, f, g).box;
 	view.focus = id;
-	const pts = [{ x: g.p.x - st.r * 1.7, y: g.p.y - st.r - 60 }, { x: g.p.x + st.r * 1.7, y: g.p.y + st.r + 80 }];
-	if (stationFlags(st).orbit) {
+	const pts = [{ x: g.p.x - st.r * 1.7, y: g.p.y - st.r - 60 }, { x: g.p.x + st.r * 1.7, y: g.p.y + st.r + 80 }, { x: nx0 + 20, y: ny0 + 40 }, { x: nx1 - 20, y: ny1 - 10 }];
+	if (f.orbit) {
 		const o = orbitOf(st);
 		pts.push({ x: g.p.x - o.rx - 40, y: g.p.y - o.reach - 110 }, { x: g.p.x + o.rx + 40, y: g.p.y + o.reach + 60 });
 	} else {
 		pts.push(g.S);
-		STAGES.forEach(([, t]) => { const q = lerpPt(g.S, g.E, t); pts.push({ x: q.x - g.uy * 110, y: q.y + g.ux * 110 }, { x: q.x + g.uy * 70, y: q.y - g.ux * 70 }); });
+		STAGES.forEach(([, t]) => { const q = lerpPt(g.S, g.E, t); pts.push({ x: q.x - g.uy * 110, y: q.y + g.ux * 110 }); });
+		stageLabels(g).forEach((l) => pts.push({ x: l.x - 45, y: l.y - 16 }, { x: l.x + 45, y: l.y + 16 }));
 	}
 	const box = fitBox(Math.min(...pts.map((p) => p.x)) - 60, Math.min(...pts.map((p) => p.y)) - 80, Math.max(...pts.map((p) => p.x)) + 60, Math.max(...pts.map((p) => p.y)) + 50);
 	$("#detail").innerHTML = detailFor(st);
@@ -1022,8 +1041,15 @@ function wireDesign(card, form, id) {
 		draft.look = { style: form.surface.value, palette: Number(form.palette.value), ring: form.ring.checked, moon: form.moon.checked };
 		card.querySelector("#design-preview").innerHTML = previewSvg(st, draft.look);
 		card.querySelector("#design-save").disabled = false;
+		build();
+		render();
 	});
-	card.querySelector("#design-undo")?.addEventListener("click", () => { delete view.looks[id]; renderCard(); });
+	card.querySelector("#design-undo")?.addEventListener("click", () => {
+		delete view.looks[id];
+		build();
+		render();
+		renderCard();
+	});
 	form.addEventListener("submit", async (e) => {
 		e.preventDefault();
 		const draft = view.looks[id];
