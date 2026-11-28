@@ -8,11 +8,13 @@ import { applyImport, exportZip, planImport, previewExport, stageZip, stash, tak
 import { attachStation, commissionStation, inspectStation } from "./commission.ts";
 import { buildGraph, EDITABLE_DIRS } from "./graph.ts";
 import { ConflictError, createItem, deleteItem, ItemError, readItemFile, saveItemFile, toPosix } from "./items.ts";
+import { launchMission, type Launcher, messageCapcom, readLaunches, showThread } from "./launch.ts";
 import { homeInventory, missionDetail, stationCatalog } from "./skyport.ts";
 
 const root = resolve(import.meta.dirname, "..", "..");
 const trashDir = join(import.meta.dirname, ".trash");
 const backupDir = join(import.meta.dirname, "backups");
+const launchesFile = join(import.meta.dirname, "launches.json");
 const port = Number(process.env.MC_STUDIO_PORT ?? 4478);
 const MAX_BODY = 60 * 1024 * 1024;
 const staticFiles: Record<string, [string, string]> = {
@@ -84,6 +86,8 @@ const listBackups = (): { name: string; bytes: number }[] =>
 
 const commandEnv = (): Record<string, string> => Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined));
 
+const launcher = (): Launcher => ({ root, env: commandEnv(), file: launchesFile });
+
 const describeStaged = (staged: Staged): Record<string, unknown> => ({ token: stash(staged), source: staged.source, scope: staged.scope, plan: planImport(root, staged) });
 
 async function route(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
@@ -116,6 +120,11 @@ async function route(req: IncomingMessage, res: ServerResponse, url: URL): Promi
     const out = await commissionStation(root, String((await readJson(req)).name), commandEnv());
     return send(res, out.commissioned ? 200 : 409, out);
   }
+
+  if (req.method === "POST" && url.pathname === "/api/launch") return send(res, 201, await launchMission(launcher(), await readJson(req)));
+  if (req.method === "GET" && url.pathname === "/api/launches") return send(res, 200, readLaunches(launchesFile).reverse());
+  if (req.method === "POST" && url.pathname === "/api/launches/message") return send(res, 200, await messageCapcom(launcher(), await readJson(req)));
+  if (req.method === "GET" && url.pathname === "/api/launches/thread") return send(res, 200, await showThread(launcher(), url.searchParams.get("id")));
 
   if (req.method === "POST" && url.pathname === "/api/items") return send(res, 201, createItem(root, await readJson(req)));
   if (req.method === "DELETE" && url.pathname === "/api/items") return send(res, 200, deleteItem(root, url.searchParams.get("id"), trashDir));

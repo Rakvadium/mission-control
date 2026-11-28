@@ -33,3 +33,6 @@ export const deleteItem = (id) => call(`/api/items?id=${encodeURIComponent(id)}`
 export const checkStation = (name) => call("/api/stations/check", sendJson("POST", { name }));
 export const attachStation = (fields) => call("/api/stations/attach", sendJson("POST", fields));
 export const commissionStation = (name) => call("/api/stations/commission", sendJson("POST", { name }));
+export const launchMission = (fields) => call("/api/launch", sendJson("POST", fields));
+export const messageCapcom = (threadId, text) => call("/api/launches/message", sendJson("POST", { threadId, text }));
+export const showThread = (id) => call(`/api/launches/thread?id=${encodeURIComponent(id)}`);

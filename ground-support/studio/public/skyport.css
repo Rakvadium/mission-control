@@ -81,11 +81,15 @@ header .tabs button[aria-selected="true"] { background: var(--line); color: #fff
 #skyport .note.go { color: var(--go); background: rgba(99, 230, 160, 0.1); }
 #skyport .note.stop { color: var(--stop); background: rgba(255, 125, 110, 0.1); }
 #skyport .problem:empty { display: none; }
+#skyport .doc.launch { gap: 6px; }
+#skyport .said { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12em; overflow: auto; font-size: 0.85rem; background: rgba(0, 0, 0, 0.25); border-radius: 8px; padding: 8px 10px; margin: 0; }
+#skyport form.msg { display: flex; gap: 6px; }
+#skyport form.msg input { flex: 1; min-width: 0; padding: 6px 9px; }
 #skyport textarea.source { width: 100%; min-height: 50vh; resize: vertical; font: 500 0.82rem/1.5 ui-monospace, "Cascadia Code", Consolas, monospace; color: var(--ink); background: rgba(0, 0, 0, 0.3); border: 1.5px solid var(--panel-edge); border-radius: 12px; padding: 10px; tab-size: 2; }
 #skyport .new-form { display: flex; flex-direction: column; gap: 10px; }
 #skyport .new-form label { display: flex; flex-direction: column; gap: 4px; font: 700 0.8rem/1.2 var(--body); color: var(--muted); }
 #skyport .new-form label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--ink); }
-#skyport .new-form input:not([type="checkbox"]), #skyport .new-form textarea { font: 600 0.9rem/1.4 var(--body); color: var(--ink); background: rgba(0, 0, 0, 0.3); border: 1.5px solid var(--panel-edge); border-radius: 10px; padding: 8px 10px; }
+#skyport .new-form input:not([type="checkbox"]), #skyport .new-form textarea, #skyport .new-form select, #skyport form.msg input { font: 600 0.9rem/1.4 var(--body); color: var(--ink); background: rgba(0, 0, 0, 0.3); border: 1.5px solid var(--panel-edge); border-radius: 10px; padding: 8px 10px; }
 #skyport .name-field { display: flex; align-items: center; gap: 2px; }
 #skyport .name-field span { color: var(--muted); font: 600 0.9rem/1 var(--body); }
 #skyport .name-field input { flex: 1; min-width: 0; }

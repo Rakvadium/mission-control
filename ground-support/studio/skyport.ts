@@ -36,7 +36,7 @@ export type MissionDetail = {
   readonly logProblem?: string;
 };
 
-const MISSION_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
+export const MISSION_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 
 export function stationCatalog(catalogDir: string): StationEntry[] {
   if (!existsSync(catalogDir)) return [];
