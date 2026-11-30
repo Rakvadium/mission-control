@@ -100,6 +100,9 @@ header .tabs button[aria-selected="true"] { background: var(--line); color: #fff
 #skyport .note.stop { color: var(--stop); background: rgba(255, 125, 110, 0.1); }
 :is(#skyport, .flight) .problem:empty { display: none; }
 #skyport .doc.launch { gap: 6px; }
+#skyport .doc.proposal > span:first-child { overflow-wrap: anywhere; }
+#skyport details.closed summary { cursor: pointer; font: 700 0.8rem/1.2 var(--body); color: var(--muted); }
+#skyport details.closed .roster { margin-top: 8px; }
 #skyport .said { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12em; overflow: auto; font-size: 0.85rem; background: rgba(0, 0, 0, 0.25); border-radius: 8px; padding: 8px 10px; margin: 0; }
 #skyport form.msg { display: flex; gap: 6px; }
 #skyport form.msg input { flex: 1; min-width: 0; padding: 6px 9px; }

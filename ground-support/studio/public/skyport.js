@@ -1,4 +1,4 @@
-import { attachStation, checkStation, commissionStation, CONFLICT, createItem, deleteItem, KIND_HINTS, KIND_NAMES, launchMission, messageCapcom, readFile, saveFile, setRocketColor, showThread } from "/items.js";
+import { attachStation, checkStation, commissionStation, CONFLICT, createItem, deleteItem, KIND_HINTS, KIND_NAMES, launchMission, messageCapcom, readFile, saveFile, setProposalState, setRocketColor, showThread } from "/items.js";
 
 const W = 1800, H = 1180;
 const OUT = "#140f38";
@@ -52,8 +52,8 @@ function hash(text) {
 	return h >>> 0;
 }
 
-const data = { stations: [], home: null, statuses: [], launches: [], prefs: { rocketColors: [], rockets: {} } };
-const view = { filter: "all", focus: null, box: [0, 0, W, H], panel: { kind: "overview" }, detail: null, edit: null, form: null, confirm: null, note: null, checks: {}, threads: {}, drafts: {}, looks: {} };
+const data = { stations: [], home: null, statuses: [], launches: [], proposals: [], prefs: { rocketColors: [], rockets: {} } };
+const view = { filter: "all", focus: null, box: [0, 0, W, H], panel: { kind: "overview" }, detail: null, edit: null, form: null, confirm: null, note: null, checks: {}, threads: {}, drafts: {}, looks: {}, closedProposals: false };
 let STATIONS = [];
 let ROCKETS = [];
 let SYSTEMS = [];
@@ -838,6 +838,21 @@ function homeItem(kind, it) {
 		<span class="acts">${it.path ? `<button class="mini-btn" data-edit="${esc(it.path)}" data-label="${esc(it.title)}" data-kind="${kind}">Edit</button>` : ""}<button class="mini-btn" data-doc="${esc(it.id)}">Docs</button><button class="mini-btn danger" data-del="${esc(it.id)}">Delete</button></span></div>`;
 }
 
+const DECISIONS = [["open", "Reopen"], ["accepted", "Accept"], ["dismissed", "Dismiss"], ["done", "Done"]];
+const DECISION_TONE = { open: "var(--hold)", accepted: "var(--info)", dismissed: "var(--muted)", done: "var(--go)" };
+
+const proposalItem = (p) => `<div class="doc proposal"><span>${esc(p.text)}</span><small><code>${esc(p.missionId)}</code> <span class="mini" style="background:${DECISION_TONE[p.state]}">${esc(p.state)}</span></small>
+	<span class="acts">${DECISIONS.filter(([state]) => state !== p.state).map(([state, label]) => `<button class="mini-btn${state === "accepted" ? " go" : ""}" data-decide="${esc(p.id)}" data-state="${state}">${label}</button>`).join("")}</span></div>`;
+
+function proposalsSection(title, items) {
+	const live = items.filter((p) => p.state === "open" || p.state === "accepted");
+	const closed = items.filter((p) => !live.includes(p));
+	const open = items.filter((p) => p.state === "open").length;
+	return `<div class="section-head"><span class="kicker">${title} · ${live.length}</span>${open ? `<span class="mini" style="background:var(--hold)">${open} open</span>` : ""}</div>
+		${list(live.map(proposalItem), "none")}
+		${closed.length ? `<details class="closed" data-closed${view.closedProposals ? " open" : ""}><summary>${closed.length} dismissed or done</summary><div class="roster">${closed.map(proposalItem).join("")}</div></details>` : ""}`;
+}
+
 function earthPanel() {
 	const home = data.home;
 	if (!home) return `<div class="kicker">Home base</div><h2>Mission Control</h2><p class="hint">Loading…</p>`;
@@ -846,6 +861,7 @@ function earthPanel() {
 		<button class="mini-btn go" data-launch>Launch a mission</button>
 		<div class="kicker">Crew Roster</div>
 		<div class="roster">${home.roster.map((r) => `<div class="row"><b>${esc(r.label)}</b><small>${esc([r.provider, r.harness, r.model].join(" · "))}</small></div>`).join("")}</div>
+		${proposalsSection("Sample Returns", data.proposals.filter((p) => p.kind === "sample-return"))}
 		${HOME_SECTIONS.map(section).join("")}
 		${backButton}`;
 }
@@ -931,6 +947,7 @@ function stationPanel(id) {
 		<div class="runner">${plural(st.landed, "mission")} landed · ${flying.length} active</div>
 		<div class="kicker">Missions</div>${list(flying.map(shipButton), "Nothing heading here right now.")}
 		${done.length ? `<ul class="plain">${done.map((s) => `<li><code>${esc(s.missionId)}</code> ${esc(labelOf(s))}</li>`).join("")}</ul>` : ""}
+		${proposalsSection("Proposals", data.proposals.filter((p) => p.kind === "station-module" && p.station === id))}
 		<div class="kicker">Checks · ${st.checks.length}</div>
 		${st.checks.length ? `<ul class="checks">${st.checks.map((c) => `<li><b>${esc(c.name)}</b>${c.cases ? ` <span class="mini">runs one test</span>` : ""}<code>${esc(c.argv.join(" "))}</code></li>`).join("")}</ul>` : `<p class="hint">none</p>`}
 		<div class="kicker">Test paths</div>${chips(st.testPaths)}
@@ -1014,6 +1031,8 @@ function renderCard() {
 	card.querySelector("[data-recheck]")?.addEventListener("click", (e) => recheck(e.currentTarget.dataset.recheck));
 	card.querySelector("[data-commission]")?.addEventListener("click", (e) => commission(e.currentTarget.dataset.commission));
 	card.querySelectorAll("[data-color]").forEach((b) => b.addEventListener("click", () => pickColor(view.panel.id, b.dataset.color)));
+	card.querySelectorAll("[data-decide]").forEach((b) => b.addEventListener("click", () => decide(b.dataset.decide, b.dataset.state)));
+	card.querySelectorAll("details[data-closed]").forEach((d) => d.addEventListener("toggle", () => (view.closedProposals = d.open)));
 	const design = card.querySelector("#design-form");
 	if (design) wireDesign(card, design, view.panel.id);
 }
@@ -1033,6 +1052,13 @@ async function pickColor(id, color) {
 	}
 	build();
 	render();
+	if (!busy()) renderCard();
+}
+
+async function decide(id, state) {
+	const out = await setProposalState(id, state).catch((error) => ({ ok: false, error: `Couldn't save the decision: ${error.message}` }));
+	if (out.ok) data.proposals = data.proposals.map((p) => (p.id === id ? { ...p, state } : p));
+	else view.note = { text: out.error, tone: "stop" };
 	if (!busy()) renderCard();
 }
 
@@ -1304,6 +1330,7 @@ async function load(parts) {
 		if (parts.includes("stations")) data.stations = await get("/api/stations");
 		if (parts.includes("home")) data.home = await get("/api/home");
 		if (parts.includes("launches")) data.launches = await get("/api/launches");
+		if (parts.includes("proposals")) data.proposals = await get("/api/proposals");
 		if (parts.includes("prefs") || !data.prefs.rocketColors.length) data.prefs = await get("/api/prefs").catch(() => data.prefs);
 	} catch (error) {
 		if (!busy()) cardEl().innerHTML = `<div class="kicker">Skyport</div><h2>Couldn't load the factory's state</h2><p class="problem">${esc(error.message)}</p><p class="hint">The scene keeps the last state it loaded and retries on the next change.</p>`;
@@ -1340,8 +1367,8 @@ const queue = (parts) => {
 	clearTimeout(timer);
 	timer = setTimeout(() => { const next = [...pending]; pending = new Set(); load(next); }, 100);
 };
-events.addEventListener("status", () => queue(["status"]));
+events.addEventListener("status", () => queue(["status", "proposals"]));
 events.addEventListener("change", () => queue(["stations", "home"]));
 
 showTab(location.hash.length > 1 ? "docs" : "skyport");
-load(["status", "stations", "home", "launches", "prefs"]);
+load(["status", "stations", "home", "launches", "proposals", "prefs"]);
