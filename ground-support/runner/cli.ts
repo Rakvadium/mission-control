@@ -414,7 +414,7 @@ function recordLanded(context: Context, state: MissionState, record: LandRecord)
 async function runRecover(context: Context, missionId: string, exit: Exit): Promise<number> {
   const state = readState(context, missionId);
   const station = readStation(context.catalogDir, state.station);
-  const { archive } = await recover({
+  const { archive, backup } = await recover({
     dock: state.dock,
     docksRoot: context.docksRoot,
     flightRecordsRoot: context.flightRecordsRoot,
@@ -424,6 +424,9 @@ async function runRecover(context: Context, missionId: string, exit: Exit): Prom
     ...(state.pullRequest === undefined ? {} : { pullRequest: state.pullRequest }),
   });
   context.print(`recovered ${missionId} (${exit}); records archived at ${archive}`);
+  if (backup !== undefined) {
+    context.print(backup);
+  }
   return 0;
 }
 
