@@ -209,12 +209,15 @@ test("attach never clones over an existing path, and a failed clone says why and
   assert.equal(existsSync(missing), false);
 });
 
-test("the GitHub picker lists unarchived repositories not yet in the Catalog, with a Station name and a path beside Mission Control", async () => {
+test("the GitHub picker lists unarchived repositories not yet in the Catalog or Mission Control itself, with a Station name and a path beside Mission Control", async () => {
   const root = fixtureRepo();
+  sh(root, "init", "-q");
+  sh(root, "remote", "add", "origin", "https://github.com/Owner/Mission-Control.git");
   writeFileSync(join(root, "stations", "site.md"), `# site\n\nThe site.\n\n**Commissioned:** No.\n\n\`\`\`json\n${JSON.stringify({ repository: "Owner/Site" })}\n\`\`\`\n`);
   const listed = [
     { nameWithOwner: "owner/site", description: "attached already", visibility: "PUBLIC", isArchived: false },
     { nameWithOwner: "owner/old", description: "", visibility: "PUBLIC", isArchived: true },
+    { nameWithOwner: "owner/mission-control", description: "home", visibility: "PUBLIC", isArchived: false },
     { nameWithOwner: "owner/My.Docs_Site", description: "Docs", visibility: "PRIVATE", isArchived: false },
     { nameWithOwner: "owner/empty", description: null, visibility: "PUBLIC", isArchived: false },
   ];

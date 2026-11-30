@@ -210,6 +210,9 @@ export async function githubRepos(root: string, env: Env): Promise<GithubRepo[]>
   }
   const entries = readdirSync(join(root, "stations")).filter((file) => file.endsWith(".md"));
   const attached = new Set(entries.map((file) => entryFields(root, file.slice(0, -3)).repository.toLowerCase()));
+  const origin = await run(["git", "remote", "get-url", "origin"], root, env);
+  const home = origin.ok ? remoteRepository(origin.out) : undefined;
+  if (home !== undefined) attached.add(home.toLowerCase());
   return (Array.isArray(listed) ? (listed as Record<string, unknown>[]) : [])
     .filter((repo) => typeof repo.nameWithOwner === "string" && REPOSITORY.test(repo.nameWithOwner) && repo.isArchived !== true && !attached.has(repo.nameWithOwner.toLowerCase()))
     .map((repo) => {
