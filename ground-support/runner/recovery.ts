@@ -6,6 +6,7 @@ import type { Forge } from "./forge.ts";
 import { git } from "./git.ts";
 import { readLandRecord } from "./land.ts";
 import { appendEntry, type LogPaths } from "./mission-log.ts";
+import { runCheck } from "./run-check.ts";
 
 export type Exit = "landed" | "discard" | "scrub";
 
@@ -56,25 +57,58 @@ export async function recover(request: RecoverRequest): Promise<{ readonly archi
   if (request.exit !== "landed" && branchExists(request.dock)) {
     git(request.dock.stationPath, ["branch", "-D", request.dock.branch]);
   }
-  const backup = backUpRecords(request.flightRecordsRoot, `Recover ${request.dock.missionId} (${request.exit})`);
+  const backup = await backUpRecords(request.flightRecordsRoot, `Recover ${request.dock.missionId} (${request.exit})`);
   return backup === undefined ? { archive } : { archive, backup };
 }
 
-function backUpRecords(root: string, message: string): string | undefined {
-  if (!existsSync(join(root, ".git")) || git(root, ["remote"]) === "") {
+const RUNNER_COMMIT = ["-c", "user.name=Mission Control runner", "-c", "user.email=runner@mission-control.invalid", "-c", "commit.gpgsign=false"];
+
+async function backUpRecords(root: string, message: string): Promise<string | undefined> {
+  if (!existsSync(join(root, ".git"))) {
     return undefined;
   }
   try {
-    git(root, ["add", "-A"]);
-    if (git(root, ["status", "--porcelain"]) !== "") {
-      git(root, ["commit", "-m", message]);
+    const remotes = git(root, ["remote"]).split(/\r?\n/).filter(Boolean);
+    if (remotes.length === 0) {
+      return undefined;
     }
-    git(root, ["push"]);
+    git(root, ["add", "-A"]);
+    if (git(root, ["diff", "--cached", "--name-only"]) !== "") {
+      git(root, [...RUNNER_COMMIT, "commit", "--no-verify", "-q", "-m", message]);
+    }
+    const remote = remotes.includes("origin") ? "origin" : (remotes[0] ?? "");
+    const result = await runCheck({
+      name: "git push",
+      argv: ["git", "push", "--no-verify", "-u", remote, "HEAD"],
+      cwd: root,
+      env: quietEnv(),
+      timeoutMs: 120_000,
+      outputCapBytes: 64 * 1024,
+    });
+    if (result.outcome !== "passed") {
+      const detail = result.outcome === "not-started" ? result.reason : result.outcome === "timed-out" ? "timed out" : headline(result.output.stderr);
+      return `Flight Records were not pushed: ${detail}`;
+    }
     return `pushed Flight Records at ${git(root, ["rev-parse", "--short", "HEAD"])}`;
   } catch (error) {
-    const stderr = String((error as { stderr?: unknown }).stderr ?? "").trim();
-    return `Flight Records were not pushed: ${stderr.split(/\r?\n/).at(-1) || (error as Error).message}`;
+    return `Flight Records were not pushed: ${headline(String((error as { stderr?: unknown }).stderr ?? "")) || (error as Error).message}`;
   }
+}
+
+function quietEnv(): Record<string, string> {
+  const env = Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined));
+  return {
+    ...env,
+    GIT_TERMINAL_PROMPT: "0",
+    GCM_INTERACTIVE: "never",
+    SSH_ASKPASS_REQUIRE: "never",
+    GIT_SSH_COMMAND: env.GIT_SSH_COMMAND ?? "ssh -o BatchMode=yes",
+  };
+}
+
+function headline(stderr: string): string {
+  const lines = stderr.split(/\r?\n/).map((line) => line.trim()).filter((line) => line !== "" && !line.startsWith("hint:"));
+  return lines.find((line) => /^(fatal|error):/.test(line)) ?? lines.at(-1) ?? "";
 }
 
 function fingerprint(root: string): Record<string, string> {

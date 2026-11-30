@@ -542,7 +542,7 @@ All Deferred except Sim, Sim Station and SimSup, which are MVP. Whether these st
 
 **Recovery** [NASA] · MVP
 - Real: after splashdown, the recovery team secures the vehicle.
-- Factory: everything after Land, Abort, Scrub or a rejected pre-launch packet, in this order: Mission Report, Archive (copy `.mission/` to Flight Records and confirm the copy), Undock (teardown, remove the worktree, release the Station Lock). Recovery never writes to MC.
+- Factory: everything after Land, Abort, Scrub or a rejected pre-launch packet, in this order: Mission Report, Archive (copy `.mission/` to Flight Records and confirm the copy), Undock (teardown, remove the worktree, release the Station Lock). When Flight Records are a git repo with a remote, Recovery then commits and pushes them as the runner. Recovery never writes to MC.
 - Command: `/recover`
 
 **Mission Report** [NASA] · MVP
