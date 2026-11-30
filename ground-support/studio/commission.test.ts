@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { test } from "node:test";
 import { fakeGh, makeStation, sh } from "../runner/test-station.ts";
-import { attachStation, type ChecklistItem, commissionStation, inspectStation, remoteRepository } from "./commission.ts";
+import { attachStation, type ChecklistItem, commissionStation, githubRepos, inspectStation, remoteRepository } from "./commission.ts";
 import { fixtureRepo } from "./fixture.ts";
 import { ItemError } from "./items.ts";
 
@@ -172,7 +172,7 @@ test("attach writes a not-commissioned skeleton with the path, repository and or
   assert.equal(list["catalog-entry"]!.ok, false);
 });
 
-test("attach refuses an existing or unsafe name, a bad repository and a path that is missing or relative, and writes nothing", async () => {
+test("attach refuses an existing or unsafe name, a bad repository and a relative path, and writes nothing", async () => {
   const root = fixtureRepo();
   const stationPath = ready();
   const env = { PATH: "" };
@@ -180,11 +180,57 @@ test("attach refuses an existing or unsafe name, a bad repository and a path tha
   for (const name of ["../escape", "Bad Name", "", "a--b"]) {
     await assert.rejects(attachStation(root, { name, path: stationPath, repository: "owner/site" }, env), ItemError, name);
   }
-  await assert.rejects(attachStation(root, { name: "fresh", path: stationPath, repository: "not a repo" }, env), /owner\/name/);
-  await assert.rejects(attachStation(root, { name: "fresh", path: join(stationPath, "nowhere"), repository: "owner/site" }, env), /absolute path that exists/);
-  await assert.rejects(attachStation(root, { name: "fresh", path: "relative/site", repository: "owner/site" }, env), /absolute path that exists/);
+  for (const repository of ["not a repo", "-u/site", "../site"]) {
+    await assert.rejects(attachStation(root, { name: "fresh", path: stationPath, repository }, env), /owner\/name/, repository);
+  }
+  await assert.rejects(attachStation(root, { name: "fresh", path: "relative/site", repository: "owner/site" }, env), /must be absolute/);
   assert.equal(existsSync(join(root, "stations", "fresh.md")), false);
   assert.equal(existsSync(join(root, "escape.md")), false);
+});
+
+test("attach clones the repository with gh when the path doesn't exist yet, then writes the entry", async () => {
+  const root = fixtureRepo();
+  const path = join(mkdtempSync(join(tmpdir(), "clone-into-")), "site");
+  const gh = fakeGh(`if(a[0]==="repo"&&a[1]==="clone"){fs.mkdirSync(a[3],{recursive:true});require("child_process").execFileSync("git",["init","-q",a[3]]);}`);
+  const out = await attachStation(root, { name: "site", path, repository: "owner/site" }, gh.env);
+  assert.deepEqual(gh.calls()[0], ["repo", "clone", "owner/site", path]);
+  assert.equal(out.path, "stations/site.md");
+  assert.equal(existsSync(join(path, ".git")), true);
+  assert.match(readFileSync(join(root, "stations", "site.md"), "utf8"), /"baseBranch": "main"/);
+});
+
+test("attach never clones over an existing path, and a failed clone says why and writes nothing", async () => {
+  const root = fixtureRepo();
+  const stationPath = ready();
+  const gh = fakeGh(`if(a[1]==="clone"){process.stderr.write("GraphQL: Could not resolve to a Repository\\n");process.exit(1);}`);
+  await attachStation(root, { name: "site", path: stationPath, repository: "owner/site" }, gh.env);
+  assert.equal(gh.calls().some((call) => call[1] === "clone"), false);
+  const missing = join(dirname(stationPath), "not-yet");
+  await assert.rejects(attachStation(root, { name: "other", path: missing, repository: "owner/nope" }, gh.env), (error: Error) => error instanceof ItemError && error.message === `couldn't clone owner/nope into ${missing}: GraphQL: Could not resolve to a Repository`);
+  assert.equal(existsSync(join(root, "stations", "other.md")), false);
+  assert.equal(existsSync(missing), false);
+});
+
+test("the GitHub picker lists unarchived repositories not yet in the Catalog or Mission Control itself, with a Station name and a path beside Mission Control", async () => {
+  const root = fixtureRepo();
+  sh(root, "init", "-q");
+  sh(root, "remote", "add", "origin", "https://github.com/Owner/Mission-Control.git");
+  writeFileSync(join(root, "stations", "site.md"), `# site\n\nThe site.\n\n**Commissioned:** No.\n\n\`\`\`json\n${JSON.stringify({ repository: "Owner/Site" })}\n\`\`\`\n`);
+  const listed = [
+    { nameWithOwner: "owner/site", description: "attached already", visibility: "PUBLIC", isArchived: false },
+    { nameWithOwner: "owner/old", description: "", visibility: "PUBLIC", isArchived: true },
+    { nameWithOwner: "owner/mission-control", description: "home", visibility: "PUBLIC", isArchived: false },
+    { nameWithOwner: "owner/My.Docs_Site", description: "Docs", visibility: "PRIVATE", isArchived: false },
+    { nameWithOwner: "owner/empty", description: null, visibility: "PUBLIC", isArchived: false },
+  ];
+  const gh = fakeGh(`process.stdout.write(${JSON.stringify(JSON.stringify(listed))});`);
+  assert.deepEqual(await githubRepos(root, gh.env), [
+    { repository: "owner/My.Docs_Site", station: "my-docs-site", path: join(dirname(root), "My.Docs_Site"), description: "Docs", visibility: "private" },
+    { repository: "owner/empty", station: "empty", path: join(dirname(root), "empty"), description: "", visibility: "public" },
+  ]);
+  assert.deepEqual(gh.calls(), [["repo", "list", "--limit", "200", "--json", "nameWithOwner,description,visibility,isArchived"]]);
+  const signedOut = fakeGh(`process.stderr.write("To get started with GitHub CLI, please run:  gh auth login\\n");process.exit(4);`);
+  await assert.rejects(githubRepos(root, signedOut.env), /couldn't list your GitHub repositories: To get started/);
 });
 
 test("commission refuses while any check fails and leaves the entry byte for byte", async () => {

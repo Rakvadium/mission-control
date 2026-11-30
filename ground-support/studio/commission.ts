@@ -1,11 +1,12 @@
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { type Argv, jsonBlock, readStation } from "../runner/catalog.ts";
 import { runCheck } from "../runner/run-check.ts";
 import { createItem, ItemError, NAME, writablePath } from "./items.ts";
 
 export type ChecklistItem = { readonly id: string; readonly label: string; readonly ok: boolean; readonly detail: string; readonly fix: string };
+export type GithubRepo = { readonly repository: string; readonly station: string; readonly path: string; readonly description: string; readonly visibility: string };
 export type Commissioning =
   | { readonly commissioned: true; readonly on: string; readonly checklist: readonly ChecklistItem[] }
   | { readonly commissioned: false; readonly error: string; readonly failing: readonly ChecklistItem[]; readonly checklist: readonly ChecklistItem[] };
@@ -13,13 +14,14 @@ type Env = Readonly<Record<string, string>>;
 type Ran = { readonly ok: boolean; readonly out: string; readonly err: string };
 
 const TIMEOUT_MS = 30_000;
-const REPOSITORY = /^(?!\.{1,2}\/)[\w.-]+\/(?!\.{1,2}$)[\w.-]+$/;
+const CLONE_TIMEOUT_MS = 300_000;
+const REPOSITORY = /^[A-Za-z0-9][\w.-]*\/(?!\.{1,2}$)[\w.-]+$/;
 const COMMISSIONED_LINE = /^\*\*Commissioned:\*\*.*$/m;
 
-async function run(argv: Argv, cwd: string, env: Env): Promise<Ran> {
-  const result = await runCheck({ name: argv[0], argv, cwd, env: { ...env, GIT_TERMINAL_PROMPT: "0" }, timeoutMs: TIMEOUT_MS, outputCapBytes: 256 * 1024 });
+async function run(argv: Argv, cwd: string, env: Env, timeoutMs = TIMEOUT_MS): Promise<Ran> {
+  const result = await runCheck({ name: argv[0], argv, cwd, env: { ...env, GIT_TERMINAL_PROMPT: "0" }, timeoutMs, outputCapBytes: 256 * 1024 });
   if (result.outcome === "not-started") return { ok: false, out: "", err: result.reason };
-  if (result.outcome === "timed-out") return { ok: false, out: "", err: `${argv[0]} timed out after ${TIMEOUT_MS / 1000}s` };
+  if (result.outcome === "timed-out") return { ok: false, out: "", err: `${argv[0]} timed out after ${timeoutMs / 1000}s` };
   return { ok: result.outcome === "passed", out: result.output.stdout.trim(), err: result.output.stderr.trim() };
 }
 
@@ -195,6 +197,37 @@ function catalogCheck(root: string, name: string): ChecklistItem {
   }
 }
 
+const stationName = (repo: string): string => repo.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+
+export async function githubRepos(root: string, env: Env): Promise<GithubRepo[]> {
+  const gh = await run(["gh", "repo", "list", "--limit", "200", "--json", "nameWithOwner,description,visibility,isArchived"], tmpdir(), env);
+  if (!gh.ok) throw new ItemError(`couldn't list your GitHub repositories: ${firstLine(gh.err) || firstLine(gh.out) || "gh failed"}`);
+  let listed: unknown;
+  try {
+    listed = JSON.parse(gh.out);
+  } catch {
+    throw new ItemError(`gh returned something that is not JSON: ${firstLine(gh.out)}`);
+  }
+  const entries = readdirSync(join(root, "stations")).filter((file) => file.endsWith(".md"));
+  const attached = new Set(entries.map((file) => entryFields(root, file.slice(0, -3)).repository.toLowerCase()));
+  const origin = await run(["git", "remote", "get-url", "origin"], root, env);
+  const home = origin.ok ? remoteRepository(origin.out) : undefined;
+  if (home !== undefined) attached.add(home.toLowerCase());
+  return (Array.isArray(listed) ? (listed as Record<string, unknown>[]) : [])
+    .filter((repo) => typeof repo.nameWithOwner === "string" && REPOSITORY.test(repo.nameWithOwner) && repo.isArchived !== true && !attached.has(repo.nameWithOwner.toLowerCase()))
+    .map((repo) => {
+      const repository = String(repo.nameWithOwner);
+      const name = repository.slice(repository.indexOf("/") + 1);
+      return {
+        repository,
+        station: stationName(name),
+        path: join(dirname(root), name),
+        description: typeof repo.description === "string" ? repo.description : "",
+        visibility: String(repo.visibility ?? "").toLowerCase(),
+      };
+    });
+}
+
 export async function attachStation(root: string, input: Record<string, unknown>, env: Env): Promise<{ id: string; path: string; checklist: ChecklistItem[] }> {
   const name = String(input.name ?? "").trim();
   if (!NAME.test(name)) throw new ItemError("names are lowercase words joined by single hyphens, like docs-site");
@@ -202,8 +235,12 @@ export async function attachStation(root: string, input: Record<string, unknown>
   const repository = String(input.repository ?? "").trim();
   if (!REPOSITORY.test(repository)) throw new ItemError("the repository is owner/name, like Rakvadium/caleb-mills-dev");
   const given = String(input.path ?? "").trim();
-  if (!isAbsolute(given) || !existsSync(given)) throw new ItemError(`the local path must be an absolute path that exists: ${given || "none given"}`);
+  if (!isAbsolute(given)) throw new ItemError(`the local path must be absolute: ${given || "none given"}`);
   const path = resolve(given);
+  if (!existsSync(path)) {
+    const clone = await run(["gh", "repo", "clone", repository, path], tmpdir(), env, CLONE_TIMEOUT_MS);
+    if (!clone.ok) throw new ItemError(`couldn't clone ${repository} into ${path}: ${firstLine(clone.err) || firstLine(clone.out) || "gh failed"}`);
+  }
   const head = await run(["git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD"], path, env);
   const baseBranch = head.ok && head.out.startsWith("origin/") ? head.out.slice("origin/".length) : "main";
   const created = createItem(root, { kind: "station", name, description: "One line on what this Station is.", path, repository, baseBranch });
