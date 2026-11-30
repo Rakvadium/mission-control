@@ -108,3 +108,48 @@ test("with the Dock gone and no archived Mission Report, Recovery refuses instea
   await assert.rejects(recover(s.request("landed")), /the Dock's records are gone and .* has no Mission Report/);
   assert.deepEqual(s.calls, []);
 });
+
+function trackRecords(s: ReturnType<typeof setUp>, remote: string): string {
+  const records = join(s.root, "flight-records");
+  sh(records, "init", "-q", "-b", "main");
+  sh(records, "config", "user.name", "Runner");
+  sh(records, "config", "user.email", "runner@example.invalid");
+  sh(records, "commit", "-q", "--allow-empty", "-m", "start");
+  sh(s.root, "init", "-q", "--bare", remote);
+  sh(records, "remote", "add", "origin", remote);
+  sh(records, "push", "-q", "-u", "origin", "main");
+  return records;
+}
+
+test("Recovery commits and pushes Flight Records when they are a git repo with a remote", async () => {
+  const s = setUp();
+  writeReport(s.dock);
+  const records = trackRecords(s, join(s.root, "records.git"));
+
+  const { backup } = await recover(s.request("landed"));
+
+  assert.equal(sh(join(s.root, "records.git"), "log", "-1", "--format=%s", "main"), "Recover m-1 (landed)");
+  assert.equal(sh(join(s.root, "records.git"), "rev-parse", "main"), sh(records, "rev-parse", "HEAD"));
+  assert.equal(sh(records, "status", "--porcelain"), "");
+  assert.match(backup ?? "", /^pushed Flight Records at [0-9a-f]+$/);
+});
+
+test("a failed push of Flight Records still finishes Recovery and says so", async () => {
+  const s = setUp();
+  writeReport(s.dock);
+  const records = trackRecords(s, join(s.root, "records.git"));
+  sh(records, "remote", "set-url", "origin", join(s.root, "missing.git"));
+
+  const { backup } = await recover(s.request("discard"));
+
+  assert.equal(existsSync(s.dock.path), false);
+  assert.equal(sh(records, "log", "-1", "--format=%s"), "Recover m-1 (discard)");
+  assert.match(backup ?? "", /^Flight Records were not pushed: /);
+});
+
+test("Flight Records without git leave Recovery's result unchanged", async () => {
+  const s = setUp();
+  writeReport(s.dock);
+  const result = await recover(s.request("landed"));
+  assert.equal("backup" in result, false);
+});

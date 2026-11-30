@@ -23,7 +23,7 @@ export class RecoveryRefused extends Error {}
 
 const REPORT = "mission-report.md";
 
-export async function recover(request: RecoverRequest): Promise<{ readonly archive: string }> {
+export async function recover(request: RecoverRequest): Promise<{ readonly archive: string; readonly backup?: string }> {
   const missionDir = join(request.dock.path, ".mission");
   const archive = join(request.flightRecordsRoot, request.dock.missionId, "mission");
   if (request.exit === "landed" && readLandRecord(join(request.flightRecordsRoot, request.dock.missionId)) === undefined) {
@@ -56,7 +56,25 @@ export async function recover(request: RecoverRequest): Promise<{ readonly archi
   if (request.exit !== "landed" && branchExists(request.dock)) {
     git(request.dock.stationPath, ["branch", "-D", request.dock.branch]);
   }
-  return { archive };
+  const backup = backUpRecords(request.flightRecordsRoot, `Recover ${request.dock.missionId} (${request.exit})`);
+  return backup === undefined ? { archive } : { archive, backup };
+}
+
+function backUpRecords(root: string, message: string): string | undefined {
+  if (!existsSync(join(root, ".git")) || git(root, ["remote"]) === "") {
+    return undefined;
+  }
+  try {
+    git(root, ["add", "-A"]);
+    if (git(root, ["status", "--porcelain"]) !== "") {
+      git(root, ["commit", "-m", message]);
+    }
+    git(root, ["push"]);
+    return `pushed Flight Records at ${git(root, ["rev-parse", "--short", "HEAD"])}`;
+  } catch (error) {
+    const stderr = String((error as { stderr?: unknown }).stderr ?? "").trim();
+    return `Flight Records were not pushed: ${stderr.split(/\r?\n/).at(-1) || (error as Error).message}`;
+  }
 }
 
 function fingerprint(root: string): Record<string, string> {
