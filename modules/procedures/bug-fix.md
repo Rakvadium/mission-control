@@ -39,4 +39,4 @@ Return:
 - the root cause
 - the fix
 - friction you hit
-- any Station Module proposals or Sample Returns
+- any Station Module Proposals or Sample Returns, one per line, each starting `Station Module Proposal:` or `Sample Return:`

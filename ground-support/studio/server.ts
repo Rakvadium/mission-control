@@ -10,7 +10,8 @@ import { flightLog, flightPlan } from "./flight.ts";
 import { buildGraph, EDITABLE_DIRS } from "./graph.ts";
 import { ConflictError, createItem, deleteItem, ItemError, readItemFile, saveItemFile, toPosix } from "./items.ts";
 import { launchMission, type Launcher, messageCapcom, readLaunches, showThread } from "./launch.ts";
-import { readPrefs, ROCKET_COLORS, setRocketColor } from "./prefs.ts";
+import { readPrefs, ROCKET_COLORS, setProposalState, setRocketColor } from "./prefs.ts";
+import { proposalBacklog } from "./proposals.ts";
 import { homeInventory, missionDetail, stationCatalog } from "./skyport.ts";
 
 const root = resolve(import.meta.dirname, "..", "..");
@@ -138,6 +139,8 @@ async function route(req: IncomingMessage, res: ServerResponse, url: URL): Promi
 
   if (req.method === "GET" && url.pathname === "/api/prefs") return send(res, 200, { rocketColors: ROCKET_COLORS, ...readPrefs(prefsFile) });
   if (req.method === "PUT" && url.pathname === "/api/prefs/rocket") return send(res, 200, setRocketColor(prefsFile, await readJson(req)));
+  if (req.method === "GET" && url.pathname === "/api/proposals") return send(res, 200, proposalBacklog(homeContext().flightRecordsRoot, readPrefs(prefsFile).proposals));
+  if (req.method === "PUT" && url.pathname === "/api/proposals") return send(res, 200, setProposalState(prefsFile, await readJson(req)));
 
   if (req.method === "POST" && url.pathname === "/api/items") return send(res, 201, createItem(root, await readJson(req)));
   if (req.method === "DELETE" && url.pathname === "/api/items") return send(res, 200, deleteItem(root, url.searchParams.get("id"), trashDir));

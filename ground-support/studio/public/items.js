@@ -37,3 +37,4 @@ export const launchMission = (fields) => call("/api/launch", sendJson("POST", fi
 export const messageCapcom = (threadId, text) => call("/api/launches/message", sendJson("POST", { threadId, text }));
 export const showThread = (id) => call(`/api/launches/thread?id=${encodeURIComponent(id)}`);
 export const setRocketColor = (missionId, color) => call("/api/prefs/rocket", sendJson("PUT", { missionId, color }));
+export const setProposalState = (id, state) => call("/api/proposals", sendJson("PUT", { id, state }));

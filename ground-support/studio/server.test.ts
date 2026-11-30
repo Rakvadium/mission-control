@@ -32,6 +32,16 @@ test("the server serves every script and stylesheet the page and its modules loa
       [await put("[]"), "expected an object with missionId and color"],
       [await put(JSON.stringify({ missionId: 7, color: "#ffd25e" })), "a mission id is lowercase letters, digits and hyphens, at most 40"],
     ] as const) assert.deepEqual([res.status, await res.json()], [400, { error }]);
+    const decide = (body: string, type = "application/json"): Promise<Response> => fetch(`${base}/api/proposals`, { method: "PUT", headers: { "content-type": type }, body });
+    for (const [res, error] of [
+      [await decide(JSON.stringify({ id: "0123456789ab", state: "done" }), "text/plain"), "expected json"],
+      [await decide(JSON.stringify({ id: "../x", state: "done" })), "a proposal id is 12 lowercase hex digits"],
+      [await decide(JSON.stringify({ id: "0123456789ab", state: "rejected" })), "rejected isn't a proposal state: open, accepted, dismissed, done"],
+      [await decide("null"), "expected an object with id and state"],
+    ] as const) assert.deepEqual([res.status, await res.json()], [400, { error }]);
+    const proposals = await fetch(`${base}/api/proposals`);
+    assert.equal(proposals.status, 200);
+    assert.ok(Array.isArray(await proposals.json()));
     const prefs = (await (await fetch(`${base}/api/prefs`)).json()) as { rocketColors: string[]; rockets: Record<string, string> };
     assert.equal(prefs.rocketColors.length, 12);
     assert.equal(typeof prefs.rockets, "object");
