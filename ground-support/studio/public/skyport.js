@@ -1,4 +1,4 @@
-import { attachStation, checkStation, commissionStation, CONFLICT, createItem, deleteItem, KIND_HINTS, KIND_NAMES, launchMission, messageCapcom, readFile, saveFile, setProposalState, setRocketColor, showThread } from "/items.js";
+import { attachStation, checkStation, commissionStation, CONFLICT, createItem, deleteItem, KIND_HINTS, KIND_NAMES, launchCommissioning, launchMission, launchUpkeep, listRepos, messageCapcom, readFile, saveFile, setProposalState, setRocketColor, showThread } from "/items.js";
 
 const W = 1800, H = 1180;
 const OUT = "#140f38";
@@ -53,7 +53,7 @@ function hash(text) {
 }
 
 const data = { stations: [], home: null, statuses: [], launches: [], proposals: [], prefs: { rocketColors: [], rockets: {} } };
-const view = { filter: "all", focus: null, box: [0, 0, W, H], panel: { kind: "overview" }, detail: null, edit: null, form: null, confirm: null, note: null, checks: {}, threads: {}, drafts: {}, looks: {}, closedProposals: false };
+const view = { filter: "all", focus: null, box: [0, 0, W, H], panel: { kind: "overview" }, detail: null, edit: null, form: null, confirm: null, note: null, checks: {}, threads: {}, drafts: {}, looks: {}, closedProposals: {} };
 let STATIONS = [];
 let ROCKETS = [];
 let SYSTEMS = [];
@@ -841,16 +841,18 @@ function homeItem(kind, it) {
 const DECISIONS = [["open", "Reopen"], ["accepted", "Accept"], ["dismissed", "Dismiss"], ["done", "Done"]];
 const DECISION_TONE = { open: "var(--hold)", accepted: "var(--info)", dismissed: "var(--muted)", done: "var(--go)" };
 
-const proposalItem = (p) => `<div class="doc proposal"><span>${esc(p.text)}</span><small><code>${esc(p.missionId)}</code> <span class="mini" style="background:${DECISION_TONE[p.state]}">${esc(p.state)}</span></small>
-	<span class="acts">${DECISIONS.filter(([state]) => state !== p.state).map(([state, label]) => `<button class="mini-btn${state === "accepted" ? " go" : ""}" data-decide="${esc(p.id)}" data-state="${state}">${label}</button>`).join("")}</span></div>`;
+const upkeepable = (p) => p.kind === "station-module" && p.state === "accepted" && byId(p.station)?.commissioned && !byId(p.station).sim;
 
-function proposalsSection(title, items) {
+const proposalItem = (p) => `<div class="doc proposal"><span>${esc(p.text)}</span><small><code>${esc(p.missionId)}</code> <span class="mini" style="background:${DECISION_TONE[p.state]}">${esc(p.state)}</span></small>
+	<span class="acts">${upkeepable(p) ? `<button class="mini-btn go" data-upkeep="${esc(p.id)}">Launch upkeep</button>` : ""}${DECISIONS.filter(([state]) => state !== p.state).map(([state, label]) => `<button class="mini-btn${state === "accepted" ? " go" : ""}" data-decide="${esc(p.id)}" data-state="${state}">${label}</button>`).join("")}</span></div>`;
+
+function proposalsSection(title, items, key) {
 	const live = items.filter((p) => p.state === "open" || p.state === "accepted");
 	const closed = items.filter((p) => !live.includes(p));
 	const open = items.filter((p) => p.state === "open").length;
 	return `<div class="section-head"><span class="kicker">${title} · ${live.length}</span>${open ? `<span class="mini" style="background:var(--hold)">${open} open</span>` : ""}</div>
 		${list(live.map(proposalItem), "none")}
-		${closed.length ? `<details class="closed" data-closed${view.closedProposals ? " open" : ""}><summary>${closed.length} dismissed or done</summary><div class="roster">${closed.map(proposalItem).join("")}</div></details>` : ""}`;
+		${closed.length ? `<details class="closed" data-closed="${esc(key)}"${view.closedProposals[key] ? " open" : ""}><summary>${closed.length} dismissed or done</summary><div class="roster">${closed.map(proposalItem).join("")}</div></details>` : ""}`;
 }
 
 function earthPanel() {
@@ -861,7 +863,7 @@ function earthPanel() {
 		<button class="mini-btn go" data-launch>Launch a mission</button>
 		<div class="kicker">Crew Roster</div>
 		<div class="roster">${home.roster.map((r) => `<div class="row"><b>${esc(r.label)}</b><small>${esc([r.provider, r.harness, r.model].join(" · "))}</small></div>`).join("")}</div>
-		${proposalsSection("Sample Returns", data.proposals.filter((p) => p.kind === "sample-return"))}
+		${proposalsSection("Sample Returns", data.proposals.filter((p) => p.kind === "sample-return"), "earth")}
 		${HOME_SECTIONS.map(section).join("")}
 		${backButton}`;
 }
@@ -893,8 +895,10 @@ function formCard() {
 
 function attachCard() {
 	return `<div class="kicker">New · Station</div><h2>Attach a Station</h2>
-		<p class="hint">Creates <code>stations/&lt;name&gt;.md</code>, not commissioned, with the clone's path, the repository and origin's default branch, then runs the Commissioning checks.</p>
+		<p class="hint">Creates <code>stations/&lt;name&gt;.md</code>, not commissioned, with the clone's path, the repository and origin's default branch, then runs the Commissioning checks. When the local path doesn't exist yet, it clones the repository there first.</p>
 		<form id="attach-form" class="new-form">
+			<label>From GitHub<select name="repo" disabled><option value="">Loading your repositories…</option></select></label>
+			<p class="hint" id="attach-repo"></p>
 			<label>Name<input name="stationName" required pattern="[a-z0-9]+(-[a-z0-9]+)*" placeholder="docs-site" autocomplete="off"></label>
 			<label>Local path<input name="path" required placeholder="C:\\Users\\you\\Programming\\docs-site" autocomplete="off"></label>
 			<label>GitHub repository<input name="repository" required pattern="[\\w.\\-]+/[\\w.\\-]+" placeholder="owner/name" autocomplete="off"></label>
@@ -913,7 +917,7 @@ function commissioning(st) {
 		${c.error ? `<p class="problem">${esc(c.error)}</p>` : ""}
 		${c.refusal ? `<div class="refusal"><b>Commission refused.</b> ${esc(c.refusal)}</div>` : ""}
 		${items}
-		<div class="acts"><button class="mini-btn" data-recheck="${esc(st.id)}"${c.running ? " disabled" : ""}>${c.list ? "Recheck" : "Run the checks"}</button>${st.commissioned ? "" : `<button class="mini-btn go" data-commission="${esc(st.id)}"${c.running ? " disabled" : ""}>Commission</button>`}</div>`;
+		<div class="acts"><button class="mini-btn" data-recheck="${esc(st.id)}"${c.running ? " disabled" : ""}>${c.list ? "Recheck" : "Run the checks"}</button>${st.commissioned ? "" : `<button class="mini-btn go" data-commission="${esc(st.id)}"${c.running ? " disabled" : ""}>Commission</button>`}${st.commissioned || st.sim ? "" : `<button class="mini-btn" data-capcom-commission="${esc(st.id)}"${c.running ? " disabled" : ""}>Commission with CAPCOM</button>`}</div>`;
 }
 
 function designSection(st) {
@@ -947,7 +951,7 @@ function stationPanel(id) {
 		<div class="runner">${plural(st.landed, "mission")} landed · ${flying.length} active</div>
 		<div class="kicker">Missions</div>${list(flying.map(shipButton), "Nothing heading here right now.")}
 		${done.length ? `<ul class="plain">${done.map((s) => `<li><code>${esc(s.missionId)}</code> ${esc(labelOf(s))}</li>`).join("")}</ul>` : ""}
-		${proposalsSection("Proposals", data.proposals.filter((p) => p.kind === "station-module" && p.station === id))}
+		${proposalsSection("Proposals", data.proposals.filter((p) => p.kind === "station-module" && p.station === id), `station:${id}`)}
 		<div class="kicker">Checks · ${st.checks.length}</div>
 		${st.checks.length ? `<ul class="checks">${st.checks.map((c) => `<li><b>${esc(c.name)}</b>${c.cases ? ` <span class="mini">runs one test</span>` : ""}<code>${esc(c.argv.join(" "))}</code></li>`).join("")}</ul>` : `<p class="hint">none</p>`}
 		<div class="kicker">Test paths</div>${chips(st.testPaths)}
@@ -1030,9 +1034,11 @@ function renderCard() {
 	});
 	card.querySelector("[data-recheck]")?.addEventListener("click", (e) => recheck(e.currentTarget.dataset.recheck));
 	card.querySelector("[data-commission]")?.addEventListener("click", (e) => commission(e.currentTarget.dataset.commission));
+	card.querySelector("[data-capcom-commission]")?.addEventListener("click", (e) => commissionWithCapcom(e.currentTarget.dataset.capcomCommission));
+	card.querySelectorAll("[data-upkeep]").forEach((b) => b.addEventListener("click", () => { b.disabled = true; upkeep(b.dataset.upkeep); }));
 	card.querySelectorAll("[data-color]").forEach((b) => b.addEventListener("click", () => pickColor(view.panel.id, b.dataset.color)));
 	card.querySelectorAll("[data-decide]").forEach((b) => b.addEventListener("click", () => decide(b.dataset.decide, b.dataset.state)));
-	card.querySelectorAll("details[data-closed]").forEach((d) => d.addEventListener("toggle", () => (view.closedProposals = d.open)));
+	card.querySelectorAll("details[data-closed]").forEach((d) => d.addEventListener("toggle", () => (view.closedProposals[d.dataset.closed] = d.open)));
 	const design = card.querySelector("#design-form");
 	if (design) wireDesign(card, design, view.panel.id);
 }
@@ -1055,10 +1061,22 @@ async function pickColor(id, color) {
 	if (!busy()) renderCard();
 }
 
+let decisions = Promise.resolve(), decisionNote = null;
 async function decide(id, state) {
-	const out = await setProposalState(id, state).catch((error) => ({ ok: false, error: `Couldn't save the decision: ${error.message}` }));
-	if (out.ok) data.proposals = data.proposals.map((p) => (p.id === id ? { ...p, state } : p));
-	else view.note = { text: out.error, tone: "stop" };
+	const sent = decisions.then(() => setProposalState(id, state)).catch((error) => ({ ok: false, error: `Couldn't save the decision: ${error.message}` }));
+	decisions = sent;
+	const out = await sent;
+	if (out.ok) {
+		data.proposals = data.proposals.map((p) => (p.id === id ? { ...p, state } : p));
+		if (decisionNote && view.note === decisionNote) view.note = null;
+	} else view.note = decisionNote = { text: out.error, tone: "stop" };
+	if (!busy()) renderCard();
+}
+
+async function upkeep(id) {
+	const out = await launchUpkeep(id).catch((error) => ({ ok: false, error: `Couldn't launch upkeep: ${error.message}` }));
+	view.note = out.ok ? { text: `Launched ${out.title} (thread ${out.threadId}). CAPCOM runs Station Upkeep and gives you a pull request to review.`, tone: "go" } : { text: out.error, tone: "stop" };
+	if (out.ok) return load(["launches"]);
 	if (!busy()) renderCard();
 }
 
@@ -1135,6 +1153,22 @@ function wireAttach(card) {
 	const form = card.querySelector("#attach-form");
 	form.stationName.focus();
 	card.querySelector("#attach-cancel").addEventListener("click", () => { view.form = null; renderCard(); });
+	const about = card.querySelector("#attach-repo");
+	listRepos().catch((error) => ({ ok: false, error: `Couldn't list your GitHub repositories: ${error.message}` })).then((out) => {
+		if (!form.isConnected) return;
+		const repos = out.ok ? out.repos : [];
+		form.repo.innerHTML = `<option value="">${!out.ok ? "Fill in the fields below" : repos.length ? "Choose a repository, or fill in the fields below" : "Every repository is attached or archived"}</option>${repos.map((r, j) => `<option value="${j}">${esc(r.repository)} · ${esc(r.visibility)}</option>`).join("")}`;
+		form.repo.disabled = !repos.length;
+		if (!out.ok) about.textContent = out.error;
+		form.repo.addEventListener("change", () => {
+			const r = repos[Number(form.repo.value)];
+			if (form.repo.value === "" || !r) return (about.textContent = "");
+			form.stationName.value = r.station;
+			form.repository.value = r.repository;
+			form.path.value = r.path;
+			about.textContent = `${r.visibility}${r.description ? ` · ${r.description}` : ""}${r.visibility === "private" ? ". GitHub Free doesn't protect branches on private repositories, so its branch protection check can't pass there." : ""}`;
+		});
+	});
 	form.addEventListener("submit", async (e) => {
 		e.preventDefault();
 		const go = card.querySelector("#attach-go");
@@ -1218,6 +1252,18 @@ async function commission(id) {
 		return load(["stations"]);
 	}
 	view.checks[id] = out.checklist ? { list: out.checklist, refusal: out.error } : { list: view.checks[id].list, error: out.error };
+	if (showingStation(id)) renderCard();
+}
+
+async function commissionWithCapcom(id) {
+	view.checks[id] = { ...view.checks[id], running: true, error: null, refusal: null };
+	if (showingStation(id)) renderCard();
+	const out = await launchCommissioning(id).catch((error) => ({ ok: false, error: `Couldn't launch: ${error.message}` }));
+	view.checks[id] = out.ok ? { list: out.checklist } : { list: view.checks[id].list, error: out.error };
+	if (out.ok) {
+		view.note = { text: `Launched ${out.title} (thread ${out.threadId}). CAPCOM runs Station Upkeep and gives you a pull request to review.`, tone: "go" };
+		return load(["launches"]);
+	}
 	if (showingStation(id)) renderCard();
 }
 

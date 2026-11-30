@@ -12,7 +12,7 @@ Open http://127.0.0.1:4478. The Skyport is home: Mission Control in the middle, 
 
 ## Attach and commission a Station
 
-1. **Attach.** On the overview, **+ Attach a Station** names the Station and points at its clone and GitHub repository. Its panel then runs the Commissioning checks, each with what to do when it fails.
+1. **Attach.** On the overview, **+ Attach a Station** picks one of your GitHub repositories, or takes the Station's name, clone and repository by hand, and clones the repository when the local path doesn't exist yet. Its panel then runs the Commissioning checks, each with what to do when it fails.
 2. **Commission with CAPCOM.** CAPCOM runs Station Upkeep: a Crew adds what the Station is missing (CI, a `cases` command, `verify-<station>`), and CAPCOM opens it as a pull request. Review and merge it yourself.
 3. **Finish.** CAPCOM installs the gitleaks pre-push hook in the clone, asks your OK before turning on branch protection, and gives you the Catalog entry's checks to paste through **Edit Catalog entry**. GitHub Free protects branches only on public repositories.
 4. **Commission.** When every check passes, press **Commission** on the Station's panel.

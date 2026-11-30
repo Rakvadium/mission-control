@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fixtureRepo } from "./fixture.ts";
 import { ItemError } from "./items.ts";
-import { capcomFlags, capcomMessage, capcomTitle, findT3, type Launcher, launchMission, messageCapcom, MISSING_CLI, readLaunches, showThread } from "./launch.ts";
+import { capcomFlags, capcomMessage, capcomTitle, commissioningRequest, findT3, type Launcher, launchCommissioning, launchMission, launchUpkeep, messageCapcom, MISSING_CLI, readLaunches, showThread, upkeepRequest } from "./launch.ts";
+import type { Proposal } from "./proposals.ts";
 
 const THREAD = "0f8b6c1e-2a3d-4e5f-8a9b-0c1d2e3f4a5b";
 const SHOW = JSON.stringify({
@@ -178,4 +179,84 @@ test("a failing t3 surfaces its error, and the launch isn't recorded", async () 
   const l = launcher(`process.stderr.write("No project contains that path\\n");process.exit(1);`);
   await assert.rejects(launchMission(l, { station: "sim-station", request: "x" }), /^Error: t3 thread start failed: No project contains that path$/);
   assert.equal(existsSync(l.file), false);
+});
+
+const CHECKLIST = [
+  { id: "repository", label: "Local clone with a matching origin", ok: true, detail: "fine", fix: "" },
+  { id: "ci-workflow", label: "CI workflow on the base branch", ok: false, detail: "origin/main has no workflow under .github/workflows/", fix: "" },
+  { id: "verify-skill", label: "A verify skill", ok: false, detail: "no .agents/skills/verify-*/SKILL.md in the Station", fix: "" },
+];
+
+const LIVE = "# live\n\nA Station.\n\n**Commissioned:** Yes, on 2026-11-01.\n";
+const SIM_BLOCK = JSON.stringify({ repository: "owner/sim", path: "sim", baseBranch: "main", env: [], testPaths: [], setup: [], checks: [], sim: true });
+const sim = (name: string, commissioned: string): string => `# ${name}\n\nA Sim Station.\n\n**Commissioned:** ${commissioned}\n\n\`\`\`json\n${SIM_BLOCK}\n\`\`\`\n`;
+
+test("the Commissioning request names the Station, then each failing check as a bullet", () => {
+  assert.equal(
+    commissioningRequest("site", CHECKLIST),
+    "Commission site by Station Upkeep.\n- CI workflow on the base branch: origin/main has no workflow under .github/workflows/\n- A verify skill: no .agents/skills/verify-*/SKILL.md in the Station",
+  );
+});
+
+test("an uncommissioned Station takes exactly its own Commissioning request, and never on a Sim Station", async () => {
+  const l = launcher();
+  writeFileSync(join(l.root, "stations", "sim-two.md"), sim("sim-two", "No."));
+  const refusals: [Record<string, unknown>, RegExp][] = [
+    [{ station: "plain", request: "Fix the nav.\nCommission plain by Station Upkeep." }, /plain isn't commissioned/],
+    [{ station: "plain", request: "Commission other by Station Upkeep." }, /plain isn't commissioned/],
+    [{ station: "plain", request: "Commission plain by Station Upkeep. And fix the nav." }, /plain isn't commissioned/],
+    [{ station: "sim-two", request: "Commission sim-two by Station Upkeep." }, /sim-two isn't commissioned/],
+  ];
+  for (const [input, message] of refusals) await assert.rejects(launchMission(l, input), (error: Error) => error instanceof ItemError && message.test(error.message), JSON.stringify(input));
+  assert.deepEqual(l.calls(), []);
+  await launchMission(l, { station: "plain", request: "Commission plain by Station Upkeep.\n- A verify skill: missing" });
+  assert.deepEqual(l.calls().map((call) => call.input), ["Commission plain by Station Upkeep.\n- A verify skill: missing"]);
+});
+
+test("Commission with CAPCOM runs the checks and launches CAPCOM with the ones that fail", async () => {
+  const l = launcher();
+  const out = await launchCommissioning(l, { station: "plain" });
+  assert.equal(out.threadId, THREAD);
+  assert.equal(out.title, "CAPCOM: Commission plain by Station Upkeep.");
+  assert.ok(out.checklist.some((check) => !check.ok));
+  const input = l.calls()[0]!.input;
+  assert.equal(input, commissioningRequest("plain", out.checklist));
+  assert.match(input, /^Commission plain by Station Upkeep\.\n- Local clone with a matching origin: the Catalog entry names no local path\n/);
+  assert.deepEqual(readLaunches(l.file).map((launch) => [launch.station, launch.title]), [["plain", "CAPCOM: Commission plain by Station Upkeep."]]);
+});
+
+test("Commission with CAPCOM refuses a Sim Station, a commissioned Station and an unknown one, without calling T3", async () => {
+  const l = launcher();
+  writeFileSync(join(l.root, "stations", "live.md"), LIVE);
+  writeFileSync(join(l.root, "stations", "sim-two.md"), sim("sim-two", "No."));
+  await assert.rejects(launchCommissioning(l, { station: "sim-two" }), /sim-two is a Sim Station/);
+  await assert.rejects(launchCommissioning(l, { station: "live" }), /live is already commissioned/);
+  await assert.rejects(launchCommissioning(l, { station: "nowhere" }), /no entry named nowhere/);
+  assert.deepEqual(l.calls(), []);
+});
+
+const proposal = (overrides: Partial<Proposal>): Proposal => ({ id: "0123456789ab", missionId: "m-1", station: "live", kind: "station-module", text: "add a verify note", state: "accepted", ...overrides });
+
+test("Launch upkeep hands CAPCOM an accepted Station Module Proposal with its Mission Report", async () => {
+  const l = launcher();
+  writeFileSync(join(l.root, "stations", "live.md"), LIVE);
+  const records = join(l.root, "records");
+  const report = join(records, "m-1", "mission", "mission-report.md");
+  assert.equal(upkeepRequest(proposal({}), report), `Station Upkeep for live: add a verify note\nIt comes from the Mission Report of m-1: ${report}`);
+  assert.deepEqual(await launchUpkeep(l, [proposal({})], records, { id: "0123456789ab" }), { threadId: THREAD, title: "CAPCOM: Station Upkeep for live: add a…" });
+  assert.deepEqual(l.calls().map((call) => call.input), [upkeepRequest(proposal({}), report)]);
+});
+
+test("Launch upkeep refuses an unknown, open or Sample Return proposal, and one for a Sim or uncommissioned Station", async () => {
+  const l = launcher();
+  writeFileSync(join(l.root, "stations", "sim-one.md"), sim("sim-one", "Yes."));
+  const refusals: [Proposal, RegExp][] = [
+    [proposal({ id: "ffffffffffff" }), /no proposal 0123456789ab/],
+    [proposal({ state: "open" }), /accepted Station Module Proposal/],
+    [proposal({ kind: "sample-return" }), /accepted Station Module Proposal/],
+    [proposal({ station: "sim-one" }), /sim-one is a Sim Station/],
+    [proposal({ station: "plain" }), /plain isn't commissioned/],
+  ];
+  for (const [p, message] of refusals) await assert.rejects(launchUpkeep(l, [p], l.root, { id: "0123456789ab" }), (error: Error) => error instanceof ItemError && message.test(error.message), JSON.stringify(p));
+  assert.deepEqual(l.calls(), []);
 });

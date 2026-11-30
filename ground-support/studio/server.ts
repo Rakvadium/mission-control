@@ -5,11 +5,11 @@ import { join, relative, resolve } from "node:path";
 import { collectStatuses } from "../runner/cli.ts";
 import { homeContext } from "../runner/home.ts";
 import { applyImport, exportZip, planImport, previewExport, stageZip, stash, takeStaged, type Staged } from "./archive.ts";
-import { attachStation, commissionStation, inspectStation } from "./commission.ts";
+import { attachStation, commissionStation, githubRepos, inspectStation } from "./commission.ts";
 import { flightLog, flightPlan } from "./flight.ts";
 import { buildGraph, EDITABLE_DIRS } from "./graph.ts";
 import { ConflictError, createItem, deleteItem, ItemError, readItemFile, saveItemFile, toPosix } from "./items.ts";
-import { launchMission, type Launcher, messageCapcom, readLaunches, showThread } from "./launch.ts";
+import { launchCommissioning, launchMission, type Launcher, launchUpkeep, messageCapcom, readLaunches, showThread } from "./launch.ts";
 import { readPrefs, ROCKET_COLORS, setProposalState, setRocketColor } from "./prefs.ts";
 import { proposalBacklog } from "./proposals.ts";
 import { homeInventory, missionDetail, stationCatalog } from "./skyport.ts";
@@ -126,6 +126,7 @@ async function route(req: IncomingMessage, res: ServerResponse, url: URL): Promi
     const { name } = await readJson(req);
     return send(res, 200, { name, checklist: await inspectStation(root, String(name), commandEnv()) });
   }
+  if (req.method === "GET" && url.pathname === "/api/github/repos") return send(res, 200, { repos: await githubRepos(root, commandEnv()) });
   if (req.method === "POST" && url.pathname === "/api/stations/attach") return send(res, 201, await attachStation(root, await readJson(req), commandEnv()));
   if (req.method === "POST" && url.pathname === "/api/stations/commission") {
     const out = await commissionStation(root, String((await readJson(req)).name), commandEnv());
@@ -133,7 +134,12 @@ async function route(req: IncomingMessage, res: ServerResponse, url: URL): Promi
   }
 
   if (req.method === "POST" && url.pathname === "/api/launch") return send(res, 201, await launchMission(launcher(), await readJson(req)));
-  if (req.method === "GET" && url.pathname === "/api/launches") return send(res, 200, readLaunches(launchesFile).reverse());
+  if (req.method === "POST" && url.pathname === "/api/launch/commission") return send(res, 201, await launchCommissioning(launcher(), await readJson(req)));
+  if (req.method === "POST" && url.pathname === "/api/launch/upkeep") {
+    const records = homeContext().flightRecordsRoot;
+    return send(res, 201, await launchUpkeep(launcher(), proposalBacklog(records, readPrefs(prefsFile).proposals), records, await readJson(req)));
+  }
+  if (req.method === "GET" && url.pathname === "/api/launches")return send(res, 200, readLaunches(launchesFile).reverse());
   if (req.method === "POST" && url.pathname === "/api/launches/message") return send(res, 200, await messageCapcom(launcher(), await readJson(req)));
   if (req.method === "GET" && url.pathname === "/api/launches/thread") return send(res, 200, await showThread(launcher(), url.searchParams.get("id")));
 

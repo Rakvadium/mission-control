@@ -11,7 +11,7 @@ export type ProposalKind = "station-module" | "sample-return";
 export type Proposal = { readonly id: string; readonly missionId: string; readonly station: string; readonly kind: ProposalKind; readonly text: string; readonly state: ProposalState };
 
 const KIND_PREFIX = /^(station module proposal|sample return)s?\s*(\([^)]*\))?\s*:\s*/i;
-const NONE_CLAUSE = /(station module proposals?|sample returns?)\s*:\s*none\b\.?/gi;
+const NONE_CLAUSE = /(station module proposals?|sample returns?)\s*(\([^)]*\))?\s*:\s*none\b[.;,]?/gi;
 
 export function parseProposals(report: string): { kind: ProposalKind; text: string; raw: string }[] {
   const lines = report.split(/\r?\n/);

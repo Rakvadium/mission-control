@@ -2,8 +2,10 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import { runCheck } from "../runner/run-check.ts";
+import { type ChecklistItem, inspectStation } from "./commission.ts";
 import { ItemError } from "./items.ts";
-import { MISSION_ID, stationCatalog } from "./skyport.ts";
+import type { Proposal } from "./proposals.ts";
+import { MISSION_ID, stationCatalog, type StationEntry } from "./skyport.ts";
 
 export type LaunchRecord = { readonly threadId: string; readonly title: string; readonly station: string; readonly missionId?: string; readonly request: string; readonly at: string };
 export type ThreadView =
@@ -95,12 +97,27 @@ const parse = (text: string): Record<string, unknown> | undefined => {
   }
 };
 
-export async function launchMission(launcher: Launcher, input: Record<string, unknown>, at: Date = new Date()): Promise<{ threadId: string; title: string }> {
-  const station = String(input.station ?? "").trim();
+function catalogEntry(launcher: Launcher, station: string): StationEntry {
   const entry = stationCatalog(join(launcher.root, "stations")).find((candidate) => candidate.name === station);
   if (entry === undefined) throw new ItemError(`the Station Catalog has no entry named ${station || "(none)"}`);
-  if (!entry.commissioned) throw new ItemError(`${station} isn't commissioned; commission it before launching a mission there`);
+  return entry;
+}
+
+const commissioningLine = (station: string): string => `Commission ${station} by Station Upkeep.`;
+
+export function commissioningRequest(station: string, checklist: readonly ChecklistItem[]): string {
+  return [commissioningLine(station), ...checklist.filter((check) => !check.ok).map((check) => `- ${check.label}: ${check.detail}`)].join("\n");
+}
+
+export function upkeepRequest(proposal: Proposal, report: string): string {
+  return `Station Upkeep for ${proposal.station}: ${proposal.text}\nIt comes from the Mission Report of ${proposal.missionId}: ${report}`;
+}
+
+export async function launchMission(launcher: Launcher, input: Record<string, unknown>, at: Date = new Date()): Promise<{ threadId: string; title: string }> {
+  const station = String(input.station ?? "").trim();
+  const entry = catalogEntry(launcher, station);
   const request = String(input.request ?? "").trim();
+  if (!entry.commissioned && (entry.sim || request.split(/\r?\n/)[0] !== commissioningLine(station))) throw new ItemError(`${station} isn't commissioned; commission it before launching a mission there`);
   if (request === "") throw new ItemError("the request is empty; say what CAPCOM should do");
   const given = String(input.missionId ?? "").trim();
   if (given !== "" && !MISSION_ID.test(given)) throw new ItemError("a mission id is lowercase letters, digits and hyphens, at most 40, like fix-nav-404");
@@ -114,6 +131,24 @@ export async function launchMission(launcher: Launcher, input: Record<string, un
   const record: LaunchRecord = { threadId, title, station, ...(missionId === undefined ? {} : { missionId }), request, at: at.toISOString() };
   writeLaunches(launcher.file, [...readLaunches(launcher.file), record]);
   return { threadId, title };
+}
+
+export async function launchCommissioning(launcher: Launcher, input: Record<string, unknown>): Promise<{ threadId: string; title: string; checklist: ChecklistItem[] }> {
+  const station = String(input.station ?? "").trim();
+  const entry = catalogEntry(launcher, station);
+  if (entry.sim) throw new ItemError(`${station} is a Sim Station; Station Upkeep never runs there`);
+  if (entry.commissioned) throw new ItemError(`${station} is already commissioned`);
+  const checklist = await inspectStation(launcher.root, station, launcher.env);
+  if (checklist.every((check) => check.ok)) throw new ItemError(`every Commissioning check passes on ${station}; press Commission`);
+  return { ...(await launchMission(launcher, { station, request: commissioningRequest(station, checklist) })), checklist };
+}
+
+export async function launchUpkeep(launcher: Launcher, proposals: readonly Proposal[], flightRecordsRoot: string, input: Record<string, unknown>): Promise<{ threadId: string; title: string }> {
+  const proposal = proposals.find((candidate) => candidate.id === input.id);
+  if (proposal === undefined) throw new ItemError(`the Proposal Backlog has no proposal ${String(input.id ?? "(none)")}`);
+  if (proposal.kind !== "station-module" || proposal.state !== "accepted") throw new ItemError("Launch upkeep takes an accepted Station Module Proposal");
+  if (catalogEntry(launcher, proposal.station).sim) throw new ItemError(`${proposal.station} is a Sim Station; Station Upkeep never runs there`);
+  return launchMission(launcher, { station: proposal.station, request: upkeepRequest(proposal, join(flightRecordsRoot, proposal.missionId, "mission", "mission-report.md")) });
 }
 
 function known(launcher: Launcher, threadId: unknown): string {

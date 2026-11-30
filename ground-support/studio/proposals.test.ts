@@ -43,7 +43,7 @@ test("legacy prose is one Station Module Proposal, without a trailing Sample Ret
 });
 
 test("none, empty clauses, a missing field and an empty field give no proposals", () => {
-  for (const proposals of [["Proposals:      none"], ["Proposals:      - none"], ["Proposals:      Station Module Proposals: none. Sample Returns: none."], ["Proposals:"], ["Proposals:      - Sample Return:"], []]) {
+  for (const proposals of [["Proposals:      none"], ["Proposals:      - none"], ["Proposals:      Station Module Proposals: none. Sample Returns: none."], ["Proposals:      Station Module Proposals: none; Sample Returns: none."], ["Proposals:      Station Module Proposals (site): none, Sample Returns (Mission Control): none"],["Proposals:"], ["Proposals:      - Sample Return:"], []]) {
     assert.deepEqual(parsed(...proposals), [], JSON.stringify(proposals));
   }
 });
