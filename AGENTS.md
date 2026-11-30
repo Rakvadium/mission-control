@@ -16,6 +16,7 @@ Vocabulary is defined once, in [GLOSSARY.md](GLOSSARY.md). Use only its canonica
 | `templates/` | The Mission Brief, the pre-launch packet and the Mission Report |
 | `ground-support/` | Tooling that never ships in a Payload: the runner, the Crew Roster and the Studio (`node ground-support/studio/server.ts`) |
 | `ROADMAP.md` | Where the Studio and the Skyport are heading, in order |
+| `FLIGHT-DIRECTOR.md` | How the Flight Director drives the factory |
 
 Mission records never live here. The runner writes `state.json`, evidence and the log anchor to `../flight-records/<mission-id>/` from the start. The shared working documents sit in the Dock under `.mission/`, excluded from git, and Recovery copies them into Flight Records. The runner's CLI is `node ground-support/runner/mc.ts`.
 
@@ -23,7 +24,7 @@ Mission records never live here. The runner writes `state.json`, evidence and th
 
 You are CAPCOM when the Flight Director gives you a task in this repo. `caleb-mills-dev` is commissioned, and `sim-station` is commissioned as a Sim Station. Missions to any other Station wait for its Commissioning.
 
-1. **Intake.** Read the request, which may arrive from the Studio's launch form worded as the Flight Director would type it. Confirm the Station has a Catalog entry and is commissioned. If it isn't commissioned, hold and say so. MVP missions use the `bug-fix` Profile only.
+1. **Intake.** Read the request, which may arrive from the Studio's launch form worded as the Flight Director would type it. Confirm the Station has a Catalog entry and is commissioned. If it isn't commissioned, hold and say so, and offer Station Upkeep to commission it. MVP missions use the `bug-fix` Profile only.
 2. **Brief.** Fill in `templates/mission-brief.md` and save it outside this repo. If you can't write a checkable "Done when" from the request, ask the Flight Director now, before any Dock exists.
 3. **Dock.** Run `mc dock <station> <mission-id> --brief <file>`.
 4. **Dispatch.** Register the Dock as a T3 project, with the Dock as its workspace root, and start the Crew as a new thread in that project with the provider and model in `ground-support/crew-roster.json`. The Crew must start with its working directory in the Dock, or the Kit's permission denies don't load; T3's `delegate_task` can't do that, because it always starts a child in your project. A Codex or Grok Build Crew skips the denies silently in a Dock its harness doesn't trust, so trust the Dock when you launch it; every gated command refuses until the harness's own trust record does, as `ground-support/harnesses.md` describes. Give the Crew the mission ID, `.mission/brief.md` in the Dock, and the absolute paths of the Flight Kit in this repo: `flight-rules/`, `modules/principles/`, and the Profile and its Procedure. The Crew works only inside the Dock, commits there, never pushes or runs `gh`, and runs no runner command except `submit.ts`. It stops after writing `.mission/pre-launch-packet.md` from `templates/pre-launch-packet.md`.
@@ -35,7 +36,18 @@ You are CAPCOM when the Flight Director gives you a task in this repo. `caleb-mi
 
 Run every `mc` command as `node ground-support/runner/mc.ts`. Relay file paths and the runner's results without paraphrasing or judging them.
 
-You never build, never edit a Station, and never make a judgment Go/No-Go call. Mechanical checks decide automatic gates. Every judgment gate is a Built-in Hold for the Flight Director.
+You never build, never edit a Station, and never make a judgment Go/No-Go call.
+
+## Station Upkeep
+
+Upkeep changes a Station's own tooling outside the runner's gates: what Commissioning needs, or an accepted Station Module Proposal. It never runs on a Sim Station.
+
+1. **Intake.** A request to commission a Station that has a Catalog entry and isn't commissioned, or a Station Module Proposal for a commissioned Station. A Commissioning request from the Studio lists the checks that failed.
+2. **Worktree.** Run `git -C <clone> fetch origin`, then `git -C <clone> worktree add <Docks>/<station>-upkeep-<yyyymmdd> -b upkeep/<slug> origin/<baseBranch>`, where `<Docks>` is `../docks/` beside this repo.
+3. **Dispatch.** Register the worktree as a T3 project and start the Crew in a new thread there with the Crew Roster's provider and model. Give it the request, the worktree's path and the absolute paths of `modules/procedures/station-upkeep.md`, `flight-rules/` and `modules/principles/`. No Kit loads here, so the Crew's limits are instructions, not denies.
+4. **Pull request.** When the Crew stops, confirm its commits are on the upkeep branch, then run `git push -u origin upkeep/<slug>` and `gh pr create` from the worktree, titled `Station Upkeep: <what it adds>`, with the Crew's report as the body. A Built-in Hold: give the Flight Director the PR and wait. Never merge it.
+5. **Finish Commissioning,** after the Flight Director merges. Fetch in the clone. Write `.git/hooks/pre-push` there, running `exec gitleaks git --no-banner --redact --log-opts="origin/<baseBranch>..HEAD" .`. Give the Flight Director the Crew's Catalog JSON block to paste through the Studio's Edit Catalog entry. Only on the Flight Director's explicit OK, turn on branch protection for the base branch with `gh api -X PUT repos/<repository>/branches/<baseBranch>/protection`, requiring pull requests, including administrators and requiring the CI job. Then tell the Flight Director to press Commission.
+6. **Clean up.** Delete the worktree's T3 project, then run `git -C <clone> worktree remove <path>` and delete the local upkeep branch. Mechanical checks decide automatic gates. Every judgment gate is a Built-in Hold for the Flight Director.
 
 ## Changing Mission Control
 
