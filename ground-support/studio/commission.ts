@@ -200,7 +200,7 @@ function catalogCheck(root: string, name: string): ChecklistItem {
 const stationName =(repo: string): string => repo.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 
 export async function githubRepos(root: string, env: Env): Promise<GithubRepo[]> {
-  const gh = await run(["gh", "repo", "list", "--limit", "200", "--json", "nameWithOwner,description,visibility,defaultBranchRef,isArchived"], tmpdir(), env);
+  const gh = await run(["gh", "repo", "list", "--limit", "200", "--json", "nameWithOwner,description,visibility,isArchived"], tmpdir(), env);
   if (!gh.ok) throw new ItemError(`couldn't list your GitHub repositories: ${firstLine(gh.err) || firstLine(gh.out) || "gh failed"}`);
   let listed: unknown;
   try {

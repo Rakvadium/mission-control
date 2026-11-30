@@ -213,17 +213,17 @@ test("the GitHub picker lists unarchived repositories not yet in the Catalog, wi
   const root = fixtureRepo();
   writeFileSync(join(root, "stations", "site.md"), `# site\n\nThe site.\n\n**Commissioned:** No.\n\n\`\`\`json\n${JSON.stringify({ repository: "Owner/Site" })}\n\`\`\`\n`);
   const listed = [
-    { nameWithOwner: "owner/site", description: "attached already", visibility: "PUBLIC", defaultBranchRef: { name: "main" }, isArchived: false },
-    { nameWithOwner: "owner/old", description: "", visibility: "PUBLIC", defaultBranchRef: { name: "main" }, isArchived: true },
-    { nameWithOwner: "owner/My.Docs_Site", description: "Docs", visibility: "PRIVATE", defaultBranchRef: { name: "trunk" }, isArchived: false },
-    { nameWithOwner: "owner/empty", description: null, visibility: "PUBLIC", defaultBranchRef: null, isArchived: false },
+    { nameWithOwner: "owner/site", description: "attached already", visibility: "PUBLIC", isArchived: false },
+    { nameWithOwner: "owner/old", description: "", visibility: "PUBLIC", isArchived: true },
+    { nameWithOwner: "owner/My.Docs_Site", description: "Docs", visibility: "PRIVATE", isArchived: false },
+    { nameWithOwner: "owner/empty", description: null, visibility: "PUBLIC", isArchived: false },
   ];
   const gh = fakeGh(`process.stdout.write(${JSON.stringify(JSON.stringify(listed))});`);
   assert.deepEqual(await githubRepos(root, gh.env), [
     { repository: "owner/My.Docs_Site", station: "my-docs-site", path: join(dirname(root), "My.Docs_Site"), description: "Docs", visibility: "private" },
     { repository: "owner/empty", station: "empty", path: join(dirname(root), "empty"), description: "", visibility: "public" },
   ]);
-  assert.deepEqual(gh.calls(), [["repo", "list", "--limit", "200", "--json", "nameWithOwner,description,visibility,defaultBranchRef,isArchived"]]);
+  assert.deepEqual(gh.calls(), [["repo", "list", "--limit", "200", "--json", "nameWithOwner,description,visibility,isArchived"]]);
   const signedOut = fakeGh(`process.stderr.write("To get started with GitHub CLI, please run:  gh auth login\\n");process.exit(4);`);
   await assert.rejects(githubRepos(root, signedOut.env), /couldn't list your GitHub repositories: To get started/);
 });
