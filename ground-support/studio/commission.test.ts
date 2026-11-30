@@ -172,7 +172,7 @@ test("attach writes a not-commissioned skeleton with the path, repository and or
   assert.equal(list["catalog-entry"]!.ok, false);
 });
 
-test("attach refuses an existing or unsafe name, a bad repository and a path that is missing or relative, and writes nothing", async () => {
+test("attach refuses an existing or unsafe name, a bad repository and a relative path, and writes nothing", async () => {
   const root = fixtureRepo();
   const stationPath = ready();
   const env = { PATH: "" };
@@ -180,7 +180,9 @@ test("attach refuses an existing or unsafe name, a bad repository and a path tha
   for (const name of ["../escape", "Bad Name", "", "a--b"]) {
     await assert.rejects(attachStation(root, { name, path: stationPath, repository: "owner/site" }, env), ItemError, name);
   }
-  await assert.rejects(attachStation(root, { name: "fresh", path: stationPath, repository: "not a repo" }, env), /owner\/name/);
+  for (const repository of ["not a repo", "-u/site", "../site"]) {
+    await assert.rejects(attachStation(root, { name: "fresh", path: stationPath, repository }, env), /owner\/name/, repository);
+  }
   await assert.rejects(attachStation(root, { name: "fresh", path: "relative/site", repository: "owner/site" }, env), /must be absolute/);
   assert.equal(existsSync(join(root, "stations", "fresh.md")), false);
   assert.equal(existsSync(join(root, "escape.md")), false);

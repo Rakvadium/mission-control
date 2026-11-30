@@ -901,7 +901,7 @@ function attachCard() {
 			<p class="hint" id="attach-repo"></p>
 			<label>Name<input name="stationName" required pattern="[a-z0-9]+(-[a-z0-9]+)*" placeholder="docs-site" autocomplete="off"></label>
 			<label>Local path<input name="path" required placeholder="C:\\Users\\you\\Programming\\docs-site" autocomplete="off"></label>
-			<label>GitHub repository<input name="repository" required pattern="[\\w.\\-]+/[\\w.\\-]+" placeholder="owner/name" autocomplete="off"></label>
+			<label>GitHub repository<input name="repository" required pattern="[A-Za-z0-9][\\w.\\-]*/[\\w.\\-]+" placeholder="owner/name" autocomplete="off"></label>
 			<p class="problem" id="attach-error"></p>
 			<div class="acts"><button class="btn" id="attach-go">Attach</button><button type="button" class="btn ghost" id="attach-cancel">Cancel</button></div>
 		</form>`;

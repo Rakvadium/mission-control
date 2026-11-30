@@ -15,7 +15,7 @@ type Ran = { readonly ok: boolean; readonly out: string; readonly err: string };
 
 const TIMEOUT_MS = 30_000;
 const CLONE_TIMEOUT_MS = 300_000;
-const REPOSITORY = /^(?!\.{1,2}\/)[\w.-]+\/(?!\.{1,2}$)[\w.-]+$/;
+const REPOSITORY = /^[A-Za-z0-9][\w.-]*\/(?!\.{1,2}$)[\w.-]+$/;
 const COMMISSIONED_LINE = /^\*\*Commissioned:\*\*.*$/m;
 
 async function run(argv: Argv, cwd: string, env: Env, timeoutMs = TIMEOUT_MS): Promise<Ran> {
@@ -197,7 +197,7 @@ function catalogCheck(root: string, name: string): ChecklistItem {
   }
 }
 
-const stationName =(repo: string): string => repo.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+const stationName = (repo: string): string => repo.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 
 export async function githubRepos(root: string, env: Env): Promise<GithubRepo[]> {
   const gh = await run(["gh", "repo", "list", "--limit", "200", "--json", "nameWithOwner,description,visibility,isArchived"], tmpdir(), env);

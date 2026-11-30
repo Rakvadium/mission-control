@@ -103,10 +103,9 @@ function catalogEntry(launcher: Launcher, station: string): StationEntry {
   return entry;
 }
 
-const commissioningLine = (station: string): string => `Commission ${station} by Station Upkeep.`;
 
 export function commissioningRequest(station: string, checklist: readonly ChecklistItem[]): string {
-  return [commissioningLine(station), ...checklist.filter((check) => !check.ok).map((check) => `- ${check.label}: ${check.detail}`)].join("\n");
+  return [`Commission ${station} by Station Upkeep.`, ...checklist.filter((check) => !check.ok).map((check) => `- ${check.label}: ${check.detail}`)].join("\n");
 }
 
 export function upkeepRequest(proposal: Proposal, report: string): string {
@@ -115,13 +114,15 @@ export function upkeepRequest(proposal: Proposal, report: string): string {
 
 export async function launchMission(launcher: Launcher, input: Record<string, unknown>, at: Date = new Date()): Promise<{ threadId: string; title: string }> {
   const station = String(input.station ?? "").trim();
-  const entry = catalogEntry(launcher, station);
+  if (!catalogEntry(launcher, station).commissioned) throw new ItemError(`${station} isn't commissioned; commission it before launching a mission there`);
   const request = String(input.request ?? "").trim();
-  if (!entry.commissioned && (entry.sim || request.split(/\r?\n/)[0] !== commissioningLine(station))) throw new ItemError(`${station} isn't commissioned; commission it before launching a mission there`);
   if (request === "") throw new ItemError("the request is empty; say what CAPCOM should do");
   const given = String(input.missionId ?? "").trim();
   if (given !== "" && !MISSION_ID.test(given)) throw new ItemError("a mission id is lowercase letters, digits and hyphens, at most 40, like fix-nav-404");
-  const missionId = given === "" ? undefined : given;
+  return startCapcom(launcher, station, request, given === "" ? undefined : given, at);
+}
+
+async function startCapcom(launcher: Launcher, station: string, request: string, missionId: string | undefined, at: Date): Promise<{ threadId: string; title: string }> {
   const title = capcomTitle(request, missionId);
   const out = await t3(launcher, ["thread", "start", "--title", title, ...capcomFlags(launcher.root), "--json", launcher.root, "-"], capcomMessage(request, station, missionId));
   const json = parse(out);
@@ -140,7 +141,7 @@ export async function launchCommissioning(launcher: Launcher, input: Record<stri
   if (entry.commissioned) throw new ItemError(`${station} is already commissioned`);
   const checklist = await inspectStation(launcher.root, station, launcher.env);
   if (checklist.every((check) => check.ok)) throw new ItemError(`every Commissioning check passes on ${station}; press Commission`);
-  return { ...(await launchMission(launcher, { station, request: commissioningRequest(station, checklist) })), checklist };
+  return { ...(await startCapcom(launcher, station, commissioningRequest(station, checklist), undefined, new Date())), checklist };
 }
 
 export async function launchUpkeep(launcher: Launcher, proposals: readonly Proposal[], flightRecordsRoot: string, input: Record<string, unknown>): Promise<{ threadId: string; title: string }> {

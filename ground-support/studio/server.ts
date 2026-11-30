@@ -139,7 +139,7 @@ async function route(req: IncomingMessage, res: ServerResponse, url: URL): Promi
     const records = homeContext().flightRecordsRoot;
     return send(res, 201, await launchUpkeep(launcher(), proposalBacklog(records, readPrefs(prefsFile).proposals), records, await readJson(req)));
   }
-  if (req.method === "GET" && url.pathname === "/api/launches")return send(res, 200, readLaunches(launchesFile).reverse());
+  if (req.method === "GET" && url.pathname === "/api/launches") return send(res, 200, readLaunches(launchesFile).reverse());
   if (req.method === "POST" && url.pathname === "/api/launches/message") return send(res, 200, await messageCapcom(launcher(), await readJson(req)));
   if (req.method === "GET" && url.pathname === "/api/launches/thread") return send(res, 200, await showThread(launcher(), url.searchParams.get("id")));
 

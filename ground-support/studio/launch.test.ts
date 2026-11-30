@@ -198,7 +198,7 @@ test("the Commissioning request names the Station, then each failing check as a 
   );
 });
 
-test("an uncommissioned Station takes exactly its own Commissioning request, and never on a Sim Station", async () => {
+test("an ordinary launch refuses an uncommissioned Station, even with a Commissioning request", async () => {
   const l = launcher();
   writeFileSync(join(l.root, "stations", "sim-two.md"), sim("sim-two", "No."));
   const refusals: [Record<string, unknown>, RegExp][] = [
@@ -206,11 +206,10 @@ test("an uncommissioned Station takes exactly its own Commissioning request, and
     [{ station: "plain", request: "Commission other by Station Upkeep." }, /plain isn't commissioned/],
     [{ station: "plain", request: "Commission plain by Station Upkeep. And fix the nav." }, /plain isn't commissioned/],
     [{ station: "sim-two", request: "Commission sim-two by Station Upkeep." }, /sim-two isn't commissioned/],
+    [{ station: "plain", request: "Commission plain by Station Upkeep.\n- A verify skill: missing" }, /plain isn't commissioned/],
   ];
   for (const [input, message] of refusals) await assert.rejects(launchMission(l, input), (error: Error) => error instanceof ItemError && message.test(error.message), JSON.stringify(input));
   assert.deepEqual(l.calls(), []);
-  await launchMission(l, { station: "plain", request: "Commission plain by Station Upkeep.\n- A verify skill: missing" });
-  assert.deepEqual(l.calls().map((call) => call.input), ["Commission plain by Station Upkeep.\n- A verify skill: missing"]);
 });
 
 test("Commission with CAPCOM runs the checks and launches CAPCOM with the ones that fail", async () => {

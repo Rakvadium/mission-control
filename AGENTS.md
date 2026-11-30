@@ -36,18 +36,18 @@ You are CAPCOM when the Flight Director gives you a task in this repo. `caleb-mi
 
 Run every `mc` command as `node ground-support/runner/mc.ts`. Relay file paths and the runner's results without paraphrasing or judging them.
 
-You never build, never edit a Station, and never make a judgment Go/No-Go call.
+You never build, never edit a Station, and never make a judgment Go/No-Go call. Mechanical checks decide automatic gates. Every judgment gate is a Built-in Hold for the Flight Director.
 
 ## Station Upkeep
 
 Upkeep changes a Station's own tooling outside the runner's gates: what Commissioning needs, or an accepted Station Module Proposal. It never runs on a Sim Station.
 
 1. **Intake.** A request to commission a Station that has a Catalog entry and isn't commissioned, or a Station Module Proposal for a commissioned Station. A Commissioning request from the Studio lists the checks that failed.
-2. **Worktree.** Run `git -C <clone> fetch origin`, then `git -C <clone> worktree add <Docks>/<station>-upkeep-<yyyymmdd> -b upkeep/<slug> origin/<baseBranch>`, where `<Docks>` is `../docks/` beside this repo.
+2. **Worktree.** Run `git -C <clone> fetch origin`, then `git -C <clone> worktree add <Docks>/<station>-upkeep-<yyyymmdd> -b upkeep/<slug> origin/<baseBranch>`, where `<Docks>` is `../docks/` beside this repo. If the clone has no `.git/hooks/pre-push` that runs gitleaks, write one now, so the upkeep push is scanned too: a `#!/bin/sh` line, then `exec gitleaks git --no-banner --redact --log-opts="origin/<baseBranch>..HEAD" .`, made executable with `chmod +x`.
 3. **Dispatch.** Register the worktree as a T3 project and start the Crew in a new thread there with the Crew Roster's provider and model. Give it the request, the worktree's path and the absolute paths of `modules/procedures/station-upkeep.md`, `flight-rules/` and `modules/principles/`. No Kit loads here, so the Crew's limits are instructions, not denies.
 4. **Pull request.** When the Crew stops, confirm its commits are on the upkeep branch, then run `git push -u origin upkeep/<slug>` and `gh pr create` from the worktree, titled `Station Upkeep: <what it adds>`, with the Crew's report as the body. A Built-in Hold: give the Flight Director the PR and wait. Never merge it.
-5. **Finish Commissioning,** after the Flight Director merges. Fetch in the clone. Write `.git/hooks/pre-push` there, running `exec gitleaks git --no-banner --redact --log-opts="origin/<baseBranch>..HEAD" .`. Give the Flight Director the Crew's Catalog JSON block to paste through the Studio's Edit Catalog entry. Only on the Flight Director's explicit OK, turn on branch protection for the base branch with `gh api -X PUT repos/<repository>/branches/<baseBranch>/protection`, requiring pull requests, including administrators and requiring the CI job. Then tell the Flight Director to press Commission.
-6. **Clean up.** Delete the worktree's T3 project, then run `git -C <clone> worktree remove <path>` and delete the local upkeep branch. Mechanical checks decide automatic gates. Every judgment gate is a Built-in Hold for the Flight Director.
+5. **Finish Commissioning,** after the Flight Director merges. Bring the clone's base branch up to date with `git -C <clone> switch <baseBranch>` and `git -C <clone> pull --ff-only`, because the Studio reads the verify skill from the clone. Give the Flight Director the Crew's Catalog JSON block to paste through the Studio's Edit Catalog entry. Only on the Flight Director's explicit OK, turn on branch protection for the base branch with `gh api -X PUT repos/<repository>/branches/<baseBranch>/protection`, requiring pull requests with no required approvals, so a lone Flight Director can still merge, including administrators and requiring the CI job. Then tell the Flight Director to press Commission.
+6. **Clean up.** Delete the worktree's T3 project, then run `git -C <clone> worktree remove <path>` and delete the local upkeep branch.
 
 ## Changing Mission Control
 
