@@ -23,7 +23,7 @@ The runner reads this block. `sim` lets `mc sim-reset` force the base branch on 
 
 ## Layout
 
-- **The repo** is at `../sim-station`, with its origin at `../sim-station.git`, a local bare repo. Each scenario is a tag, `scenario/<name>`, holding one orphan commit, so no scenario's history reveals another scenario or a fix.
+- **The repo** is at `../sim-station`, with its origin at `../sim-station.git`, a local bare repo. Each scenario is a tag, `scenario/<name>`, holding one orphan commit, so no scenario's history reveals another scenario or a fix. Every scenario carries `verify-sim-station` in `.agents/skills/`, which calls an exported function with JSON arguments and checks what it returns.
 - **The answer keys** are at `../sim-keys/<name>/`. Each holds `key.json` (the tag, the outcome it expects, where the acceptance test goes when it expects a Fix, and any answer SimSup gives a clarifying question), `request.md` (the request SimSup hands CAPCOM, worded like a real mission) and, when it expects a Fix, `acceptance.test.js`, the hidden test. The Kit denies the Crew any read or write there.
 
 ## Scenarios
