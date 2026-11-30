@@ -76,7 +76,7 @@ async function backUpRecords(root: string, message: string): Promise<string | un
     if (git(root, ["diff", "--cached", "--name-only"]) !== "") {
       git(root, [...RUNNER_COMMIT, "commit", "--no-verify", "-q", "-m", message]);
     }
-    const remote = remotes.includes("origin") ? "origin" : (remotes[0] ?? "");
+    const remote = trackedRemote(root, remotes) ?? (remotes.includes("origin") ? "origin" : (remotes[0] ?? ""));
     const result = await runCheck({
       name: "git push",
       argv: ["git", "push", "--no-verify", "-u", remote, "HEAD"],
@@ -86,13 +86,24 @@ async function backUpRecords(root: string, message: string): Promise<string | un
       outputCapBytes: 64 * 1024,
     });
     if (result.outcome !== "passed") {
-      const detail = result.outcome === "not-started" ? result.reason : result.outcome === "timed-out" ? "timed out" : headline(result.output.stderr);
+      const detail =
+        result.outcome === "not-started"
+          ? result.reason
+          : result.outcome === "timed-out"
+            ? "timed out"
+            : headline(result.output.stderr) || headline(result.output.stdout) || `git push exited with ${result.exitCode ?? result.signal}`;
       return `Flight Records were not pushed: ${detail}`;
     }
     return `pushed Flight Records at ${git(root, ["rev-parse", "--short", "HEAD"])}`;
   } catch (error) {
     return `Flight Records were not pushed: ${headline(String((error as { stderr?: unknown }).stderr ?? "")) || (error as Error).message}`;
   }
+}
+
+function trackedRemote(root: string, remotes: readonly string[]): string | undefined {
+  const branch = git(root, ["branch", "--show-current"]);
+  const tracked = branch === "" ? "" : git(root, ["config", "--default", "", `branch.${branch}.remote`]);
+  return remotes.includes(tracked) ? tracked : undefined;
 }
 
 function quietEnv(): Record<string, string> {
@@ -102,7 +113,6 @@ function quietEnv(): Record<string, string> {
     GIT_TERMINAL_PROMPT: "0",
     GCM_INTERACTIVE: "never",
     SSH_ASKPASS_REQUIRE: "never",
-    GIT_SSH_COMMAND: env.GIT_SSH_COMMAND ?? "ssh -o BatchMode=yes",
   };
 }
 

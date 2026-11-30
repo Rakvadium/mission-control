@@ -166,3 +166,18 @@ test("Flight Records without git, or with no remote, leave Recovery's result unc
   assert.equal("backup" in (await recover(local.request("landed"))), false);
   assert.throws(() => sh(records, "rev-parse", "HEAD"));
 });
+
+test("a Flight Records branch that already tracks a remote keeps pushing there, even with an origin", async () => {
+  const s = setUp();
+  writeReport(s.dock);
+  const remote = join(s.root, "records.git");
+  const records = trackRecords(s, remote);
+  sh(records, "remote", "add", "origin", join(s.root, "missing.git"));
+  sh(records, "config", "branch.main.remote", "backup");
+  sh(records, "config", "branch.main.merge", "refs/heads/main");
+
+  const { backup } = await recover(s.request("landed"));
+
+  assert.match(backup ?? "", /^pushed Flight Records at /);
+  assert.equal(sh(remote, "log", "-1", "--format=%s", "main"), "Recover m-1 (landed)");
+});
