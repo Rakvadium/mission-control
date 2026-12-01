@@ -152,6 +152,8 @@ export function buildGraph(root: string): Graph {
     const roster = JSON.parse(raw) as Record<string, Record<string, string>>;
     Object.entries(roster).forEach(([key, assignment], i) => {
       const meta = { provider: assignment.provider ?? "", harness: assignment.harness ?? "", model: assignment.model ?? "" };
+      const roleFile = `modules/roles/${key}.md`;
+      const files = existsSync(join(root, roleFile)) ? [ROSTER, roleFile] : [ROSTER];
       add({
         id: `role:${key}`,
         kind: "role",
@@ -161,9 +163,10 @@ export function buildGraph(root: string): Graph {
         path: ROSTER,
         line: lineOf(raw, raw.indexOf(`"${key}"`)),
         order: i + 1,
-        files: [ROSTER],
+        files,
         meta,
       });
+      if (files.includes(roleFile)) sources.push(fileSource(`role:${key}`, roleFile));
     });
   }
 

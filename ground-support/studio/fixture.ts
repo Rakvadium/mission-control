@@ -28,6 +28,7 @@ const FILES: Record<string, string> = {
   "flight-rules/land-on-go.md": "# Land only on Go\n\nThe Crew lands nothing without the Flight Director.\n\n**Enforced by:** the runner, through `mc approve`.\n",
   "modules/principles/principle-prove-it-works/SKILL.md": "---\nname: principle-prove-it-works\ndescription: \"Verify the real thing.\"\n---\n\n# Prove It Works\n\nSee [the rule](../../../flight-rules/no-secrets.md).\n",
   "modules/principles/principle-misnamed/SKILL.md": "---\nname: principle-other\ndescription: \"Wrong name.\"\n---\n\n# Misnamed\n\nLinks to [nothing](missing.md).\n",
+  "modules/roles/crew.md": "# Crew\n\nRead [Prove It Works](../principles/principle-prove-it-works/SKILL.md), then run submit.ts.\n",
   "modules/procedures/bug-fix.md": "# Bug-fix procedure\n\nHow the Crew flies the [bug-fix Profile](../../profiles/bug-fix.md). Apply principle-prove-it-works and run submit.ts.\n",
   "profiles/bug-fix.md": "# Bug fix\n\nUse for bugs. Fill in the pre-launch packet.\n\n**Procedure:** [modules/procedures/bug-fix.md](../modules/procedures/bug-fix.md)\n",
   "stations/sim-station.md": "# sim-station\n\nThe Sim Station.\n\n**Commissioned:** Yes.\n\n```json\n{ \"sim\": true }\n```\n",

@@ -8,7 +8,7 @@ import { checkEnvironment } from "./environment.ts";
 import type { Forge } from "./forge.ts";
 import { git } from "./git.ts";
 import { gatherLandFacts, land, type LandRecord, readLandRecord, writeLandRecord } from "./land.ts";
-import { type Harness, type KitManifest, kitDigest, kitManifest, type PackedKit, packKit, parseHarness, requireMeasuredDenies, requireTrustedDock } from "./kit.ts";
+import { crewKickoff, type Harness, type KitManifest, kitDigest, kitManifest, type PackedKit, packKit, parseHarness, requireMeasuredDenies, requireTrustedDock } from "./kit.ts";
 import { appendEntry, type LogEntry, type LogPaths, readLog } from "./mission-log.ts";
 import { type Exit, recover } from "./recovery.ts";
 import { fix } from "./fix.ts";
@@ -184,6 +184,10 @@ function dock(context: Context, stationName: string, missionId: string, briefFil
     kitDigest: kit.digest,
   });
   context.print(`docked ${missionId} at ${created.path} on ${created.branch} from ${created.baseSha}, packed for ${context.roster.crew.harness}`);
+  context.print("the Crew's kickoff, to send verbatim as its first message:");
+  for (const line of crewKickoff(context.missionControl, created.path, missionId, context.profile.name)) {
+    context.print(line);
+  }
   return 0;
 }
 
