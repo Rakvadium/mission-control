@@ -7,7 +7,10 @@ export type ScopeLock = {
   readonly briefDigest: string;
   readonly baseSha: string;
   readonly allowedFiles: readonly string[];
+  readonly flightPlan?: FlightPlan;
 };
+
+export type FlightPlan = { readonly stages: number; readonly packetDigest: string };
 
 export class ScopeLockRefused extends Error {}
 
@@ -15,8 +18,11 @@ const DIRECTORY = "scope-locks";
 
 export function approveScope(
   recordsDir: string,
-  approval: Pick<ScopeLock, "briefDigest" | "baseSha" | "allowedFiles">,
+  approval: Pick<ScopeLock, "briefDigest" | "baseSha" | "allowedFiles" | "flightPlan">,
 ): ScopeLock {
+  if (approval.flightPlan !== undefined && !(Number.isInteger(approval.flightPlan.stages) && approval.flightPlan.stages > 0)) {
+    throw new ScopeLockRefused("a Flight Plan has a whole number of Stages, at least one");
+  }
   if (approval.allowedFiles.length === 0) {
     throw new ScopeLockRefused("name at least one allowed file");
   }

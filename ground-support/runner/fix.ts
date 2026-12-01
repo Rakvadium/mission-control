@@ -1,11 +1,15 @@
 import type { Station } from "./catalog.ts";
 import {
   acceptedReproduce,
+  acceptedStages,
+  type Budget,
   buildTree,
   diffPaths,
   type FixAttempt,
   type FixRecord,
   isAncestor,
+  planChanged,
+  plannedStages,
   probe,
   recordAttempt,
   safeModeReason,
@@ -28,7 +32,7 @@ export type FixRequest = {
   readonly dockPath: string;
   readonly env: Readonly<Record<string, string>>;
   readonly scratchRoot: string;
-  readonly retryBudget: number;
+  readonly budget: Budget;
 };
 
 export async function fix(request: FixRequest): Promise<FixAttempt> {
@@ -38,7 +42,7 @@ export async function fix(request: FixRequest): Promise<FixAttempt> {
   const refuse = (reasons: string[]): FixAttempt =>
     recordAttempt(request.recordsDir, { ...attempt, verdict: "refused" as const, reasons, steps: [], charged: false, flakes: [] });
 
-  const exhausted = safeModeReason(request.recordsDir, request.retryBudget);
+  const exhausted = safeModeReason(request.recordsDir, request.budget);
   if (exhausted !== undefined) {
     return recordAttempt(request.recordsDir, { ...attempt, verdict: "safe-mode" as const, reasons: [exhausted], steps: [], charged: false, flakes: [] });
   }
@@ -47,12 +51,25 @@ export async function fix(request: FixRequest): Promise<FixAttempt> {
   if (reproduced === undefined) {
     return refuse([`Scope Lock ${lock.id} has no accepted Reproduce; run mc reproduce first`]);
   }
+  const staged = acceptedStages(request.recordsDir, lock.id);
+  const planned = plannedStages(lock);
+  if (staged.length < planned - 1) {
+    return refuse([`Scope Lock ${lock.id} approved a Flight Plan of ${planned} Stages and has ${staged.length} accepted, so this is Stage ${staged.length + 1}, not the last; submit it as a Stage`]);
+  }
+  const changedPlan = planChanged(lock, dockPath);
+  if (changedPlan !== undefined) {
+    return recordAttempt(request.recordsDir, { ...attempt, verdict: "hold" as const, reasons: [changedPlan], steps: [], charged: false, flakes: [] });
+  }
   const dirty = changedPaths(dockPath);
   if (dirty.length > 0) {
     return refuse([`the Dock has uncommitted changes: ${dirty.join(", ")}`]);
   }
-  if (!isAncestor(dockPath, reproduced.commit, head)) {
+  const lastStage = staged.at(-1);
+  if (lastStage === undefined && !isAncestor(dockPath, reproduced.commit, head)) {
     return refuse([`HEAD doesn't descend from the accepted Reproduce commit ${reproduced.commit}`]);
+  }
+  if (lastStage !== undefined && (head === lastStage.sha || !isAncestor(dockPath, lastStage.sha, head))) {
+    return refuse([`the last Stage must be a new commit on top of the accepted Stage ${lastStage.stage} commit ${lastStage.sha}`]);
   }
   const outside = diffPaths(dockPath, lock.baseSha, head).filter((path) => !matchesAny(path, lock.allowedFiles));
   if (outside.length > 0) {

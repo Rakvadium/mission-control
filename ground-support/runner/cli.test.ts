@@ -675,7 +675,7 @@ test("dock refuses an unknown Profile, or one naming an unknown gate kind or an 
   const refusals: [string, string | undefined, RegExp][] = [
     ["chore", undefined, /no Profile named chore/],
     ["../profiles/bug-fix", undefined, /no Profile named \.\.\/profiles\/bug-fix/],
-    ["deploy", '"gates": ["reproduce", "deploy"]', /"gates" names "deploy", and the runner knows only reproduce, fix/],
+    ["deploy", '"gates": ["reproduce", "deploy"]', /"gates" names "deploy", and the runner knows only reproduce, stage, fix/],
     ["backwards", '"gates": ["fix", "reproduce"]', /runs the fix gate without the reproduce gate before it/],
     ["short", '"gates": ["reproduce"]', /ends with the reproduce gate, which doesn't verify HEAD/],
   ];
@@ -693,4 +693,80 @@ test("dock refuses an unknown Profile, or one naming an unknown gate kind or an 
   assert.equal(await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md"), "--profile", "renamed"), 0, h.output.join("\n"));
   assert.equal(JSON.parse(readFileSync(join(h.root, "flight-records", "m-1", "kit.json"), "utf8")).profile, "profiles/renamed.md");
   assert.equal(JSON.parse(readFileSync(join(h.root, "flight-records", "m-1", "state.json"), "utf8")).profile.name, "renamed");
+});
+
+test("submit refuses a HEAD that already passed the gate it would run, so resubmitting accepted work is never progress", async () => {
+  const h = harness();
+  await dockAndFix(h);
+  const before = readdirSync(join(h.root, "flight-records", "m-1", "gates")).length;
+  h.output.length = 0;
+  assert.equal(await h.run("submit", "m-1"), 1);
+  assert.match(h.output.join("\n"), /already passed the Fix gate under Scope Lock 1; commit new work before submitting again/);
+  assert.equal(readdirSync(join(h.root, "flight-records", "m-1", "gates")).length, before);
+});
+
+test("approve takes --stages only for a Profile that runs the Stage gate, and then needs it and a pre-launch packet", async () => {
+  const h = harness();
+  copyFileSync(join(import.meta.dirname, "..", "..", "profiles", "pathfinder.md"), join(h.context.missionControl, "profiles", "pathfinder.md"));
+  assert.equal(await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md")), 0, h.output.join("\n"));
+  assert.equal(await h.run("approve", "m-1", "--allow", "app/**", "--stages", "2"), 1);
+  assert.match(h.output.join("\n"), /the bug-fix Profile runs no Stage gate, so approve takes no --stages/);
+  writeFileSync(join(h.dockPath, ".mission", "mission-report.md"), "Outcome: scrubbed");
+  assert.equal(await h.run("recover", "m-1", "scrub"), 0, h.output.join("\n"));
+
+  assert.equal(await h.run("dock", "site", "m-2", "--brief", join(h.root, "brief.md"), "--profile", "pathfinder"), 0, h.output.join("\n"));
+  for (const [stages, message] of [[[], /needs --stages/], [["--stages", "0"], /needs --stages/], [["--stages", "2"], /no pre-launch packet/]] as const) {
+    h.output.length = 0;
+    assert.equal(await h.run("approve", "m-2", "--allow", "app/**", ...stages), 1, stages.join(" "));
+    assert.match(h.output.join("\n"), message);
+  }
+  assert.equal(existsSync(join(h.root, "flight-records", "m-2", "scope-locks")), false);
+});
+
+test("a Pathfinder mission flies its predicate, its Stages and the Fix gate, then pushes, is reviewed and lands as bug-fix does", async () => {
+  const h = harness();
+  copyFileSync(join(import.meta.dirname, "..", "..", "profiles", "pathfinder.md"), join(h.context.missionControl, "profiles", "pathfinder.md"));
+  const status = async () => {
+    h.output.length = 0;
+    assert.equal(await h.run("status", "m-1", "--json"), 0, h.output.join("\n"));
+    return JSON.parse(h.output.join("\n"));
+  };
+  assert.equal(await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md"), "--profile", "pathfinder"), 0, h.output.join("\n"));
+  const packet = "Flight Plan: 1. the harness 2. the fix";
+  writeFileSync(join(h.dockPath, ".mission", "pre-launch-packet.md"), packet);
+  assert.equal(await h.run("approve", "m-1", "--allow", "app/**", "--allow", "tests/**", "--stages", "2"), 0, h.output.join("\n"));
+  assert.match(h.output.join("\n"), /Flight Plan of 2 Stages in the pre-launch packet sha256:/);
+  const lock = JSON.parse(readFileSync(join(h.root, "flight-records", "m-1", "scope-locks", "0001.json"), "utf8"));
+  assert.deepEqual(lock.flightPlan, { stages: 2, packetDigest: `sha256:${createHash("sha256").update(packet).digest("hex")}` });
+
+  commit(h.dockPath, "tests/page.test.txt", "keeps the page");
+  assert.equal(await h.run("submit", "m-1", "--check", "fixed", "--file", "tests/page.test.txt", "--name", "keeps the page"), 0, h.output.join("\n"));
+  const staging = await status();
+  assert.deepEqual([staging.stage, staging.pips.reproduce, staging.pips.stage, staging.pips.fix, Object.keys(staging.pips)], ["stage", "passed", "current", "pending", ["reproduce", "stage", "fix", "review", "go"]]);
+  assert.equal(staging.detail, "the Crew is flying its Flight Plan: Stage 1 of 2 next");
+
+  commit(h.dockPath, "app/harness.txt");
+  h.output.length = 0;
+  assert.equal(await h.run("submit", "m-1"), 0, h.output.join("\n"));
+  assert.match(h.output.join("\n"), /Stage 1 of 2 accepted/);
+  assert.deepEqual([(await status()).stage, (await status()).pips.stage], ["fix", "passed"]);
+
+  commit(h.dockPath, "app/unrelated.txt");
+  assert.notEqual(await h.run("submit", "m-1"), 0);
+  assert.equal(await h.run("push", "m-1"), 1);
+  assert.match(h.output.join("\n"), /has no accepted Fix under Scope Lock 1/);
+
+  const head = commit(h.dockPath, "app/fix.txt");
+  assert.equal(await h.run("submit", "m-1"), 0, h.output.join("\n"));
+  assert.equal((await status()).stage, "push");
+  assert.equal(await h.run("push", "m-1"), 0, h.output.join("\n"));
+  assert.equal(await review(h, head), 0, h.output.join("\n"));
+  const waiting = await status();
+  assert.deepEqual([waiting.stage, Object.values(waiting.pips)], ["awaiting-go", ["passed", "passed", "passed", "passed", "hold"]]);
+  assert.equal(await h.run("land", "m-1", "--go"), 0, h.output.join("\n"));
+  assert.deepEqual(h.calls, [OPENED, `merge 5 ${head}`]);
+  assert.deepEqual(logKinds(join(h.dockPath, ".mission", "mission.log")).filter((kind) => ["reproduce", "stage", "fix"].includes(kind)), ["reproduce", "stage", "fix", "fix"]);
+  h.output.length = 0;
+  assert.equal(await h.run("status"), 0);
+  assert.match(h.output.join("\n"), /landed\s+●●●●●\s+m-1\s+\(site\)/);
 });

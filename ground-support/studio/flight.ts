@@ -306,7 +306,8 @@ export function flightLog(context: Context, missionId: string): FlightLog | unde
   };
   const locks = records(recordsDir, "scope-locks", /^\d{4}\.json$/, problems);
   for (const { source, value: l } of locks) {
-    add(source, () => ({ at: l.approvedAt as string, lane: "flight-director", tone: "done", title: `Pre-launch approved · Scope Lock ${String(l.id)}`, detail: [`allowed ${texts(l.allowedFiles).join(", ")}`, `base ${short(l.baseSha)}`] }));
+    const stages = (l.flightPlan as { stages?: unknown } | undefined)?.stages;
+    add(source, () => ({ at: l.approvedAt as string, lane: "flight-director", tone: "done", title: `Pre-launch approved · Scope Lock ${String(l.id)}`, detail: [`allowed ${texts(l.allowedFiles).join(", ")}`, `base ${short(l.baseSha)}`, ...(typeof stages === "number" ? [`Flight Plan of ${stages} Stages`] : [])] }));
   }
   const attempts = records(recordsDir, "gates", /\.json$/, problems);
   for (const { source, value: a } of attempts) {

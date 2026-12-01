@@ -1,11 +1,14 @@
+import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { CatalogCheck, Station } from "./catalog.ts";
+import { type CatalogCheck, type Station, UNPINNED_PROFILE } from "./catalog.ts";
 import { createDock } from "./dock.ts";
 import { checkEnvironment } from "./environment.ts";
 import { fix } from "./fix.ts";
+import type { Budget } from "./gate.ts";
 import { reproduce } from "./reproduce.ts";
 import { approveScope, type ScopeLock } from "./scope-lock.ts";
+import { stage } from "./stage.ts";
 import { makeStation, sh } from "./test-station.ts";
 import type { Step } from "./verify.ts";
 
@@ -29,7 +32,7 @@ export const node = (script: string, timeoutMs = 20_000): Pick<Step, "argv" | "t
   outputCapBytes: 4096,
 });
 
-export function gateStation(seed: Record<string, string> = {}, extra: { setup?: Step[]; checks?: CatalogCheck[] } = {}) {
+export function gateStation(seed: Record<string, string> = {}, extra: { setup?: Step[]; checks?: CatalogCheck[]; budget?: Budget } = {}) {
   const { root, stationPath, origin } = makeStation({ ".gitignore": "node_modules/\n", "src/app.txt": "app", ...seed });
   const tools = join(root, "tools");
   mkdirSync(tools);
@@ -53,10 +56,17 @@ export function gateStation(seed: Record<string, string> = {}, extra: { setup?: 
   const dock = createDock({ missionId: "m-1", station: "site", stationPath, baseBranch: "main", docksRoot });
   const evidenceRoot = join(root, "flight-records");
   const recordsDir = join(evidenceRoot, "m-1");
-  const common = { missionId: "m-1", recordsDir, station, dockPath: dock.path, env: checkEnvironment(process.env, []), scratchRoot: join(root, "scratch"), retryBudget: 3 };
+  const common = { missionId: "m-1", recordsDir, station, dockPath: dock.path, env: checkEnvironment(process.env, []), scratchRoot: join(root, "scratch"), budget: extra.budget ?? UNPINNED_PROFILE };
   const approve = (allowedFiles: string[] = ["**"], baseSha = sh(dock.path, "merge-base", "HEAD", "origin/main")) =>
     approveScope(recordsDir, { briefDigest: "sha256:b", baseSha, allowedFiles });
   const run = (lock: ScopeLock, target = { check: "tests", file: "tests/bug.test.txt", name: NAME }) => reproduce({ ...common, lock, target });
   const runFix = (lock: ScopeLock) => fix({ ...common, lock, evidenceRoot });
-  return { root, origin, dock, recordsDir, stationPath, approve, run, runFix };
+  const runStage = (lock: ScopeLock) => stage({ ...common, lock });
+  const approvePlan = (stages: number, packet = "Flight Plan: the Stages") => {
+    mkdirSync(join(dock.path, ".mission"), { recursive: true });
+    writeFileSync(join(dock.path, ".mission", "pre-launch-packet.md"), packet);
+    const packetDigest = `sha256:${createHash("sha256").update(packet).digest("hex")}`;
+    return approveScope(recordsDir, { briefDigest: "sha256:b", baseSha: sh(dock.path, "merge-base", "HEAD", "origin/main"), allowedFiles: ["**"], flightPlan: { stages, packetDigest } });
+  };
+  return { root, origin, dock, recordsDir, stationPath, approve, approvePlan, run, runFix, runStage };
 }

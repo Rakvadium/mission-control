@@ -512,7 +512,10 @@ function pipColors(rk) {
 	return stagesOf(rk.status).map(([, , key]) => color[rk.status.pips[key]]);
 }
 
-const pipsSvg = (rk) => `<rect x="-26" y="-7" width="52" height="14" rx="7" fill="#11143a" stroke="${OUT}" stroke-width="1.6"/>${pipColors(rk).map((c, j) => `<circle cx="${-16.5 + j * 11}" cy="0" r="3.6" fill="${c}"/>`).join("")}`;
+function pipsSvg(rk) {
+	const colors = pipColors(rk), width = colors.length * 11 + 8;
+	return `<rect x="${-width / 2}" y="-7" width="${width}" height="14" rx="7" fill="#11143a" stroke="${OUT}" stroke-width="1.6"/>${colors.map((c, j) => `<circle cx="${(j - (colors.length - 1) / 2) * 11}" cy="0" r="3.6" fill="${c}"/>`).join("")}`;
+}
 
 function rocketSvg(rk, n, pads) {
 	const st = byId(rk.station), g = geometry(st);

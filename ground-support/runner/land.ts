@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { git } from "./git.ts";
 import { matchesAny } from "./glob.ts";
 import type { Forge } from "./forge.ts";
-import type { VerifiedRecord } from "./gate.ts";
+import { GATE_KINDS, type GateKind, type VerifiedRecord } from "./gate.ts";
 import type { StoredReview } from "./review.ts";
 import type { Evidence } from "./verify.ts";
 
@@ -21,6 +21,7 @@ export type LandFacts = {
   readonly changedPaths: readonly string[];
   readonly allowedFiles: readonly string[];
   readonly flightDirectorGo: boolean;
+  readonly finalGate: GateKind;
 };
 
 export type LandDecision =
@@ -47,7 +48,7 @@ export function decideLand(facts: LandFacts): LandDecision {
       ? facts.evidence
       : undefined;
   if (passing === undefined) {
-    reasons.push(`no accepted Fix with passing evidence for ${facts.headSha} under Scope Lock ${facts.scopeLockId} on this mission and Brief; run mc fix`);
+    reasons.push(`no accepted ${GATE_KINDS[facts.finalGate].title} with passing evidence for ${facts.headSha} under Scope Lock ${facts.scopeLockId} on this mission and Brief; run mc ${facts.finalGate}`);
   }
   if (facts.mergeBase !== facts.baseSha) {
     reasons.push(`the branch is behind the base: it forks from ${facts.mergeBase}, the base is at ${facts.baseSha}`);
@@ -99,6 +100,7 @@ export type GatherInput = {
   readonly reviews: readonly StoredReview[];
   readonly allowedFiles: readonly string[];
   readonly flightDirectorGo: boolean;
+  readonly finalGate: GateKind;
 };
 
 export function gatherLandFacts(input: GatherInput): LandFacts {
@@ -120,6 +122,7 @@ export function gatherLandFacts(input: GatherInput): LandFacts {
     changedPaths,
     allowedFiles: input.allowedFiles,
     flightDirectorGo: input.flightDirectorGo,
+    finalGate: input.finalGate,
   };
 }
 

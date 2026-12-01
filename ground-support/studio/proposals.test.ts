@@ -10,6 +10,13 @@ const report = (...proposals: string[]): string =>
 
 const parsed = (...proposals: string[]): { kind: string; text: string }[] => parseProposals(report(...proposals)).map(({ kind, text }) => ({ kind, text }));
 
+test("a Pathfinder mission's Profile candidate is a Sample Return that keeps its label", () => {
+  assert.deepEqual(parsed("Proposals:      - Station Module Proposal: add a verify note", "                - Sample Return: Profile candidate: migrate a config format, one Stage per module"), [
+    { kind: "station-module", text: "add a verify note" },
+    { kind: "sample-return", text: "Profile candidate: migrate a config format, one Stage per module" },
+  ]);
+});
+
 test("the template's bullets are one proposal each, a Sample Return by its prefix and a Station Module Proposal otherwise", () => {
   assert.deepEqual(parsed("Proposals:      - Station Module Proposal: add a verify note", "                - Sample Return: promote the review check"), [
     { kind: "station-module", text: "add a verify note" },

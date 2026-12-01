@@ -19,7 +19,7 @@ Version 0.2, 2026-11-25. The single source of truth for Mission Control vocabula
 
 ## The MVP at a glance
 
-One Station (`caleb-mills-dev`), the bug-fix Profile only, two human holds, and a deterministic runner that enforces every gate.
+One Station (`caleb-mills-dev`), the bug-fix Profile with Pathfinder as the fallback, two human holds, and a deterministic runner that enforces every gate.
 
 Intake, Brief, Lock + Dock, Preflight, Crew explores and writes the pre-launch packet, **Built-in Hold 1: pre-launch approval** (Scope Lock), Reproduce, Fix, Verify, PR, Independent Review, **Built-in Hold 2: Validate + Land**, Mission Report, Archive, Undock.
 
@@ -83,7 +83,7 @@ The core principle: **scripts enforce, agents propose.** Agents draft, build and
 - Factory: the record of exactly what the Kit Adapter packed into a Dock: the Crew's harness, its permission denies and their digest, the Flight Rules, Principles, Profile and Procedure from Mission Control, and the Station's skills. `mc dock` writes it to `flight-records/<mission-id>/kit.json`, and `mc status` reports it with the mission.
 
 **Mission Status** [FACTORY] · MVP
-- Factory: one mission's state as the runner derives it from Flight Records, never stored: its Profile, its stage (awaiting approval, the gate it waits on, push, review, awaiting your Go, hold, Safe Mode, landed, recovered, or unreadable when its records can't be read), whether it needs the Flight Director, a pip for each of its Profile's gates and then Review and the Go, its budgets and its Kit Manifest. A bug-fix mission's gates are Reproduce and Fix. `mc status [mission-id] [--json]` prints it.
+- Factory: one mission's state as the runner derives it from Flight Records, never stored: its Profile, its stage (awaiting approval, the gate it waits on, push, review, awaiting your Go, hold, Safe Mode, landed, recovered, or unreadable when its records can't be read), whether it needs the Flight Director, a pip for each of its Profile's gates and then Review and the Go, its budgets and its Kit Manifest. A bug-fix mission's gates are Reproduce and Fix, and a Pathfinder mission's are Reproduce, Stage and Fix, with the Stage gate's detail counting accepted Stages against the plan. `mc status [mission-id] [--json]` prints it.
 
 **Skyport** [FACTORY] · MVP
 - Factory: the cartoon home screen of the Studio. Mission Control is a globe in the middle, each Station a planet around it, and each mission not yet recovered a rocket on a short lane whose position and look come from its Mission Status. Clicking Mission Control, a Station or a rocket opens its panel: what is available at home, the Station's Catalog entry, or the mission's budgets, Kit Manifest and Mission Log. The Mission Control and Station panels edit what they show through the Studio's editor: Flight Rules, Principles, Profiles, Procedures, templates and Catalog entries, and show the Proposal Backlog. A Station that isn't commissioned looks under construction, and the overview attaches a new Station, picked from the signed-in GitHub user's repositories or named by hand, and runs its Commissioning checks. The overview and the Mission Control panel also hand a request for a commissioned Station to a new CAPCOM thread, a panel of a Station that isn't commissioned hands its failing checks to CAPCOM as a Commissioning request, and an accepted Station Module Proposal on a commissioned Station's panel goes to CAPCOM as Station Upkeep, and the overview lists those CAPCOM threads with each one's latest message and a box for messaging CAPCOM. A Sim mission in flight circles its Sim Station on a dashed training orbit instead of a lane. The scene pans and zooms, and with more than twelve Stations it groups them into star systems around Mission Control, by each Catalog entry's `system` key, with the rest in the Local system. A Station's panel chooses its planet design, saved as the entry's `skyport` key, and a rocket's panel chooses its colour, kept per mission ID in the Studio's own `skyport-prefs.json`. Missions stay read-only. It updates live as Flight Records change. See `ROADMAP.md`.
@@ -176,16 +176,22 @@ The core principle: **scripts enforce, agents propose.** Agents draft, build and
 - Command: `/mission new <station> "<goal>"`
 
 **Intake** [FACTORY] · MVP
-- Factory: the Flight Director describes the work in their own words, however informally. Intake is the cheap point to reject or redirect a request before a Dock or Crew run is spent: it isn't a bug, the Station isn't commissioned, or it's too vague. If CAPCOM can't write a checkable Done when, it asks here. In the MVP every mission is a bug fix, so automatic classification is Deferred.
+- Factory: the Flight Director describes the work in their own words, however informally. Intake is the cheap point to reject or redirect a request before a Dock or Crew run is spent: the Station isn't commissioned, or it's too vague. CAPCOM chooses the Profile: the one the request names, else the one whose description fits, else Pathfinder, and records it in the Brief. If CAPCOM can't write a Done when the Crew can commit as a test, it asks here. Classification by the runner is Deferred.
 
 **Mission Profile** [NASA]/[AERO] · MVP
 - Real: the planned sequence of phases a type of mission follows.
-- Factory: the reusable route through the Stages for one type of work, with its gate settings. Stored as `profiles/<name>.md`, whose JSON block gives the runner its budgets and, in `gates`, the Gate Kinds it runs in order. `mc dock --profile <name>` checks that block and pins it in `state.json` with the file's digest, so editing a Profile changes only missions docked after the edit. Templates let the runner enforce steps that a Crew-written plan could quietly skip. MVP: `bug-fix` only. Chore and Feature come next. Starter names beyond `bug-fix` are not confirmed.
+- Factory: the reusable route through the Stages for one type of work, with its gate settings. Stored as `profiles/<name>.md`, whose JSON block gives the runner its budgets and, in `gates`, the Gate Kinds it runs in order. `mc dock --profile <name>` checks that block and pins it in `state.json` with the file's digest, so editing a Profile changes only missions docked after the edit. Templates let the runner enforce steps that a Crew-written plan could quietly skip. MVP: `bug-fix`, and `pathfinder` as the fallback. Chore and Feature come next. Starter names beyond `bug-fix` are not confirmed.
 - Command: `/profile list`, `/profile show <name>`
 
-**Pathfinder** [ADAPTED] · Deferred
+**Pathfinder** [ADAPTED] · MVP
 - Real: named after NASA's 1996-97 Mars Pathfinder technology demonstration.
-- Factory: the fallback Profile when nothing fits. The Crew drafts its own Flight Plan, and its pre-launch approval is always a Built-in Hold. When similar missions recur, a new Profile is proposed.
+- Factory: the fallback Profile when nothing fits, `profiles/pathfinder.md`, with gates Reproduce, Stage and Fix. The Crew frames the work in its pre-launch packet: the Predicate, quantified scope, a Rigor Level and its own Flight Plan of N Stages, riskiest unknown first. Its pre-launch approval is a Built-in Hold, and `mc approve --stages N` binds the plan to the Scope Lock. The Reproduce gate proves the Predicate fails on the base, the Stage gate verifies Stages 1 to N−1, and the Fix gate verifies Stage N with the Predicate passing and a full Verify, so Independent Review and Land run as in bug-fix. Budgets count per Stage. The Crew keeps a Decision Log, and every Pathfinder Mission Report proposes a `Sample Return: Profile candidate:` so recurring shapes become Profiles.
+
+**Predicate** [FACTORY] · MVP
+- Factory: in Pathfinder, the Brief's Done when written as one committed test, which plays the repro test's part: the Reproduce gate proves it fails on the base, Stage gates refuse changes to its test files, and the Fix gate proves it passes at HEAD under Oracle Protection.
+
+**Rigor Level** [FACTORY] · MVP
+- Factory: low, medium or high, stated in a Pathfinder pre-launch packet with its reason, biased high for one-way doors and a wide blast radius. It sets the gates and artifacts the Crew plans, not how hard it tries. The runner doesn't read it.
 
 **Re-plan** [FACTORY] · Deferred
 - Factory: switching Profiles. Moving to a heavier Profile is automatic. Moving to a lighter one needs a Built-in Hold. In the MVP a wrong Brief after Scope Lock is a Hold, and the Flight Director amends the Brief and approves it again.
@@ -227,7 +233,7 @@ The core principle: **scripts enforce, agents propose.** Agents draft, build and
 
 **Scope Lock** [FACTORY] · MVP
 - Real analog: signing the Certificate of Flight Readiness fixes what was reviewed.
-- Factory: happens at pre-launch approval, when CAPCOM runs `mc approve`. The runner writes a numbered Scope Lock record to `flight-records/<mission-id>/scope-locks/` holding the Brief's digest, the base SHA (the merge-base of HEAD and the Station's base branch) and the allowed files, stamped by the runner's clock. Reproduce, fix, review, push and land refuse without one, and gate results and reviews count only under the current lock. If the Brief is wrong after Scope Lock, the mission Holds, and only the Flight Director can amend it and approve again. Each re-approval adds a new lock and voids what was recorded under earlier ones, so Reproduce and Fix run again.
+- Factory: happens at pre-launch approval, when CAPCOM runs `mc approve`. The runner writes a numbered Scope Lock record to `flight-records/<mission-id>/scope-locks/` holding the Brief's digest, the base SHA (the merge-base of HEAD and the Station's base branch) and the allowed files, stamped by the runner's clock. For a Profile that runs the Stage gate it also holds the Flight Plan: the approved Stage count from `--stages` and the pre-launch packet's digest. A Stage or Fix gate that finds the packet changed is a Hold, and the runner routes each submission by the Stage count, so the Crew can't add, skip or reshape a Stage without a new approval. Reproduce, fix, review, push and land refuse without one, and gate results and reviews count only under the current lock. If the Brief is wrong after Scope Lock, the mission Holds, and only the Flight Director can amend it and approve again. Each re-approval adds a new lock and voids what was recorded under earlier ones, so Reproduce and Fix run again.
 
 ---
 
@@ -242,14 +248,14 @@ The core principle: **scripts enforce, agents propose.** Agents draft, build and
 - Factory: the first message an agent receives, whose first line is `Read <its Role File> before anything else.` After a successful Dock, `mc dock` prints the Crew's Kickoff: the mission ID and the absolute paths of the Brief in the Dock, the Profile, its Procedure, the Flight Rules, the pre-launch packet template and Mission Control. CAPCOM sends it verbatim and adds nothing. The Reviewer's Kickoff is the filled-in review request, and any agent the Crew starts gets a Kickoff whose first line points at the Crew's Role File, followed only by the goal and its task.
 
 **`.mission/`** [FACTORY] · MVP
-- Factory: the shared working documents inside the Dock, excluded from git: the Brief, the pre-launch packet, the Mission Log and the Mission Report. The Crew can write here, so nothing the runner must trust lives here; that goes in Flight Records. Where mission-level records live when a mission has several Docks is open.
+- Factory: the shared working documents inside the Dock, excluded from git: the Brief, the pre-launch packet, the Mission Log, a Pathfinder mission's Decision Log and the Mission Report. The Crew can write here, so nothing the runner must trust lives here; that goes in Flight Records. Where mission-level records live when a mission has several Docks is open.
 
 **`state.json`** [FACTORY] · MVP
 - Factory: the per-mission state file in `flight-records/<mission-id>/`, written only by the runner. It holds the mission ID, Station, the Profile pinned at Dock (name, file digest, retry budget and gates), Dock (path, branch, base SHA) and PR number. A `state.json` without a Profile, from before Profiles were pinned, flies as bug-fix with a retry budget of 3. Everything else the runner decides from is a record beside it (Scope Locks, gate attempts, evidence, reviews and the Land record), so progress and retry counts are derived from records, never stored. The Crew thread ID and active hold arrive with the units that need them.
 
 **Flight Kit** [ADAPTED] · MVP
 - Real: NASA's onboard procedures are the Flight Data File. "Flight Kit" is a plain-English container name.
-- Factory: the Modules a mission carries into the Dock, delivered through a Kit Adapter. The base kit has the Flight Rules, the bug-fix Procedure and every principle in `modules/principles/`. The Station layer adds `verify-<station>` and the Station Modules. A missing Module is noted as friction in the Mission Report.
+- Factory: the Modules a mission carries into the Dock, delivered through a Kit Adapter. The base kit has the Flight Rules, the Profile's Procedure and every principle in `modules/principles/`. The Station layer adds `verify-<station>` and the Station Modules. A missing Module is noted as friction in the Mission Report.
 - Command: `/kit`
 
 **Module** [NASA] · MVP
@@ -308,7 +314,7 @@ The core principle: **scripts enforce, agents propose.** Agents draft, build and
 - Command: `/flight-plan`
 
 **Pre-launch Packet** [FACTORY] · MVP
-- Factory: the one document the Crew produces after read-only exploration. It contains the Readback, the Flight Plan, questions, the files expected to change, and the name of the repro test. Approving it is Built-in Hold 1 and triggers Scope Lock. Rejecting it runs Recovery.
+- Factory: the one document the Crew produces after read-only exploration. It contains the Readback, the Flight Plan, questions, the files expected to change, and the name of the repro test, which under Pathfinder is the Predicate, with quantified scope and a Rigor Level. Approving it is Built-in Hold 1 and triggers Scope Lock. Rejecting it runs Recovery.
 
 **Flight Readiness Review (FRR)** [NASA] · MVP
 - Real: a formal pre-launch review that ends in a go/no-go poll and the Certificate of Flight Readiness. A separate Launch Readiness Review authorizes the countdown.
@@ -323,7 +329,7 @@ The core principle: **scripts enforce, agents propose.** Agents draft, build and
 - Factory: a mechanical check's result is the decision. CAPCOM relays it but never judges it. Any gate that needs judgment is a Built-in Hold.
 
 **Gate Kind** [FACTORY] · MVP
-- Factory: one automatic gate the runner knows how to run, defined in its code, never in a Profile: `reproduce` and `fix` today. A Profile only selects and orders them. `mc dock` refuses a Profile that names an unknown kind, repeats one, puts one before a kind it needs, or doesn't end with a kind that verifies HEAD. Push, review, Land and the Sim grade all read the mission's final gate.
+- Factory: one automatic gate the runner knows how to run, defined in its code, never in a Profile: `reproduce`, `stage` and `fix` today. The `stage` kind runs once per Stage before the last of an approved Flight Plan: a new commit on the last accepted one, inside the allowed files, with the Predicate's test files unchanged and every check passing except the Predicate. A Profile only selects and orders them. `mc dock` refuses a Profile that names an unknown kind, repeats one, puts one before a kind it needs, or doesn't end with a kind that verifies HEAD. Push, review, Land and the Sim grade all read the mission's final gate.
 
 **Go/No-Go Poll** [NASA] · MVP
 - Real: a launch status check where every position answers go or no-go.
@@ -339,18 +345,18 @@ The core principle: **scripts enforce, agents propose.** Agents draft, build and
 - Factory: the Crew starts executing Stages after pre-launch approval. The CAPCOM Rule is in force from here. From Launch until the Fix gate accepts, the Crew submits its own work to the runner, and CAPCOM steps back in only for a hold, Safe Mode or a missed deadline.
 
 **Submit** [FACTORY] · MVP
-- Factory: the Crew's only runner command, `node <Mission Control>/ground-support/runner/submit.ts <mission-id>`. It runs the first gate of the mission's Profile not yet accepted under the current Scope Lock, then keeps running the final one: in bug-fix, Reproduce until one is accepted, then the Fix gate. It can't reach any other verb, and like every gated command it refuses once the Kit's permission settings have changed.
+- Factory: the Crew's only runner command, `node <Mission Control>/ground-support/runner/submit.ts <mission-id>`. It runs the first gate of the mission's Profile not yet accepted under the current Scope Lock, then keeps running the final one: in bug-fix, Reproduce until one is accepted, then the Fix gate; in Pathfinder, Reproduce, then the Stage gate until the Flight Plan's Stages before the last are accepted, then the Fix gate. It refuses a HEAD that already passed the gate it would run. It can't reach any other verb, and like every gated command it refuses once the Kit's permission settings have changed.
 - Command: `/launch`
 
 **Stage** [NASA] · MVP
 - Real: a rocket stage burns and separates before the next ignites.
-- Factory: one verifiable unit from the Flight Plan, ending in its own check. Bug-fix Stages: Reproduce, Fix, Verify, Independent Review.
+- Factory: one verifiable unit from the Flight Plan, ending in its own check. Bug-fix Stages: Reproduce, Fix, Verify, Independent Review. Pathfinder Stages are the Crew's own, numbered 1 to N in the approved Flight Plan, each a commit submitted to the Stage gate, and Stage N to the Fix gate.
 - Command: `/stage <n>`
 
 **Recycle** [NASA] · MVP
 - Real: a countdown can be recycled to an earlier point, and the count resumes.
 - Factory: a real failure sends the work back to the Profile's named Stage, carrying the failed output and every earlier attempt. The MVP rules:
-  - budgets: 3 charged real failures and 9 gate attempts that weren't accepted per mission, set in the Profile
+  - budgets: 3 charged real failures and 9 gate attempts that weren't accepted per mission, set in the Profile; a Profile that runs the Stage gate counts them per Stage, from the last accepted attempt
   - the same failure twice in a row goes straight to Safe Mode
   - at most 2 review rounds, after which disagreements go to the Flight Director at Validate
   - no recycling past an irreversible Stage
@@ -361,6 +367,9 @@ The core principle: **scripts enforce, agents propose.** Agents draft, build and
 - Real: CAPCOM traffic was tracked, and vehicles carry data recorders.
 - Factory: the append-only record of every decision, check result, transition and attempt. Each entry and its anchor are written under one lock, log first, so the runner can recover from a crash between the two. Timestamps come from the runner's clock. It lives in `.mission/` in flight and is archived to Flight Records.
 - Command: `/log`
+
+**Decision Log** [FACTORY] · MVP
+- Factory: `.mission/decision-log.md` in a Pathfinder mission, one row per Stage: hypothesis, change, measurement and a verdict of VERIFIED, NOT VERIFIED or INCONCLUSIVE. It is the Crew's own account: Recovery archives it with the rest of `.mission/`, the Flight Director reads it, the Reviewer never sees it, and it is never evidence or a gate.
 
 **Flight Log** [FACTORY] · MVP
 - Factory: the Studio's replay of one mission, from any mission in Flight Records, Sims and recovered ones included. Each event the runner recorded, from the Mission Log, the Scope Locks and the gate, review and land records, is a dot on the lane of whoever acted, placed by its timestamp in minutes from the first, and coloured accepted (green), refused (red) or hold (amber). It shows the Station, outcome, Fix gate runs, review rounds and PR, and only reads Flight Records. It is a view, not a record: the Mission Log stays the record.
@@ -456,7 +465,7 @@ The core principle: **scripts enforce, agents propose.** Agents draft, build and
 
 **Safe Mode** [NASA] · MVP
 - Real: when fault protection can't recover, a spacecraft powers down non-essentials and waits for the ground.
-- Factory: entered when a budget runs out, a stall timeout fires, the same failure repeats, an infrastructure failure persists, or an Emergency occurs. The attempt ceiling counts only gate attempts that weren't accepted, so passing many gates never reaches it. The runner stops all writes, leaves the Dock as it is, archives `.mission/` and reports. The Mission Report lists every attempt and its failure class. Only the Flight Director decides what follows: resume or Abort.
+- Factory: entered when a budget runs out, a stall timeout fires, the same failure repeats, an infrastructure failure persists, or an Emergency occurs. The attempt ceiling counts only gate attempts that weren't accepted, so passing many gates never reaches it, and a Profile that runs the Stage gate counts every budget only since the last accepted attempt, so a long Flight Plan reaches Safe Mode only by failing one Stage repeatedly. The runner stops all writes, leaves the Dock as it is, archives `.mission/` and reports. The Mission Report lists every attempt and its failure class. Only the Flight Director decides what follows: resume or Abort.
 - Command: `/safe-mode`
 
 **Abort** [NASA] · MVP
@@ -580,7 +589,7 @@ All Deferred except Sim, Sim Station and SimSup, which are MVP. Whether these st
 
 **Sample Return** [NASA] · MVP
 - Real: sample return missions bring material home under planetary protection rules.
-- Factory: a proposal in the Mission Report to promote something into MC. In the MVP the Flight Director promotes it by hand. It surfaces in the Proposal Backlog on the Mission Control panel.
+- Factory: a proposal in the Mission Report to promote something into MC. In the MVP the Flight Director promotes it by hand. A Pathfinder mission always proposes one as `Sample Return: Profile candidate: <its shape>`, so recurring shapes surface as new Profiles. It surfaces in the Proposal Backlog on the Mission Control panel.
 - Command: `/sample-return <module>`
 
 **Proposal Backlog** [FACTORY] · MVP
