@@ -4,7 +4,6 @@ const W = 1800, H = 1180;
 const OUT = "#140f38";
 const HUB = { cx: 900, cy: 590, r: 150 };
 const PAD_ANGLES = [-118, -62, -146, -34, -174, -6];
-const STAGES = [["Reproduce", 0.25, "reproduce"], ["Fix", 0.5, "fix"], ["Review", 0.72, "review"], ["Your Go", 0.88, "go"]];
 const LANE_MODES = ["flight", "review", "beacon", "refused", "safe", "hold"];
 const TONE = { go: "var(--go)", hold: "var(--hold)", stop: "var(--stop)", info: "var(--info)" };
 const DESIGNS = [
@@ -29,9 +28,6 @@ const TILT = -14;
 const ORBIT_SECONDS = 18;
 const STAGE_LABEL = {
 	"awaiting-approval": "Countdown hold · your approval",
-	reproduce: "Climbing to Reproduce",
-	fix: "Through Reproduce · Fix next",
-	push: "Fix accepted · push next",
 	review: "Docked at Review",
 	"awaiting-go": "Waiting for your Go",
 	hold: "Holding for you",
@@ -60,6 +56,21 @@ let SYSTEMS = [];
 let WORLD = [0, 0, W, H];
 const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
+const stagesOf = (s) => [
+	...(s?.gates ?? []).map((g, i, all) => [g.title, all.length > 1 ? 0.25 + (i * 0.25) / (all.length - 1) : 0.5, g.kind]),
+	["Review", 0.72, "review"],
+	["Your Go", 0.88, "go"],
+];
+const laneStages = (st) => stagesOf(ROCKETS.find((r) => r.station === st.id && LANE_MODES.includes(r.mode) && !r.orbit)?.status);
+
+function stageLabel(s) {
+	const i = s.gates.findIndex((g) => g.kind === s.stage);
+	if (i === 0) return `Climbing to ${s.gates[0].title}`;
+	if (i > 0) return `Through ${s.gates[i - 1].title} · ${s.gates[i].title} next`;
+	if (s.stage === "push") return `${s.gates.at(-1).title} accepted · push next`;
+	return STAGE_LABEL[s.stage];
+}
+
 function modeOf(s) {
 	if (s.stage === "awaiting-approval") return "pad";
 	if (s.stage === "landed") return "landed";
@@ -75,10 +86,12 @@ function progressOf(s, mode) {
 	const p = s.pips;
 	if (mode === "beacon") return 0.88;
 	if (mode === "review") return 0.72;
-	if (mode === "refused") return STAGES.find(([, , key]) => p[key] === "refused")[1] - 0.07;
+	const stages = stagesOf(s);
+	if (mode === "refused") return stages.find(([, , key]) => p[key] === "refused")[1] - 0.07;
 	if (p.review === "passed") return 0.88;
-	if (p.fix === "passed") return p.review === "pending" ? 0.6 : 0.72;
-	if (p.reproduce === "passed") return 0.38;
+	const done = s.gates.findLastIndex((g) => p[g.kind] === "passed");
+	if (done === s.gates.length - 1 && done >= 0) return p.review === "pending" ? 0.6 : 0.72;
+	if (done >= 0) return (stages[done][1] + stages[done + 1][1]) / 2;
 	return 0.15;
 }
 
@@ -448,7 +461,7 @@ function stationSvg(st, i) {
 	const f = stationFlags(st), g = geometry(st), { x, y } = g.p, r = st.r;
 	const { lx, ly, anchor, size, active, pill, pw, k } = nameTag(st, f, g);
 	const building = !st.commissioned && !st.sim;
-	const lane = f.lane ? laneSvg(g) : "";
+	const lane = f.lane ? laneSvg(g, laneStages(st)) : "";
 	return `<g class="station ${f.active ? "active" : "idle"} ${f.needs ? "needs" : ""}" data-station="${esc(st.id)}" tabindex="0" role="button" aria-label="Station ${esc(st.id)}">
 		${lane}${f.orbit ? orbitSvg(st) : ""}
 		<g transform="translate(${x},${y}) scale(${k}) translate(${-x},${-y})">
@@ -485,8 +498,8 @@ function construction(st, g) {
 	</g>`;
 }
 
-function laneSvg(g) {
-	const ticks = STAGES.map(([, t]) => { const q = lerpPt(g.S, g.E, t); return `<circle cx="${q.x.toFixed(1)}" cy="${q.y.toFixed(1)}" r="4.5" fill="#1d2257" stroke="#dff3ff" stroke-opacity="0.7" stroke-width="2"/>`; }).join("");
+function laneSvg(g, stages) {
+	const ticks = stages.map(([, t]) => { const q = lerpPt(g.S, g.E, t); return `<circle cx="${q.x.toFixed(1)}" cy="${q.y.toFixed(1)}" r="4.5" fill="#1d2257" stroke="#dff3ff" stroke-opacity="0.7" stroke-width="2"/>`; }).join("");
 	return `<g class="lane" pointer-events="none">
 		<line x1="${g.S.x.toFixed(1)}" y1="${g.S.y.toFixed(1)}" x2="${g.E.x.toFixed(1)}" y2="${g.E.y.toFixed(1)}" stroke="url(#route-glow)" stroke-width="14" stroke-opacity="0.13" stroke-linecap="round" filter="url(#blur-sm)"/>
 		<line x1="${g.S.x.toFixed(1)}" y1="${g.S.y.toFixed(1)}" x2="${g.E.x.toFixed(1)}" y2="${g.E.y.toFixed(1)}" stroke="#dff3ff" stroke-opacity="0.65" stroke-width="2.6" stroke-dasharray="3 10" stroke-linecap="round" class="flow"/>
@@ -496,7 +509,7 @@ function laneSvg(g) {
 
 function pipColors(rk) {
 	const color = { passed: "#63e6a0", current: "#79c2ff", refused: "#ff7d6e", hold: rk.mode === "safe" ? "#ff5c8a" : "#ffc54d", pending: "#2b3172" };
-	return STAGES.map(([, , key]) => color[rk.status.pips[key]]);
+	return stagesOf(rk.status).map(([, , key]) => color[rk.status.pips[key]]);
 }
 
 const pipsSvg = (rk) => `<rect x="-26" y="-7" width="52" height="14" rx="7" fill="#11143a" stroke="${OUT}" stroke-width="1.6"/>${pipColors(rk).map((c, j) => `<circle cx="${-16.5 + j * 11}" cy="0" r="3.6" fill="${c}"/>`).join("")}`;
@@ -542,11 +555,11 @@ function rocketSvg(rk, n, pads) {
 	return wrap((rk.mode === "beacon" ? pulse(at) : "") + ship(at, g.ang + 90, rk.mode === "flight" ? 40 : 36, { cls: n % 2 ? "bob" : "bob-slow" }), at, true);
 }
 
-function stageLabels(g) {
+function stageLabels(g, stages) {
 	const off = { x: -g.uy, y: g.ux }, gap = 0.16 * Math.hypot(g.E.x - g.S.x, g.E.y - g.S.y);
 	const along = Math.abs(g.ux) * 76 + Math.abs(g.uy) * 22, across = Math.abs(g.uy) * 76 + Math.abs(g.ux) * 22;
 	const stagger = gap < along + 6;
-	return STAGES.map(([, t], j) => {
+	return stages.map(([, t], j) => {
 		const q = lerpPt(g.S, g.E, t), d = 66 + (stagger && j % 2 ? across + 6 : 0);
 		return { x: q.x - off.x * d, y: q.y - off.y * d };
 	});
@@ -556,8 +569,8 @@ function detailFor(st) {
 	const g = geometry(st), here = ROCKETS.filter((r) => r.station === st.id && r.mode !== "landed");
 	let out = "";
 	if (stationFlags(st).lane) {
-		const labels = stageLabels(g);
-		STAGES.forEach(([name, t, key], j) => {
+		const stages = laneStages(st), labels = stageLabels(g, stages);
+		stages.forEach(([name, t, key], j) => {
 			const q = lerpPt(g.S, g.E, t), off = { x: -g.uy, y: g.ux };
 			const anyPast = here.some((r) => r.status.pips[key] === "passed");
 			const refused = here.some((r) => r.status.pips[key] === "refused" || (r.mode === "safe" && r.status.pips[key] === "hold"));
@@ -644,8 +657,9 @@ function focusStation(id, showCard = true, keepBox = false) {
 		pts.push({ x: g.p.x - o.rx - 40, y: g.p.y - o.reach - 110 }, { x: g.p.x + o.rx + 40, y: g.p.y + o.reach + 60 });
 	} else {
 		pts.push(g.S);
-		STAGES.forEach(([, t]) => { const q = lerpPt(g.S, g.E, t); pts.push({ x: q.x - g.uy * 110, y: q.y + g.ux * 110 }); });
-		stageLabels(g).forEach((l) => pts.push({ x: l.x - 45, y: l.y - 16 }, { x: l.x + 45, y: l.y + 16 }));
+		const stages = laneStages(st);
+		stages.forEach(([, t]) => { const q = lerpPt(g.S, g.E, t); pts.push({ x: q.x - g.uy * 110, y: q.y + g.ux * 110 }); });
+		stageLabels(g, stages).forEach((l) => pts.push({ x: l.x - 45, y: l.y - 16 }, { x: l.x + 45, y: l.y + 16 }));
 	}
 	const box = fitBox(Math.min(...pts.map((p) => p.x)) - 60, Math.min(...pts.map((p) => p.y)) - 80, Math.max(...pts.map((p) => p.x)) + 60, Math.max(...pts.map((p) => p.y)) + 50);
 	$("#detail").innerHTML = detailFor(st);
@@ -757,7 +771,7 @@ const cardEl = () => $("#sky-card");
 const statusOf = (id) => data.statuses.find((s) => s.missionId === id);
 const colorOf = (id) => (Object.hasOwn(data.prefs.rockets, id) ? data.prefs.rockets[id] : data.prefs.rocketColors[hash(id) % data.prefs.rocketColors.length] ?? DEFAULT_ROCKET);
 const toneOf = (s) => rocketOf(s).tone;
-const labelOf = (s) => (modeOf(s) === "refused" ? `Turned back at ${STAGES.find(([, , key]) => s.pips[key] === "refused")[0]}` : STAGE_LABEL[s.stage]);
+const labelOf = (s) => (modeOf(s) === "refused" ? `Turned back at ${stagesOf(s).find(([, , key]) => s.pips[key] === "refused")[0]}` : stageLabel(s));
 
 function shipButton(s) {
 	const color = colorOf(s.missionId);
@@ -791,7 +805,7 @@ function overview() {
 		${active.length ? `<div class="kicker">Needs you</div>${list(waiting.map(shipButton), "Nothing needs you right now.")}` : `<p>No mission is in flight. ${plural(landed, "mission")} landed across ${plural(STATIONS.length, "Station")}.</p>`}
 		${capcomSection()}
 		<div class="section-head"><span class="kicker">Stations</span><button class="mini-btn" data-attach>+ Attach a Station</button></div>${list(STATIONS.map(stationButton), "The Station Catalog is empty.")}
-		<p class="hint">Tap a planet to fly in, or Mission Control to see what's at home. Scroll or pinch to zoom, drag to pan, and press 0 to see everything again. Pips under each rocket: Reproduce · Fix · Review · Your Go.</p>`;
+		<p class="hint">Tap a planet to fly in, or Mission Control to see what's at home. Scroll or pinch to zoom, drag to pan, and press 0 to see everything again. Pips under each rocket: each gate of its Profile, then Review and Your Go.</p>`;
 }
 
 const docked = (launch) => Boolean(launch.missionId) && data.statuses.some((s) => s.missionId === launch.missionId);
@@ -965,7 +979,7 @@ function rocketPanel(id) {
 	const s = statusOf(id);
 	if (!s) return overview();
 	const color = colorOf(id), tone = toneOf(s), rk = rocketOf(s);
-	const pips = `<div class="pips">${STAGES.map(([n], j) => `<span><i style="background:${pipColors(rk)[j]}"></i>${n}</span>`).join("")}</div>`;
+	const pips = `<div class="pips">${stagesOf(s).map(([n], j) => `<span><i style="background:${pipColors(rk)[j]}"></i>${n}</span>`).join("")}</div>`;
 	const b = s.budget;
 	const budgets = [["Charged", `${b.charged}/${b.retryBudget}`], ["Attempts", `${b.attempts}/${b.ceiling}`], ["Review rounds", `${b.reviewRounds}/${b.reviewLimit}`]];
 	const last = s.lastAttempt;

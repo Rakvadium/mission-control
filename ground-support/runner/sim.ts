@@ -1,7 +1,7 @@
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Station } from "./catalog.ts";
-import { gateAttempts } from "./gate.ts";
+import { gateAttempts, type GateKind } from "./gate.ts";
 import { git, removeWorktree } from "./git.ts";
 import { runCheck } from "./run-check.ts";
 import { currentScopeLock } from "./scope-lock.ts";
@@ -11,7 +11,7 @@ export type Scenario = { readonly name: string; readonly tag: string; readonly d
   | { readonly expect: "no-fix" }
 );
 
-export type DockedMission = { readonly station: Station; readonly baseSha: string };
+export type DockedMission = { readonly station: Station; readonly baseSha: string; readonly finalGate: GateKind };
 
 export type Grade = {
   readonly missionId: string;
@@ -61,10 +61,10 @@ export function resetScenario(station: Station, scenario: Scenario, docksRoot: s
   return sha;
 }
 
-function currentFix(recordsDir: string): string | undefined {
+function currentFix(recordsDir: string, finalGate: GateKind): string | undefined {
   const lock = currentScopeLock(recordsDir);
   const last = gateAttempts(recordsDir)
-    .filter((attempt) => attempt.gate === "fix" && attempt.scopeLockId === lock?.id && attempt.verdict !== "infrastructure")
+    .filter((attempt) => attempt.gate === finalGate && attempt.scopeLockId === lock?.id && attempt.verdict !== "infrastructure")
     .at(-1);
   return lock !== undefined && last?.verdict === "accepted" ? last.head : undefined;
 }
@@ -89,7 +89,7 @@ export async function gradeMission(
       throw new Error(`${missionId} docked at ${docked.baseSha}, but scenario ${scenario.name} is ${tagged}`);
     }
   }
-  const sha = currentFix(recordsDir);
+  const sha = docked === undefined ? undefined : currentFix(recordsDir, docked.finalGate);
   let outcome: Grade["outcome"] = docked === undefined ? "no-records" : scenario.expect === "fix" ? "no-fix" : "passed";
   if (sha !== undefined && scenario.expect === "no-fix") {
     outcome = "failed";

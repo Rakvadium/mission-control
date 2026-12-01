@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { readStation } from "../runner/catalog.ts";
 import { type Context, collectStatuses, readMissionLog } from "../runner/cli.ts";
+import { GATE_KINDS, type GateKind, isGateKind } from "../runner/gate.ts";
 import type { LogEntry } from "../runner/mission-log.ts";
 import { CLI, firstParagraph, ROSTER, SUBMIT } from "./graph.ts";
 import { ItemError } from "./items.ts";
@@ -41,6 +42,7 @@ type StepSpec = {
   readonly kind: PlanStep["kind"];
   readonly label?: string;
   readonly stage?: string;
+  readonly gate?: GateKind;
   readonly runs?: readonly string[];
   readonly rules?: readonly string[];
   readonly template?: string;
@@ -58,9 +60,9 @@ const STEPS: readonly StepSpec[] = [
   { id: "explore", lane: "crew", kind: "step", stage: "Explore + plan", rules: ["crew-writes-dock-only"], template: "pre-launch-packet" },
   { id: "approve", lane: "flight-director", kind: "hold", stage: "Pre-launch approval", runs: ["mc approve"], records: ["scope-locks"], logs: ["approved"] },
   { id: "test", lane: "crew", kind: "step", label: "Failing test", stage: "Reproduce", runs: ["submit.ts"], rules: ["crew-writes-dock-only", "no-secrets"] },
-  { id: "reproduce", lane: "runner", kind: "gate", stage: "Reproduce", runs: ["mc reproduce"], records: ["gates"], logs: ["reproduce"] },
+  { id: "reproduce", lane: "runner", kind: "gate", stage: "Reproduce", gate: "reproduce", runs: ["mc reproduce"], records: ["gates"], logs: ["reproduce"] },
   { id: "fix", lane: "crew", kind: "step", stage: "Fix", runs: ["submit.ts"], rules: ["crew-writes-dock-only", "no-secrets"] },
-  { id: "verify", lane: "runner", kind: "gate", stage: "Verify", runs: ["mc fix"], rules: ["no-secrets"], records: ["gates", "evidence"], logs: ["fix"] },
+  { id: "verify", lane: "runner", kind: "gate", stage: "Verify", gate: "fix", runs: ["mc fix"], rules: ["no-secrets"], records: ["gates", "evidence"], logs: ["fix"] },
   { id: "push", lane: "capcom", kind: "step", label: "Push + PR", runs: ["mc push"], rules: ["no-push-to-main"], records: ["state.json"], logs: ["pushed"] },
   { id: "read", lane: "reviewer", kind: "step", stage: "Independent Review" },
   { id: "review", lane: "runner", kind: "gate", stage: "Independent Review", runs: ["mc review"], rules: ["verified-before-land"], records: ["reviews"], logs: ["reviewed"] },
@@ -107,14 +109,18 @@ export function flightPlan(root: string): FlightPlan {
   const stages: ProfileStage[] = tableUnder(profileRaw, "## Stages").map(([number = "", name = "", owner = "", gate = "", onFailure = ""]) => ({ number: Number(number), name, owner, gate, onFailure }));
   const budgets = tableUnder(profileRaw, "## Budgets").map(([limit = "", value = ""]) => ({ limit, value }));
   let retryBudget: number | null = null;
+  let gates: unknown = null;
   try {
     const block = /```json\r?\n([\s\S]*?)\r?\n```/.exec(profileRaw)?.[1];
-    const value = block === undefined ? undefined : (JSON.parse(block) as { retryBudget?: unknown }).retryBudget;
-    retryBudget = typeof value === "number" && Number.isInteger(value) && value > 0 ? value : null;
+    const settings = block === undefined ? {} : (JSON.parse(block) as { retryBudget?: unknown; gates?: unknown });
+    retryBudget = typeof settings.retryBudget === "number" && Number.isInteger(settings.retryBudget) && settings.retryBudget > 0 ? settings.retryBudget : null;
+    gates = settings.gates ?? null;
   } catch {
     retryBudget = null;
   }
   if (retryBudget === null) problems.push(`${profilePath} has no retryBudget for the runner`);
+  const drawn = STEPS.flatMap((spec) => (spec.gate === undefined ? [] : [spec.gate]));
+  if (JSON.stringify(gates) !== JSON.stringify(drawn)) problems.push(`${profilePath} selects the gates ${JSON.stringify(gates)}, but the Flight Plan draws ${drawn.join(", ")}`);
 
   let roster: Record<string, Record<string, string>> = {};
   try {
@@ -311,7 +317,7 @@ export function flightLog(context: Context, missionId: string): FlightLog | unde
       at: a.at as string,
       lane: "runner",
       tone: VERDICT_TONE[String(a.verdict)] ?? "refused",
-      title: `${a.gate === "fix" ? "Fix" : "Reproduce"} ${String(a.verdict)}`,
+      title: `${gateTitle(a.gate)} ${String(a.verdict)}`,
       detail: [
         ...texts(a.reasons),
         ...(steps.length > 0 ? [`${expected} of ${steps.length} steps as expected`] : []),
@@ -340,7 +346,7 @@ export function flightLog(context: Context, missionId: string): FlightLog | unde
   }
   const covered = new Set<string>([
     ...(locks.length > 0 ? ["approved"] : []),
-    ...["reproduce", "fix"].filter((gate) => attempts.some((a) => a.value.gate === gate)),
+    ...Object.keys(GATE_KINDS).filter((gate) => attempts.some((a) => a.value.gate === gate)),
     ...(reviews.length > 0 ? ["reviewed"] : []),
   ]);
   for (const entry of entries) {
@@ -357,25 +363,29 @@ export function flightLog(context: Context, missionId: string): FlightLog | unde
     stage: status.stage,
     outcome: status.detail,
     pullRequest: status.pullRequest ?? null,
-    fixRuns: attempts.filter((a) => a.value.gate === "fix").length,
+    fixRuns: attempts.filter((a) => a.value.gate === status.gates.at(-1)?.kind).length,
     reviewRounds: reviews.length,
     events: raw.map((e) => ({ ...e, minutes: (Date.parse(e.at) - start) / 60000 })),
     problems,
   };
 }
 
+function gateTitle(gate: unknown): string {
+  return isGateKind(gate) ? GATE_KINDS[gate].title : String(gate);
+}
+
 function logEvent(entry: LogEntry, kit: { readonly harness: string; readonly flightRules: readonly string[]; readonly principles: readonly string[]; readonly profile: string } | undefined): Omit<FlightEvent, "minutes" | "source"> {
   const d = (entry.data ?? {}) as Record<string, unknown>;
   const reasons = Array.isArray(d.reasons) ? d.reasons.map(String) : typeof d.reason === "string" ? [d.reason] : [];
   const base = { at: entry.at };
+  if (isGateKind(entry.kind)) {
+    return { ...base, lane: "runner", tone: VERDICT_TONE[String(d.verdict)] ?? "refused", title: `${gateTitle(entry.kind)} ${String(d.verdict ?? "")}`, detail: [...reasons, `head ${short(d.head)}`] };
+  }
   switch (entry.kind) {
     case "docked":
       return { ...base, lane: "capcom", tone: "done", title: "Docked", detail: [`on ${String(d.branch ?? "")} from ${short(d.baseSha)}`, `packed for ${String(d.crewHarness ?? "")}`, ...(kit ? [`Kit: ${texts(kit.flightRules).length} Flight Rules, ${texts(kit.principles).length} Principles, ${String(kit.profile)}`] : [])] };
     case "approved":
       return { ...base, lane: "flight-director", tone: "done", title: `Pre-launch approved · Scope Lock ${String(d.id ?? "")}`, detail: [`allowed ${texts(d.allowedFiles).join(", ")}`] };
-    case "reproduce":
-    case "fix":
-      return { ...base, lane: "runner", tone: VERDICT_TONE[String(d.verdict)] ?? "refused", title: `${entry.kind === "fix" ? "Fix" : "Reproduce"} ${String(d.verdict ?? "")}`, detail: [...reasons, `head ${short(d.head)}`] };
     case "reviewed":
       return { ...base, lane: "reviewer", tone: d.verdict === "approve" ? "done" : "refused", title: `Review ${String(d.verdict ?? "")}`, detail: [`${String(d.blocking ?? 0)} blocking`, `sha ${short(d.sha)}`] };
     case "pushed":

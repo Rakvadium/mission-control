@@ -32,7 +32,7 @@ function simSetUp(sim = true, key: Record<string, unknown> | null = {}) {
     return attempt(head);
   };
   const grade = (docked: { station: Station; baseSha: string } | null = { station, baseSha: tagged }) =>
-    gradeMission(docked ?? undefined, readScenario(simKeys, "v"), "sim-1", recordsDir, join(root, "scratch"), join(root, "flight-records", "sims"));
+    gradeMission(docked === null ? undefined : { ...docked, finalGate: "fix" }, readScenario(simKeys, "v"), "sim-1", recordsDir, join(root, "scratch"), join(root, "flight-records", "sims"));
   return { root, stationPath, origin, station, tagged, simKeys, lock, attempt, accept, grade };
 }
 

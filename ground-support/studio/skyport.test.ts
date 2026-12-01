@@ -102,7 +102,6 @@ function flight(): { context: Context; dock: string; records: string } {
   appendEntry(paths, "m-1", "fix", { verdict: "refused", head: "a".repeat(40), reasons: ["lint failed"] });
   const context = {
     flightRecordsRoot: join(root, "flight-records"),
-    profile: { name: "bug-fix", retryBudget: 3 },
   } as Context;
   return { context, dock, records };
 }

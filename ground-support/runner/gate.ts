@@ -48,6 +48,52 @@ export type ReproduceAttempt = Extract<GateAttempt, { readonly gate: "reproduce"
 
 export type FixAttempt = Extract<GateAttempt, { readonly gate: "fix" }>;
 
+export type GateKind = GateAttempt["gate"];
+
+export type VerifiedRecord = Extract<NonNullable<GateAttempt["record"]>, { readonly sha: string; readonly evidencePath: string }>;
+
+type GateKindSpec = {
+  readonly title: string;
+  readonly waiting: string;
+  readonly needs: readonly GateKind[];
+  readonly takesTest: boolean;
+  readonly verifiesHead: boolean;
+};
+
+export const GATE_KINDS: Readonly<Record<GateKind, GateKindSpec>> = {
+  reproduce: { title: "Reproduce", waiting: "the Crew is writing the failing test", needs: [], takesTest: true, verifiesHead: false },
+  fix: { title: "Fix", waiting: "the Crew is writing the fix", needs: ["reproduce"], takesTest: false, verifiesHead: true },
+};
+
+export function isGateKind(value: unknown): value is GateKind {
+  return typeof value === "string" && Object.hasOwn(GATE_KINDS, value);
+}
+
+export function gateSequenceProblem(gates: readonly GateKind[]): string | undefined {
+  if (gates.length === 0) {
+    return "names no gate";
+  }
+  for (const [index, gate] of gates.entries()) {
+    if (gates.indexOf(gate) !== index) {
+      return `runs the ${gate} gate twice`;
+    }
+    const missing = GATE_KINDS[gate].needs.find((need) => !gates.slice(0, index).includes(need));
+    if (missing !== undefined) {
+      return `runs the ${gate} gate without the ${missing} gate before it`;
+    }
+  }
+  const last = finalGate(gates);
+  return GATE_KINDS[last].verifiesHead ? undefined : `ends with the ${last} gate, which doesn't verify HEAD`;
+}
+
+export function finalGate(gates: readonly GateKind[]): GateKind {
+  const last = gates.at(-1);
+  if (last === undefined) {
+    throw new Error("a Profile runs at least one gate");
+  }
+  return last;
+}
+
 type Unrecorded<T> = T extends unknown ? Omit<T, "at"> : never;
 
 export function recordAttempt<A extends Unrecorded<GateAttempt>>(recordsDir: string, attempt: A): A & { readonly at: string } {
@@ -80,13 +126,22 @@ export function acceptedReproduce(recordsDir: string, scopeLockId: number): Repr
   return undefined;
 }
 
-export function acceptedFix(recordsDir: string, scopeLockId: number, sha: string): FixRecord | undefined {
+export function hasAccepted(recordsDir: string, gate: GateKind, scopeLockId: number): boolean {
+  return gateAttempts(recordsDir).some((attempt) => attempt.gate === gate && attempt.scopeLockId === scopeLockId && attempt.verdict === "accepted");
+}
+
+export function verifiedAt(recordsDir: string, gate: GateKind, scopeLockId: number, sha: string): VerifiedRecord | undefined {
   for (const attempt of gateAttempts(recordsDir)) {
-    if (attempt.gate === "fix" && attempt.scopeLockId === scopeLockId && attempt.verdict === "accepted" && attempt.record?.sha === sha) {
-      return attempt.record;
+    const record = attempt.record;
+    if (attempt.gate === gate && attempt.scopeLockId === scopeLockId && attempt.verdict === "accepted" && record !== undefined && "evidencePath" in record && record.sha === sha) {
+      return record;
     }
   }
   return undefined;
+}
+
+export function nextGate(recordsDir: string, scopeLockId: number, gates: readonly GateKind[]): GateKind {
+  return gates.slice(0, -1).find((gate) => !hasAccepted(recordsDir, gate, scopeLockId)) ?? finalGate(gates);
 }
 
 export function verdictOf(probe: Pick<Probe, "refusals" | "holds" | "infrastructure">): Verdict {
@@ -282,14 +337,19 @@ export async function settleSuspects(
   }
 }
 
+export function failedAttempts(attempts: readonly GateAttempt[]): GateAttempt[] {
+  return attempts.filter((attempt) => attempt.verdict !== "accepted" && attempt.verdict !== "safe-mode");
+}
+
 export function safeModeReason(recordsDir: string, retryBudget: number): string | undefined {
   const attempts = gateAttempts(recordsDir).filter((attempt) => attempt.verdict !== "safe-mode");
   const charged = attempts.filter((attempt) => attempt.charged);
   if (charged.length >= retryBudget) {
     return `the mission has used its retry budget: ${charged.length} real failures of ${retryBudget}`;
   }
-  if (attempts.length >= retryBudget * 3) {
-    return `the mission has made ${attempts.length} gate attempts, the ceiling of ${retryBudget * 3}`;
+  const failed = failedAttempts(attempts).length;
+  if (failed >= retryBudget * 3) {
+    return `the mission has failed ${failed} gate attempts, the ceiling of ${retryBudget * 3}`;
   }
   const [previous, last] = attempts.slice(-2);
   if (previous?.charged === true && last?.charged === true && sameReasons(previous, last)) {

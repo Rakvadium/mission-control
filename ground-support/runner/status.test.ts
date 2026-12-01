@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { recordAttempt } from "./gate.ts";
 import { writeLandRecord } from "./land.ts";
 import { recordReview } from "./review.ts";
+import { UNPINNED_PROFILE } from "./catalog.ts";
 import { approveScope } from "./scope-lock.ts";
 import { missionStatus, type StatusInput } from "./status.ts";
 
@@ -14,7 +15,7 @@ const BASE = "b".repeat(40);
 
 function records() {
   const dir = mkdtempSync(join(tmpdir(), "status-"));
-  const input = (over: Partial<StatusInput> = {}): StatusInput => ({ missionId: "m-1", station: "site", recordsDir: dir, head: HEAD, docked: true, pullRequest: undefined, retryBudget: 3, reviewLimit: 2, ...over });
+  const input = (over: Partial<StatusInput> = {}): StatusInput => ({ missionId: "m-1", station: "site", recordsDir: dir, head: HEAD, docked: true, pullRequest: undefined, profile: UNPINNED_PROFILE, reviewLimit: 2, ...over });
   const lock = () => approveScope(dir, { briefDigest: "sha256:b", baseSha: BASE, allowedFiles: ["**"] });
   const attempt = (gate: "reproduce" | "fix", verdict: "accepted" | "refused" | "hold" | "infrastructure" | "safe-mode", reasons: string[] = [], head = HEAD) =>
     recordAttempt(dir, gate === "reproduce"
@@ -70,7 +71,7 @@ test("a refusal marks its pip, and a hold or Safe Mode stops the mission for you
   r.attempt("fix", "safe-mode", ["the mission has used its retry budget"]);
   const safe = missionStatus(r.input());
   assert.deepEqual([safe.stage, safe.needsYou], ["safe-mode", true]);
-  assert.equal(safe.budget.attempts, 3);
+  assert.equal(safe.budget.attempts, 2);
 });
 
 test("review changes send the mission back to Fix, and the round limit makes it a hold", () => {

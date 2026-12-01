@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -52,9 +53,33 @@ test("an entry with no json block, or a missing or mistyped field, is rejected b
   }
 });
 
+const GATES = ["reproduce", "fix"];
+
 test("a Profile's retry budget must be a positive integer", () => {
-  assert.equal(readProfile(catalog(block({ retryBudget: 3 })), "s").retryBudget, 3);
+  assert.equal(readProfile(catalog(block({ retryBudget: 3, gates: GATES })), "s").retryBudget, 3);
   for (const retryBudget of [0, 2.5, "3", undefined]) {
-    assert.throws(() => readProfile(catalog(block({ retryBudget })), "s"), /"retryBudget"/, String(retryBudget));
+    assert.throws(() => readProfile(catalog(block({ retryBudget, gates: GATES })), "s"), /"retryBudget"/, String(retryBudget));
   }
+});
+
+test("a Profile selects known gate kinds in an order the runner can run, and carries its file's digest", () => {
+  const dir = catalog(block({ retryBudget: 3, gates: GATES }));
+  const profile = readProfile(dir, "s");
+  assert.deepEqual(profile.gates, GATES);
+  assert.equal(profile.digest, `sha256:${createHash("sha256").update(readFileSync(join(dir, "s.md"))).digest("hex")}`);
+  const refused: [unknown, RegExp][] = [
+    [undefined, /"gates" is missing/],
+    ["reproduce", /"gates" is missing/],
+    [[], /names no gate/],
+    [["reproduce", "deploy"], /names "deploy", and the runner knows only reproduce, fix/],
+    [["fix"], /runs the fix gate without the reproduce gate before it/],
+    [["fix", "reproduce"], /runs the fix gate without the reproduce gate before it/],
+    [["reproduce", "reproduce", "fix"], /runs the reproduce gate twice/],
+    [["reproduce"], /ends with the reproduce gate, which doesn't verify HEAD/],
+  ];
+  for (const [gates, message] of refused) {
+    assert.throws(() => readProfile(catalog(block({ retryBudget: 3, gates })), "s"), message, JSON.stringify(gates));
+  }
+  assert.throws(() => readProfile(dir, "missing"), /no Profile named missing/);
+  assert.throws(() => readProfile(dir, "../s"), /no Profile named \.\.\/s/);
 });

@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { readProfile } from "./catalog.ts";
 import type { Context } from "./cli.ts";
 import { ghForge } from "./forge.ts";
 import { parseHarness } from "./kit.ts";
@@ -27,7 +26,6 @@ export function homeContext(): Context {
     env: process.env,
     forge: (station) => ghForge(station.repository, station.path, env),
     roster: { crew: { provider: roster.crew.provider, harness: parseHarness(roster.crew.harness) }, reviewer: { provider: roster.reviewer.provider } },
-    profile: readProfile(join(home, "profiles"), "bug-fix"),
     print: (line) => console.log(line),
   };
 }

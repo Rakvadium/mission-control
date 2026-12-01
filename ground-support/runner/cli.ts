@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { type Profile, readStation, type Station } from "./catalog.ts";
+import { type Profile, type ProfileSettings, readProfile, readStation, type Station, UNPINNED_PROFILE } from "./catalog.ts";
 import { createDock, type Dock, MISSION_ID, removeDock } from "./dock.ts";
 import { checkEnvironment } from "./environment.ts";
 import type { Forge } from "./forge.ts";
@@ -12,7 +12,7 @@ import { crewKickoff, type Harness, type KitManifest, kitDigest, kitManifest, ty
 import { appendEntry, type LogEntry, type LogPaths, readLog } from "./mission-log.ts";
 import { type Exit, recover } from "./recovery.ts";
 import { fix } from "./fix.ts";
-import { acceptedFix, acceptedReproduce, type GateAttempt, type TestTarget } from "./gate.ts";
+import { finalGate, GATE_KINDS, type GateAttempt, type GateKind, nextGate, type TestTarget, verifiedAt } from "./gate.ts";
 import { reproduce } from "./reproduce.ts";
 import { gradeMission, readScenario, resetScenario } from "./sim.ts";
 import { parseVerdict, recordReview, storedReviews } from "./review.ts";
@@ -31,16 +31,23 @@ export type Context = {
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly forge: (station: Station) => Forge;
   readonly roster: { readonly crew: { readonly provider: string; readonly harness: Harness }; readonly reviewer: { readonly provider: string } };
-  readonly profile: Profile;
   readonly print: (line: string) => void;
 };
 
 type MissionState = {
   readonly missionId: string;
   readonly station: string;
+  readonly profile?: Profile;
   readonly dock: Dock;
   readonly kitDigest: string;
   readonly pullRequest?: number;
+};
+
+type TestArgs = { readonly check?: string; readonly file?: string; readonly name?: string };
+
+const SUBMIT_GATE: Readonly<Record<GateKind, (context: Context, missionId: string, test: TestArgs) => Promise<number>>> = {
+  reproduce: (context, missionId, test) => runReproduce(context, missionId, { check: need(test.check, "--check"), file: need(test.file, "--file"), name: need(test.name, "--name") }),
+  fix: (context, missionId) => runFix(context, missionId),
 };
 
 const ARITY: Readonly<Record<string, number>> = { status: 2, dock: 3, approve: 2, submit: 2, reproduce: 2, fix: 2, push: 2, review: 2, land: 2, recover: 3, "sim-reset": 3, "sim-grade": 3 };
@@ -50,7 +57,7 @@ const REVIEW_ROUNDS = 2;
 const EXIT_FOR = { accepted: 0, refused: 1, infrastructure: 3, hold: 4, "safe-mode": 5 } as const;
 
 const USAGE = `usage:
-  mc dock <station> <mission-id> --brief <file>
+  mc dock <station> <mission-id> --brief <file> [--profile <name>]
   mc approve <mission-id> --allow <path-or-dir/**> [--allow <path-or-dir/**>]...
   mc submit <mission-id> [--check <check> --file <test file> --name <exact test name>]
   mc reproduce <mission-id> --check <check> --file <test file> --name <exact test name>
@@ -70,6 +77,7 @@ export async function main(argv: readonly string[], context: Context): Promise<n
       allowPositionals: true,
       options: {
         brief: { type: "string" },
+        profile: { type: "string", default: "bug-fix" },
         allow: { type: "string", multiple: true },
         verdict: { type: "string" },
         thread: { type: "string" },
@@ -91,7 +99,7 @@ export async function main(argv: readonly string[], context: Context): Promise<n
         if (values.allow !== undefined) {
           throw new Error("dock doesn't take --allow: the allowed files are set by mc approve after the Flight Director approves the pre-launch packet");
         }
-        return dock(context, need(first, "station"), need(second, "mission-id"), need(values.brief, "--brief"));
+        return dock(context, need(first, "station"), need(second, "mission-id"), need(values.brief, "--brief"), values.profile);
       case "approve":
         return approve(context, need(first, "mission-id"), values.allow ?? []);
       case "submit":
@@ -123,7 +131,7 @@ export async function main(argv: readonly string[], context: Context): Promise<n
         }
         const state = existsSync(join(recordsDir(context, missionId), "state.json")) ? readState(context, missionId) : undefined;
         const grade = await gradeMission(
-          state === undefined ? undefined : { station: readStation(context.catalogDir, state.station), baseSha: state.dock.baseSha },
+          state === undefined ? undefined : { station: readStation(context.catalogDir, state.station), baseSha: state.dock.baseSha, finalGate: finalGate(profileOf(state).gates) },
           readScenario(context.simKeys, need(second, "scenario")),
           missionId,
           recordsDir(context, missionId),
@@ -147,8 +155,9 @@ export async function main(argv: readonly string[], context: Context): Promise<n
   }
 }
 
-function dock(context: Context, stationName: string, missionId: string, briefFile: string): number {
+function dock(context: Context, stationName: string, missionId: string, briefFile: string, profileName: string): number {
   const station = readStation(context.catalogDir, stationName);
+  const profile = readProfile(join(context.missionControl, "profiles"), profileName);
   const brief = readFileSync(briefFile, "utf8");
   requireMeasuredDenies(context.roster.crew.harness);
   const created = createDock({
@@ -173,19 +182,22 @@ function dock(context: Context, stationName: string, missionId: string, briefFil
     git(created.stationPath, ["branch", "-D", created.branch]);
     throw error;
   }
-  const state: MissionState = { missionId, station: station.name, dock: created, kitDigest: kit.digest };
+  const state: MissionState = { missionId, station: station.name, profile, dock: created, kitDigest: kit.digest };
   writeState(context, state);
-  const manifest = kitManifest(context.missionControl, created.path, context.roster.crew.harness, context.profile.name, kit);
+  const manifest = kitManifest(context.missionControl, created.path, context.roster.crew.harness, profile.name, kit);
   writeFileSync(join(recordsDir(context, missionId), "kit.json"), `${JSON.stringify(manifest, null, 2)}\n`);
   appendEntry(logPaths(context, state), missionId, "docked", {
     baseSha: created.baseSha,
     branch: created.branch,
     crewHarness: context.roster.crew.harness,
     kitDigest: kit.digest,
+    profile: profile.name,
+    profileDigest: profile.digest,
   });
   context.print(`docked ${missionId} at ${created.path} on ${created.branch} from ${created.baseSha}, packed for ${context.roster.crew.harness}`);
+  context.print(`flying the ${profile.name} Profile (${profile.digest}): gates ${profile.gates.join(", ")}, retry budget ${profile.retryBudget}`);
   context.print("the Crew's kickoff, to send verbatim as its first message:");
-  for (const line of crewKickoff(context.missionControl, created.path, missionId, context.profile.name)) {
+  for (const line of crewKickoff(context.missionControl, created.path, missionId, profile.name)) {
     context.print(line);
   }
   return 0;
@@ -207,20 +219,22 @@ function approve(context: Context, missionId: string, allowedFiles: readonly str
   return 0;
 }
 
-async function submit(context: Context, missionId: string, test: { readonly check?: string; readonly file?: string; readonly name?: string }): Promise<number> {
+async function submit(context: Context, missionId: string, test: TestArgs): Promise<number> {
   const records = recordsDir(context, missionId);
   const lock = requireScopeLock(records, missionId);
-  if (acceptedReproduce(records, lock.id) === undefined) {
-    return runReproduce(context, missionId, { check: need(test.check, "--check"), file: need(test.file, "--file"), name: need(test.name, "--name") });
+  const { gates } = profileOf(readState(context, missionId));
+  const gate = nextGate(records, lock.id, gates);
+  if (!GATE_KINDS[gate].takesTest && (test.check !== undefined || test.file !== undefined || test.name !== undefined)) {
+    const before = gates[gates.indexOf(gate) - 1];
+    const accepted = before === undefined ? "" : `Scope Lock ${lock.id} already has an accepted ${GATE_KINDS[before].title}, so `;
+    throw new Error(`${accepted}submit runs the ${GATE_KINDS[gate].title} gate and takes no test`);
   }
-  if (test.check !== undefined || test.file !== undefined || test.name !== undefined) {
-    throw new Error(`Scope Lock ${lock.id} already has an accepted Reproduce, so submit runs the Fix gate and takes no test`);
-  }
-  return runFix(context, missionId);
+  return SUBMIT_GATE[gate](context, missionId, test);
 }
 
 async function runReproduce(context: Context, missionId: string, target: TestTarget): Promise<number> {
   const state = readGatedState(context, missionId);
+  const profile = requireGate(state, "reproduce");
   const station = readStation(context.catalogDir, state.station);
   const lock = requireScopeLock(recordsDir(context, missionId), missionId);
   const attempt = await reproduce({
@@ -232,7 +246,7 @@ async function runReproduce(context: Context, missionId: string, target: TestTar
     target,
     env: checkEnvironment(context.env, station.env),
     scratchRoot: context.scratchRoot,
-    retryBudget: context.profile.retryBudget,
+    retryBudget: profile.retryBudget,
   });
   appendEntry(logPaths(context, state), missionId, "reproduce", { verdict: attempt.verdict, head: attempt.head, reasons: attempt.reasons });
   printAttempt(context, "Reproduce", attempt, lock.id);
@@ -241,6 +255,7 @@ async function runReproduce(context: Context, missionId: string, target: TestTar
 
 async function runFix(context: Context, missionId: string): Promise<number> {
   const state = readGatedState(context, missionId);
+  const profile = requireGate(state, "fix");
   const station = readStation(context.catalogDir, state.station);
   const lock = requireScopeLock(recordsDir(context, missionId), missionId);
   const attempt = await fix({
@@ -252,7 +267,7 @@ async function runFix(context: Context, missionId: string): Promise<number> {
     dockPath: state.dock.path,
     env: checkEnvironment(context.env, station.env),
     scratchRoot: context.scratchRoot,
-    retryBudget: context.profile.retryBudget,
+    retryBudget: profile.retryBudget,
   });
   appendEntry(logPaths(context, state), missionId, "fix", { verdict: attempt.verdict, head: attempt.head, reasons: attempt.reasons });
   printAttempt(context, "Fix", attempt, lock.id);
@@ -274,8 +289,9 @@ async function push(context: Context, missionId: string): Promise<number> {
   const station = readStation(context.catalogDir, state.station);
   const lock = requireScopeLock(recordsDir(context, missionId), missionId);
   const head = git(state.dock.path, ["rev-parse", "HEAD"]);
-  if (acceptedFix(recordsDir(context, missionId), lock.id, head) === undefined) {
-    throw new Error(`HEAD ${head} has no accepted Fix under Scope Lock ${lock.id}; run mc fix`);
+  const gate = finalGate(profileOf(state).gates);
+  if (verifiedAt(recordsDir(context, missionId), gate, lock.id, head) === undefined) {
+    throw new Error(`HEAD ${head} has no accepted ${GATE_KINDS[gate].title} under Scope Lock ${lock.id}; run mc ${gate}`);
   }
   const goal = /^Goal:[ \t]*(\S.*)$/m.exec(readFileSync(join(state.dock.path, ".mission", "brief.md"), "utf8"))?.[1]?.trim();
   if (goal === undefined) {
@@ -311,8 +327,9 @@ function runReview(context: Context, missionId: string, verdictFile: string, thr
     throw new Error(`the verdict file is inside the Dock, where the Crew can write; save the Reviewer's verdict outside it`);
   }
   const head = git(state.dock.path, ["rev-parse", "HEAD"]);
-  if (acceptedFix(records, lock.id, head) === undefined) {
-    throw new Error(`HEAD ${head} has no accepted Fix under Scope Lock ${lock.id}; the Reviewer reviews only what passed mc fix`);
+  const gate = finalGate(profileOf(state).gates);
+  if (verifiedAt(records, gate, lock.id, head) === undefined) {
+    throw new Error(`HEAD ${head} has no accepted ${GATE_KINDS[gate].title} under Scope Lock ${lock.id}; the Reviewer reviews only what passed mc ${gate}`);
   }
   const verdict = parseVerdict(readFileSync(source, "utf8"));
   if (verdict.sha !== head) {
@@ -355,12 +372,13 @@ async function runLand(context: Context, missionId: string, go: boolean): Promis
   if (landed !== undefined) {
     throw new Error(`mission ${missionId} already landed as ${landed.mergedSha}`);
   }
+  const gate = finalGate(profileOf(state).gates);
   const forge = context.forge(station);
   const pullRequest = await forge.readPullRequest(state.pullRequest);
   if (pullRequest.state === "merged") {
-    const fixed = acceptedFix(records, lock.id, pullRequest.headSha);
+    const fixed = verifiedAt(records, gate, lock.id, pullRequest.headSha);
     if (fixed === undefined) {
-      const reason = `PR #${state.pullRequest} was merged outside the runner at ${pullRequest.headSha}, which has no accepted Fix under Scope Lock ${lock.id}`;
+      const reason = `PR #${state.pullRequest} was merged outside the runner at ${pullRequest.headSha}, which has no accepted ${GATE_KINDS[gate].title} under Scope Lock ${lock.id}`;
       appendEntry(logPaths(context, state), missionId, "land-hold", { reason });
       context.print(`hold: ${reason}; the Flight Director decides what follows`);
       return EXIT_FOR.hold;
@@ -384,7 +402,7 @@ async function runLand(context: Context, missionId: string, go: boolean): Promis
     missionId,
     scopeLockId: lock.id,
     briefDigest: lock.briefDigest,
-    fix: acceptedFix(records, lock.id, headSha),
+    fix: verifiedAt(records, gate, lock.id, headSha),
     reviews: storedReviews(records),
     allowedFiles: lock.allowedFiles,
     flightDirectorGo: go,
@@ -462,10 +480,10 @@ export function collectStatuses(context: Context, missionId?: string): MissionSt
       } catch {
         head = undefined;
       }
-      return missionStatus({ missionId: id, station: state.station, recordsDir: recordsDir(context, id), head, docked, pullRequest: state.pullRequest, retryBudget: context.profile.retryBudget, reviewLimit: REVIEW_ROUNDS });
+      return missionStatus({ missionId: id, station: state.station, recordsDir: recordsDir(context, id), head, docked, pullRequest: state.pullRequest, profile: profileOf(state), reviewLimit: REVIEW_ROUNDS });
     } catch (error) {
       if (missionId !== undefined) throw error;
-      return unreadableStatus(id, (error as Error).message, context.profile.retryBudget, REVIEW_ROUNDS);
+      return unreadableStatus(id, (error as Error).message, UNPINNED_PROFILE, REVIEW_ROUNDS);
     }
   });
   const order = (s: MissionStatus) => (s.needsYou ? 0 : s.stage === "landed" || s.stage === "recovered" ? 2 : 1);
@@ -486,7 +504,7 @@ function status(context: Context, missionId: string | undefined, json: boolean):
   }
   const mark = { passed: "●", current: "◐", refused: "✕", hold: "!", pending: "○" } as const;
   for (const s of all) {
-    const pips = [s.pips.reproduce, s.pips.fix, s.pips.review, s.pips.go].map((p) => mark[p]).join("");
+    const pips = Object.values(s.pips).map((p) => mark[p]).join("");
     context.print(`${s.needsYou ? "»" : " "} ${s.stage.padEnd(17)} ${pips}  ${s.missionId}  (${s.station})  ${s.detail}`);
   }
   if (all.length === 0) {
@@ -497,6 +515,18 @@ function status(context: Context, missionId: string | undefined, json: boolean):
 
 function readState(context: Context, missionId: string): MissionState {
   return JSON.parse(readFileSync(join(recordsDir(context, missionId), "state.json"), "utf8")) as MissionState;
+}
+
+function profileOf(state: MissionState): ProfileSettings {
+  return state.profile ?? UNPINNED_PROFILE;
+}
+
+function requireGate(state: MissionState, gate: GateKind): ProfileSettings {
+  const profile = profileOf(state);
+  if (!profile.gates.includes(gate)) {
+    throw new Error(`mission ${state.missionId} flies the ${profile.name} Profile, which runs no ${GATE_KINDS[gate].title} gate`);
+  }
+  return profile;
 }
 
 function readGatedState(context: Context, missionId: string): MissionState {
