@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { createDock, removeDock } from "./dock.ts";
 import { kitDigest, kitManifest, packKit, parseHarness, requireMeasuredDenies, requireTrustedDock } from "./kit.ts";
@@ -362,4 +362,16 @@ test("the Kit manifest lists the Flight Rules, principles, Profile, Procedure, S
   assert.deepEqual([manifest.profile, manifest.procedure], ["profiles/bug-fix.md", "modules/procedures/bug-fix.md"]);
   assert.equal(manifest.digest, kit.digest);
   assert.ok(manifest.denies.includes("Edit(/.claude/**)"));
+});
+
+test("the Crew's Principles Index has exactly one entry for each principle in Mission Control, each linking a leaf that exists", () => {
+  const roles = resolve(import.meta.dirname, "..", "..", "modules", "roles");
+  const principles = resolve(roles, "..", "principles");
+  const links = [...text(join(roles, "crew.md")).matchAll(/^- \[\*\*[^*]+\.\*\*\]\(([^)]+)\) \S/gm)].map((match) => match[1] ?? "");
+  const folders = readdirSync(principles, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
+
+  assert.deepEqual(links.map((link) => link.replace(/^\.\.\/principles\/([^/]+)\/SKILL\.md$/, "$1")).sort(), folders);
+  for (const link of links) {
+    assert.ok(existsSync(resolve(roles, link)), link);
+  }
 });

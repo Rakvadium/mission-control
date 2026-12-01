@@ -114,6 +114,19 @@ export function kitManifest(missionControl: string, dockPath: string, harness: H
   };
 }
 
+export function crewKickoff(missionControl: string, dockPath: string, missionId: string, profile: string): string[] {
+  return [
+    `Read ${join(missionControl, "modules", "roles", "crew.md")} before anything else.`,
+    `Mission: ${missionId}`,
+    `Brief: ${join(dockPath, ".mission", "brief.md")}`,
+    `Profile: ${join(missionControl, "profiles", `${profile}.md`)}`,
+    `Procedure: ${join(missionControl, "modules", "procedures", `${profile}.md`)}`,
+    `Flight Rules: ${join(missionControl, "flight-rules")}`,
+    `Pre-launch packet template: ${join(missionControl, "templates", "pre-launch-packet.md")}`,
+    `Mission Control: ${missionControl}`,
+  ];
+}
+
 export function kitDigest(dockPath: string, harness: Harness): string | undefined {
   const files = SETTINGS[harness] ?? [];
   if (files.length === 0 || !files.every((file) => existsSync(join(dockPath, file)))) {

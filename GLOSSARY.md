@@ -43,10 +43,10 @@ The core principle: **scripts enforce, agents propose.** Agents draft, build and
 
 **Crew** [NASA] · MVP
 - Real: flies the vehicle and carries out procedures.
-- Factory: the worker agent that builds in the Dock. A fresh process for each Stage. It explores read-only, writes the pre-launch packet, executes Stages and reports in a structured format. It never makes Go/No-Go calls or calls Aborts. During a Hold the process exits rather than waiting. Assigned in the Crew Roster: Opus 5.5 in Claude Code.
+- Factory: the worker agent that builds in the Dock. A fresh process for each Stage. It explores read-only, writes the pre-launch packet, executes Stages and reports in a structured format. It never makes Go/No-Go calls or calls Aborts. During a Hold the process exits rather than waiting. Its Role File is `modules/roles/crew.md`, which its Kickoff tells it to read first. Assigned in the Crew Roster: Opus 5.5 in Claude Code.
 
 **Reviewer** [FACTORY] · MVP
-- Factory: the read-only agent that performs Independent Review. Must come from a different provider than the Crew: `mc review` refuses when the Crew Roster gives both the same provider. That is a check of the roster, not of who actually called. Assigned in the Crew Roster: GPT-6.2 Astra in Codex.
+- Factory: the read-only agent that performs Independent Review. Must come from a different provider than the Crew: `mc review` refuses when the Crew Roster gives both the same provider. That is a check of the roster, not of who actually called. Its Role File is `modules/roles/reviewer.md`, and its Kickoff is the review request CAPCOM fills in from `templates/review-request.md`. Assigned in the Crew Roster: GPT-6.2 Astra in Codex.
 
 **Runner** [FACTORY] · MVP
 - Factory: the deterministic program at the heart of Ground Support. It owns `state.json`, creates and removes Docks, runs checks, records evidence, classifies failures, enforces budgets, gates Land and archives records. Agents propose transitions, and only the runner writes them. TypeScript on the current Node LTS, with no dependencies and tests in `node:test`. Written from scratch, with forgeline as a design reference and a source of refusal scenarios only.
@@ -89,7 +89,7 @@ The core principle: **scripts enforce, agents propose.** Agents draft, build and
 - Factory: the cartoon home screen of the Studio. Mission Control is a globe in the middle, each Station a planet around it, and each mission not yet recovered a rocket on a short lane whose position and look come from its Mission Status. Clicking Mission Control, a Station or a rocket opens its panel: what is available at home, the Station's Catalog entry, or the mission's budgets, Kit Manifest and Mission Log. The Mission Control and Station panels edit what they show through the Studio's editor: Flight Rules, Principles, Profiles, Procedures, templates and Catalog entries, and show the Proposal Backlog. A Station that isn't commissioned looks under construction, and the overview attaches a new Station, picked from the signed-in GitHub user's repositories or named by hand, and runs its Commissioning checks. The overview and the Mission Control panel also hand a request for a commissioned Station to a new CAPCOM thread, a panel of a Station that isn't commissioned hands its failing checks to CAPCOM as a Commissioning request, and an accepted Station Module Proposal on a commissioned Station's panel goes to CAPCOM as Station Upkeep, and the overview lists those CAPCOM threads with each one's latest message and a box for messaging CAPCOM. A Sim mission in flight circles its Sim Station on a dashed training orbit instead of a lane. The scene pans and zooms, and with more than twelve Stations it groups them into star systems around Mission Control, by each Catalog entry's `system` key, with the rest in the Local system. A Station's panel chooses its planet design, saved as the entry's `skyport` key, and a rocket's panel chooses its colour, kept per mission ID in the Studio's own `skyport-prefs.json`. Missions stay read-only. It updates live as Flight Records change. See `ROADMAP.md`.
 
 **Studio** [FACTORY] · MVP
-- Factory: the local visualizer and editor for Mission Control, in `ground-support/studio/`. Its home screen is the Skyport. Its Flight Plan and Flight Log tabs show the Profile's design and a replay of each mission. Its Docs view maps the Roles, CAPCOM's steps, the runner's commands, Profiles, Procedures, Flight Rules, Principles, Stations and templates, with the references between them, and edits, adds, deletes, exports and imports the files they come from. It lists the signed-in user's GitHub repositories through `gh`, attaches a Station by writing a new Catalog entry, cloning the repository first when the given path doesn't exist yet and never over one that does, and runs Commissioning. It starts CAPCOM on a Flight Director's request, a Commissioning request or an accepted Station Module Proposal through T3's `t3` command-line tool, with the Crew Roster's CAPCOM provider and model, and messages only the CAPCOM threads it started, which it lists in its own `launches.json`. It keeps the Skyport's rocket colours and the Proposal Backlog's decisions in its own `skyport-prefs.json`. It writes only to `flight-rules/`, `modules/`, `profiles/`, `stations/`, `templates/`, `AGENTS.md` and those two files. It reads Flight Records for the Skyport and the Flight Log and never writes to a mission or Flight Records.
+- Factory: the local visualizer and editor for Mission Control, in `ground-support/studio/`. Its home screen is the Skyport. Its Flight Plan and Flight Log tabs show the Profile's design and a replay of each mission. Its Docs view maps the Roles, CAPCOM's steps, the runner's commands, Profiles, Procedures, Flight Rules, Principles, Stations and templates, with the references between them, and edits, adds, deletes, exports and imports the files they come from. A role opens its Role File in the editor. It lists the signed-in user's GitHub repositories through `gh`, attaches a Station by writing a new Catalog entry, cloning the repository first when the given path doesn't exist yet and never over one that does, and runs Commissioning. It starts CAPCOM on a Flight Director's request, a Commissioning request or an accepted Station Module Proposal through T3's `t3` command-line tool, with the Crew Roster's CAPCOM provider and model, and messages only the CAPCOM threads it started, which it lists in its own `launches.json`. It keeps the Skyport's rocket colours and the Proposal Backlog's decisions in its own `skyport-prefs.json`. It writes only to `flight-rules/`, `modules/`, `profiles/`, `stations/`, `templates/`, `AGENTS.md` and those two files. It reads Flight Records for the Skyport and the Flight Log and never writes to a mission or Flight Records.
 
 **Flight Rules** [NASA] · MVP
 - Real: documents that pre-decide what controllers do under nominal and off-nominal conditions.
@@ -112,7 +112,13 @@ The core principle: **scripts enforce, agents propose.** Agents draft, build and
 - Command: `/waive <rule> "<reason>"`
 
 **Principle** [FACTORY] · MVP
-- Factory: guidance on how to work well, kept separate from Flight Rules. Principles guide the agent, and the runner enforces Flight Rules. They live in `modules/principles/`. The base Flight Kit carries a principles block.
+- Factory: guidance on how to work well, kept separate from Flight Rules. Principles guide the agent, and the runner enforces Flight Rules. They live in `modules/principles/`, one leaf `SKILL.md` each, and the Crew reaches them through the Principles Index.
+
+**Role File** [FACTORY] · MVP
+- Factory: one agent role's single entry point, in `modules/roles/`: `crew.md` for the Crew and `reviewer.md` for the Reviewer. It says who the role is and its Non-negotiables, and how it reports. The agent reads it in full before any work, because the first line of its Kickoff says so.
+
+**Principles Index** [FACTORY] · MVP
+- Factory: the section of the Crew's Role File that lists every Principle in `modules/principles/` exactly once, grouped by theme as Core, Architecture, Verification and Delegation. Each entry links its leaf and names when it applies, then the rule. The Crew reads the whole index at the start and a leaf in full before applying it, and its report names each principle that changed a decision and the choice it changed, citing only leaves it read. A runner test keeps the index and the folders in step.
 
 **Station** [NASA] · MVP
 - Real: a crewed orbital facility that stays in orbit for years and is maintained and upgraded in place.
@@ -231,6 +237,9 @@ The core principle: **scripts enforce, agents propose.** Agents draft, build and
 - Real: docking joins a vehicle to the station under its own power. Berthing is when the station's arm moves it onto a port.
 - Factory: one git worktree plus one branch, created by the runner for exactly one mission. The runner takes the Station Lock, pins the base SHA, creates the worktree, runs Dock setup, excludes `.mission/` and adapter output from git, and packs the Flight Kit. A Dock is never reused.
 - Command: `/dock`, `/undock`
+
+**Kickoff** [FACTORY] · MVP
+- Factory: the first message an agent receives, whose first line is `Read <its Role File> before anything else.` After a successful Dock, `mc dock` prints the Crew's Kickoff: the mission ID and the absolute paths of the Brief in the Dock, the Profile, its Procedure, the Flight Rules, the pre-launch packet template and Mission Control. CAPCOM sends it verbatim and adds nothing. The Reviewer's Kickoff is the filled-in review request, and any agent the Crew starts gets a Kickoff whose first line points at the Crew's Role File, followed only by the goal and its task.
 
 **`.mission/`** [FACTORY] · MVP
 - Factory: the shared working documents inside the Dock, excluded from git: the Brief, the pre-launch packet, the Mission Log and the Mission Report. The Crew can write here, so nothing the runner must trust lives here; that goes in Flight Records. Where mission-level records live when a mission has several Docks is open.
@@ -401,7 +410,7 @@ The core principle: **scripts enforce, agents propose.** Agents draft, build and
 
 **Independent Review** [NASA] · MVP
 - Real: NASA runs an Independent Verification and Validation (IV&V) program, organized apart from the projects it reviews.
-- Factory: the Reviewer, from a different provider and working read-only, sees the Brief, the diff from base to head, and the evidence, never the Crew's reasoning. It returns `{sha, verdict, blocking[], nonBlocking[]}`, where the verdict is `approve` or `request-changes`. `mc review` stores it in Flight Records, bound to HEAD, the mission, the Brief digest, the Scope Lock and the Reviewer's thread, and Land reads only stored verdicts. Blocking covers only:
+- Factory: the Reviewer, from a different provider and working read-only, sees only what its review request carries: the Brief, the allowed files, the diff from base to head, and the evidence, never the Crew's reasoning. It returns `{sha, verdict, blocking[], nonBlocking[]}`, where the verdict is `approve` or `request-changes`. `mc review` stores it in Flight Records, bound to HEAD, the mission, the Brief digest, the Scope Lock and the Reviewer's thread, and Land reads only stored verdicts. Blocking covers only:
   - Done when isn't met
   - the oracle was weakened or skipped
   - a secret leak or a bypass of main
@@ -558,6 +567,7 @@ All Deferred except Sim, Sim Station and SimSup, which are MVP. Whether these st
   - flags for any diff touching tests, CI or verify files
   - wall time, human minutes, hold time and cost
   - Station Module Proposals and Sample Returns
+  - the principles that changed the Crew's decisions, labelled as the Crew's own report
   - the unsigned-evidence limitation
   - **friction notes**
 - Command: `/report`

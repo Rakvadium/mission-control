@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { test } from "node:test";
 import { collectStatuses, type Context, main } from "./cli.ts";
 import type { Forge, PullRequestState } from "./forge.ts";
@@ -456,6 +456,25 @@ test("once the Crew's permission settings change, every gated command refuses", 
     assert.match(h.output.join("\n"), /permission settings in .* changed since Dock/, argv.join(" "));
   }
   assert.deepEqual(h.calls, []);
+});
+
+test("dock prints the Crew's kickoff, opening with its Role File, with every path absolute", async () => {
+  const h = harness();
+  assert.equal(await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md")), 0, h.output.join("\n"));
+  const mc = h.context.missionControl;
+  const start = h.output.indexOf("the Crew's kickoff, to send verbatim as its first message:");
+  assert.deepEqual(h.output.slice(start + 1), [
+    `Read ${join(mc, "modules", "roles", "crew.md")} before anything else.`,
+    "Mission: m-1",
+    `Brief: ${join(h.dockPath, ".mission", "brief.md")}`,
+    `Profile: ${join(mc, "profiles", "bug-fix.md")}`,
+    `Procedure: ${join(mc, "modules", "procedures", "bug-fix.md")}`,
+    `Flight Rules: ${join(mc, "flight-rules")}`,
+    `Pre-launch packet template: ${join(mc, "templates", "pre-launch-packet.md")}`,
+    `Mission Control: ${mc}`,
+  ]);
+  assert.ok(isAbsolute(mc) && isAbsolute(h.dockPath));
+  assert.equal(readFileSync(join(h.dockPath, ".mission", "brief.md"), "utf8"), readFileSync(join(h.root, "brief.md"), "utf8"));
 });
 
 test("dock refuses a Crew harness without measured permission denies, before any Dock exists", async () => {

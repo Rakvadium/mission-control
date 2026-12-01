@@ -70,6 +70,13 @@ test("references become typed edges with their exact file and line", () => {
   assert.equal(edge(graph, "rule:land-on-go", "command:approve")?.kind, "runs");
 });
 
+test("a role with a Role File carries it, and its references become the role's edges", () => {
+  assert.deepEqual(graph.nodes.find((n) => n.id === "role:crew")?.files, ["ground-support/crew-roster.json", "modules/roles/crew.md"]);
+  assert.deepEqual(graph.nodes.find((n) => n.id === "role:capcom")?.files, ["ground-support/crew-roster.json"]);
+  assert.equal(edge(graph, "role:crew", "principle:principle-prove-it-works")?.kind, "applies");
+  assert.equal(edge(graph, "role:crew", "command:submit.ts")?.kind, "runs");
+});
+
 test("a procedure mention is not also read as its Profile, and text outside the steps is not scanned", () => {
   assert.equal(edge(graph, "profile:bug-fix", "profile:bug-fix"), undefined);
   assert.equal(graph.edges.filter((e) => e.target === "command:approve" && e.source.startsWith("step:")).length, 0);

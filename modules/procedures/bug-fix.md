@@ -2,13 +2,11 @@
 
 How the Crew flies the [bug-fix Profile](../../profiles/bug-fix.md). Every shipped line traces to evidence. A change that "might help" is a hypothesis, not a fix, and it doesn't ship.
 
-Write no comments in any code you add or change, including doc comments in tests and stories, even where the surrounding file has them.
-
 ## Explore + plan
 
 1. Read the Brief. Explore the Dock read-only.
 2. Reproduce the bug by driving the real app path, using the Station's `verify-<station>` skill, until you've seen it happen yourself.
-3. Write the pre-launch packet from `templates/pre-launch-packet.md`:
+3. Write `.mission/pre-launch-packet.md` from the pre-launch packet template:
    - the Readback, in your own words
    - the Flight Plan
    - the repro test as its check, file and exact name

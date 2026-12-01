@@ -14,6 +14,7 @@ Time and cost:  wall <t>, Flight Director <t>, holds <t>, cost <$>
 Known limits:   Crew isolation relies on harness permissions only
 Decisions:      <judgment calls the Crew made, with reasons>
 Friction:       <what slowed the mission or broke>
+Principles:     <the Crew's own report, not a record: each principle that changed a decision, and the choice it changed>
 Proposals:      <"none", or one bullet per proposal, like these>
                 - Station Module Proposal: <a lever for this Station>
                 - Sample Return: <something to promote into Mission Control>
