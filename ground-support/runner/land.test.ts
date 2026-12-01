@@ -55,6 +55,7 @@ function facts(overrides: Partial<LandFacts> = {}): LandFacts {
     changedPaths: ["app/page.tsx", "app/page.test.ts"],
     allowedFiles: ["app/**"],
     flightDirectorGo: true,
+    finalGate: "fix",
     ...overrides,
   };
 }
@@ -127,6 +128,7 @@ test("gathering facts reads the branch's changes and position against the remote
     reviews: [],
     allowedFiles: ["app/**"],
     flightDirectorGo: true,
+    finalGate: "fix" as const,
   };
 
   const current = gatherLandFacts(input);

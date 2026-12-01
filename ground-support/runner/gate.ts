@@ -1,10 +1,12 @@
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { CatalogCheck, Station } from "./catalog.ts";
+import type { CatalogCheck, ProfileSettings, Station } from "./catalog.ts";
 import { changedPaths, git, removeWorktree } from "./git.ts";
 import { matchesAny } from "./glob.ts";
 import { runCheck } from "./run-check.ts";
+import type { ScopeLock } from "./scope-lock.ts";
 import { type CaseMode, type CaseOutcome, runCase } from "./test-case.ts";
 import type { Step } from "./verify.ts";
 
@@ -22,6 +24,12 @@ export type FixRecord = {
   readonly reproduceCommit: string;
   readonly testsChanged: boolean;
   readonly evidencePath: string;
+};
+
+export type StageRecord = {
+  readonly sha: string;
+  readonly stage: number;
+  readonly stages: number;
 };
 
 export type GateStep = { readonly name: string; readonly outcome: string; readonly expected: string };
@@ -42,9 +50,12 @@ type AttemptBase = {
 
 export type GateAttempt =
   | (AttemptBase & { readonly gate: "reproduce"; readonly record?: ReproduceRecord })
+  | (AttemptBase & { readonly gate: "stage"; readonly record?: StageRecord })
   | (AttemptBase & { readonly gate: "fix"; readonly record?: FixRecord });
 
 export type ReproduceAttempt = Extract<GateAttempt, { readonly gate: "reproduce" }>;
+
+export type StageAttempt = Extract<GateAttempt, { readonly gate: "stage" }>;
 
 export type FixAttempt = Extract<GateAttempt, { readonly gate: "fix" }>;
 
@@ -56,13 +67,15 @@ type GateKindSpec = {
   readonly title: string;
   readonly waiting: string;
   readonly needs: readonly GateKind[];
+  readonly accepts: (lock: ScopeLock) => number;
   readonly takesTest: boolean;
   readonly verifiesHead: boolean;
 };
 
 export const GATE_KINDS: Readonly<Record<GateKind, GateKindSpec>> = {
-  reproduce: { title: "Reproduce", waiting: "the Crew is writing the failing test", needs: [], takesTest: true, verifiesHead: false },
-  fix: { title: "Fix", waiting: "the Crew is writing the fix", needs: ["reproduce"], takesTest: false, verifiesHead: true },
+  reproduce: { title: "Reproduce", waiting: "the Crew is writing the failing test", needs: [], accepts: () => 1, takesTest: true, verifiesHead: false },
+  stage: { title: "Stage", waiting: "the Crew is flying its Flight Plan", needs: ["reproduce"], accepts: (lock) => plannedStages(lock) - 1, takesTest: false, verifiesHead: false },
+  fix: { title: "Fix", waiting: "the Crew is writing the fix", needs: ["reproduce"], accepts: () => 1, takesTest: false, verifiesHead: true },
 };
 
 export function isGateKind(value: unknown): value is GateKind {
@@ -126,8 +139,31 @@ export function acceptedReproduce(recordsDir: string, scopeLockId: number): Repr
   return undefined;
 }
 
-export function hasAccepted(recordsDir: string, gate: GateKind, scopeLockId: number): boolean {
-  return gateAttempts(recordsDir).some((attempt) => attempt.gate === gate && attempt.scopeLockId === scopeLockId && attempt.verdict === "accepted");
+export function plannedStages(lock: ScopeLock): number {
+  return lock.flightPlan?.stages ?? 1;
+}
+
+export function acceptedAttempts(recordsDir: string, gate: GateKind, scopeLockId: number): GateAttempt[] {
+  return gateAttempts(recordsDir).filter((attempt) => attempt.gate === gate && attempt.scopeLockId === scopeLockId && attempt.verdict === "accepted");
+}
+
+export function acceptedStages(recordsDir: string, scopeLockId: number): StageRecord[] {
+  return acceptedAttempts(recordsDir, "stage", scopeLockId).flatMap((attempt) => (attempt.gate === "stage" && attempt.record !== undefined ? [attempt.record] : []));
+}
+
+export function gateDone(recordsDir: string, gate: GateKind, lock: ScopeLock): boolean {
+  return acceptedAttempts(recordsDir, gate, lock.id).length >= GATE_KINDS[gate].accepts(lock);
+}
+
+export function planChanged(lock: ScopeLock, dockPath: string): string | undefined {
+  if (lock.flightPlan === undefined) {
+    return undefined;
+  }
+  const packet = join(dockPath, ".mission", "pre-launch-packet.md");
+  const digest = existsSync(packet) ? `sha256:${createHash("sha256").update(readFileSync(packet)).digest("hex")}` : "missing";
+  return digest === lock.flightPlan.packetDigest
+    ? undefined
+    : `the pre-launch packet changed since Scope Lock ${lock.id} approved its Flight Plan; a new plan needs the Flight Director's approval`;
 }
 
 export function verifiedAt(recordsDir: string, gate: GateKind, scopeLockId: number, sha: string): VerifiedRecord | undefined {
@@ -140,8 +176,8 @@ export function verifiedAt(recordsDir: string, gate: GateKind, scopeLockId: numb
   return undefined;
 }
 
-export function nextGate(recordsDir: string, scopeLockId: number, gates: readonly GateKind[]): GateKind {
-  return gates.slice(0, -1).find((gate) => !hasAccepted(recordsDir, gate, scopeLockId)) ?? finalGate(gates);
+export function nextGate(recordsDir: string, lock: ScopeLock, gates: readonly GateKind[]): GateKind {
+  return gates.slice(0, -1).find((gate) => !gateDone(recordsDir, gate, lock)) ?? finalGate(gates);
 }
 
 export function verdictOf(probe: Pick<Probe, "refusals" | "holds" | "infrastructure">): Verdict {
@@ -341,8 +377,16 @@ export function failedAttempts(attempts: readonly GateAttempt[]): GateAttempt[] 
   return attempts.filter((attempt) => attempt.verdict !== "accepted" && attempt.verdict !== "safe-mode");
 }
 
-export function safeModeReason(recordsDir: string, retryBudget: number): string | undefined {
-  const attempts = gateAttempts(recordsDir).filter((attempt) => attempt.verdict !== "safe-mode");
+export type Budget = Pick<ProfileSettings, "retryBudget" | "gates">;
+
+export function budgetWindow(attempts: readonly GateAttempt[], budget: Budget): GateAttempt[] {
+  const live = attempts.filter((attempt) => attempt.verdict !== "safe-mode");
+  return budget.gates.includes("stage") ? live.slice(live.findLastIndex((attempt) => attempt.verdict === "accepted") + 1) : live;
+}
+
+export function safeModeReason(recordsDir: string, budget: Budget): string | undefined {
+  const { retryBudget } = budget;
+  const attempts = budgetWindow(gateAttempts(recordsDir), budget);
   const charged = attempts.filter((attempt) => attempt.charged);
   if (charged.length >= retryBudget) {
     return `the mission has used its retry budget: ${charged.length} real failures of ${retryBudget}`;

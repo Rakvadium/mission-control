@@ -180,6 +180,18 @@ test("a mission's Flight Log places each recorded event on its lane by the runne
   assert.deepEqual([log.station, log.sim, log.stage, log.pullRequest, log.fixRuns, log.reviewRounds, log.problems], ["site", true, "recovered", 7, 3, 2, []]);
 });
 
+test("a Flight Log names each accepted Stage with its place in the Flight Plan", () => {
+  const root = mkdtempSync(join(tmpdir(), "flight-"));
+  const ctx = context(root);
+  landedMission(ctx.flightRecordsRoot, "m-1");
+  const records = join(ctx.flightRecordsRoot, "m-1");
+  const base = { missionId: "m-1", scopeLockId: 1, steps: [], flakes: [], reasons: [] };
+  at("2026-11-20T10:12:00Z", () => recordAttempt(records, { ...base, gate: "stage", head: SHA("6"), verdict: "refused", charged: true }));
+  at("2026-11-20T10:14:00Z", () => recordAttempt(records, { ...base, gate: "stage", head: SHA("7"), verdict: "accepted", charged: false, record: { sha: SHA("7"), stage: 1, stages: 2 } }));
+  const titles = flightLog(ctx, "m-1")?.events.map((e) => e.title) ?? [];
+  assert.deepEqual(titles.slice(2, 5), ["Reproduce accepted", "Stage refused", "Stage 1 of 2 accepted"]);
+});
+
 test("a Flight Log keeps the gate and review records when the Mission Log fails its chain, and refuses an unsafe mission id", () => {
   const root = mkdtempSync(join(tmpdir(), "flight-"));
   const ctx = context(root);

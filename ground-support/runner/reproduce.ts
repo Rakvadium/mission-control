@@ -1,6 +1,7 @@
 import type { Station } from "./catalog.ts";
 import {
   acceptedReproduce,
+  type Budget,
   buildTree,
   diffPaths,
   isAncestor,
@@ -27,7 +28,7 @@ export type ReproduceRequest = {
   readonly target: TestTarget;
   readonly env: Readonly<Record<string, string>>;
   readonly scratchRoot: string;
-  readonly retryBudget: number;
+  readonly budget: Budget;
 };
 
 export async function reproduce(request: ReproduceRequest): Promise<ReproduceAttempt> {
@@ -37,7 +38,7 @@ export async function reproduce(request: ReproduceRequest): Promise<ReproduceAtt
   const refuse = (reasons: string[]): ReproduceAttempt =>
     recordAttempt(request.recordsDir, { ...attempt, verdict: "refused" as const, reasons, steps: [], charged: false, flakes: [] });
 
-  const exhausted = safeModeReason(request.recordsDir, request.retryBudget);
+  const exhausted = safeModeReason(request.recordsDir, request.budget);
   if (exhausted !== undefined) {
     return recordAttempt(request.recordsDir, { ...attempt, verdict: "safe-mode" as const, reasons: [exhausted], steps: [], charged: false, flakes: [] });
   }

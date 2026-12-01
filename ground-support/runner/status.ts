@@ -1,11 +1,11 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ProfileSettings } from "./catalog.ts";
-import { failedAttempts, finalGate, GATE_KINDS, gateAttempts, type GateKind, hasAccepted, safeModeReason, type Verdict, verifiedAt } from "./gate.ts";
+import { acceptedStages, budgetWindow, failedAttempts, finalGate, GATE_KINDS, gateAttempts, gateDone, type GateKind, plannedStages, safeModeReason, type Verdict, verifiedAt } from "./gate.ts";
 import type { KitManifest } from "./kit.ts";
 import { readLandRecord } from "./land.ts";
 import { storedReviews } from "./review.ts";
-import { currentScopeLock } from "./scope-lock.ts";
+import { currentScopeLock, type ScopeLock } from "./scope-lock.ts";
 
 export type Stage = "awaiting-approval" | GateKind | "push" | "review" | "awaiting-go" | "hold" | "safe-mode" | "landed" | "recovered" | "unreadable";
 
@@ -79,13 +79,16 @@ export function missionStatus(input: StatusInput): MissionStatus {
   const land = readLandRecord(recordsDir);
   const recovered = !input.docked && existsSync(join(recordsDir, "mission"));
   const passed = (gate: GateKind): boolean =>
-    lock !== undefined && (gate === final ? head !== undefined && verifiedAt(recordsDir, gate, lock.id, head) !== undefined : hasAccepted(recordsDir, gate, lock.id));
-  const cleared = new Set(profile.gates.filter(passed));
+    lock !== undefined && (gate === final ? head !== undefined && verifiedAt(recordsDir, gate, lock.id, head) !== undefined : gateDone(recordsDir, gate, lock));
+  const cleared = new Set(profile.gates.filter((_, index) => profile.gates.slice(0, index + 1).every(passed)));
   const open = profile.gates.find((gate) => !cleared.has(gate));
   const allReviews = storedReviews(recordsDir);
   const review = lock === undefined ? undefined : allReviews.filter((r) => r.scopeLockId === lock.id && r.sha === head).at(-1);
   const reviewRounds = allReviews.filter((r) => r.verdict === "request-changes").length;
-  const safe = safeModeReason(recordsDir, profile.retryBudget);
+  const progress = (gate: GateKind, current: ScopeLock): string =>
+    gate === "stage" ? `: Stage ${acceptedStages(recordsDir, current.id).length + 1} of ${plannedStages(current)} next` : "";
+  const safe = safeModeReason(recordsDir, profile);
+  const window = budgetWindow(attempts, profile);
 
   const [stage, detail]: [Stage, string] =
     land !== undefined ? [recovered ? "recovered" : "landed", `landed as ${land.mergedSha.slice(0, 7)}`]
@@ -93,7 +96,7 @@ export function missionStatus(input: StatusInput): MissionStatus {
     : lock === undefined ? ["awaiting-approval", "pre-launch packet waits for your approval"]
     : last?.verdict === "safe-mode" || safe !== undefined ? ["safe-mode", safe ?? last?.reasons[0] ?? "budgets spent"]
     : lastHere?.verdict === "hold" ? ["hold", lastHere.reasons[0] ?? "the runner is holding for you"]
-    : open !== undefined ? [open, lastHere?.gate === open ? `last ${GATE_KINDS[open].title} ${lastHere.verdict}` : GATE_KINDS[open].waiting]
+    : open !== undefined ? [open, `${lastHere?.gate === open ? `last ${GATE_KINDS[open].title} ${lastHere.verdict}` : GATE_KINDS[open].waiting}${progress(open, lock)}`]
     : input.pullRequest === undefined ? ["push", `${GATE_KINDS[final].title} accepted; push opens the PR`]
     : review === undefined ? ["review", "waiting for the Reviewer's verdict"]
     : review.verdict === "request-changes" ? (reviewRounds >= input.reviewLimit ? ["hold", `review round ${reviewRounds} still requests changes`] : [final, `review requested changes: ${review.blocking[0]?.summary ?? "see the stored review"}`])
@@ -121,9 +124,9 @@ export function missionStatus(input: StatusInput): MissionStatus {
     pullRequest: input.pullRequest,
     pips,
     budget: {
-      charged: attempts.filter((a) => a.charged).length,
+      charged: window.filter((a) => a.charged).length,
       retryBudget: profile.retryBudget,
-      attempts: failedAttempts(attempts).length,
+      attempts: failedAttempts(window).length,
       ceiling: profile.retryBudget * 3,
       reviewRounds,
       reviewLimit: input.reviewLimit,
