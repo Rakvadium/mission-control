@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { git } from "./git.ts";
 import { matchesAny } from "./glob.ts";
 import type { Forge } from "./forge.ts";
-import type { FixRecord } from "./gate.ts";
+import type { VerifiedRecord } from "./gate.ts";
 import type { StoredReview } from "./review.ts";
 import type { Evidence } from "./verify.ts";
 
@@ -95,7 +95,7 @@ export type GatherInput = {
   readonly missionId: string;
   readonly scopeLockId: number;
   readonly briefDigest: string;
-  readonly fix: FixRecord | undefined;
+  readonly fix: VerifiedRecord | undefined;
   readonly reviews: readonly StoredReview[];
   readonly allowedFiles: readonly string[];
   readonly flightDirectorGo: boolean;

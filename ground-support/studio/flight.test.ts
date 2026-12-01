@@ -72,7 +72,7 @@ function context(root: string): Context {
   const catalogDir = join(root, "stations");
   mkdirSync(catalogDir, { recursive: true });
   writeFileSync(join(catalogDir, "site.md"), `# site\n\nA Sim.\n\n\`\`\`json\n${JSON.stringify({ repository: "o/site", path: root, baseBranch: "main", sim: true })}\n\`\`\`\n`);
-  return { flightRecordsRoot: join(root, "flight-records"), catalogDir, profile: { name: "bug-fix", retryBudget: 3 } } as Context;
+  return { flightRecordsRoot: join(root, "flight-records"), catalogDir } as Context;
 }
 
 test("the Flight Plan places every Profile Stage on the Crew Roster's lanes and matches Mission Control's real files", () => {
@@ -143,7 +143,7 @@ test("the Flight Plan reports an unreadable Crew Roster and a retry budget the r
   const root = copyHome();
   writeFileSync(join(root, "ground-support", "crew-roster.json"), "{ not json");
   const profile = join(root, "profiles", "bug-fix.md");
-  writeFileSync(profile, readFileSync(profile, "utf8").replace('{ "retryBudget": 3 }', '{ "retryBudget": 2.5 }'));
+  writeFileSync(profile, readFileSync(profile, "utf8").replace('"retryBudget": 3', '"retryBudget": 2.5'));
   const plan = flightPlan(root);
   assert.deepEqual(plan.lanes.map((l) => l.id), ["flight-director", "runner"]);
   assert.equal(plan.retryBudget, null);

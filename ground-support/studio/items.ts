@@ -82,7 +82,7 @@ function skeleton(kind: ItemKind, name: string, title: string, description: stri
     case "procedure":
       return `# ${title}\n\n${description}\n\n## Steps\n\n1. \n`;
     case "profile":
-      return `# ${title}\n\n${description}\n\n**Procedure:** \n\n## Stages\n\n| # | Stage | Owner | Gate | On failure |\n|---|---|---|---|---|\n\n## Budgets\n\nThe runner reads this block:\n\n${fence("json", `{ "retryBudget": 3 }`)}\n`;
+      return `# ${title}\n\n${description}\n\n**Procedure:** \n\n## Stages\n\n| # | Stage | Owner | Gate | On failure |\n|---|---|---|---|---|\n\n## Budgets\n\nThe runner reads this block:\n\n${fence("json", `{ "retryBudget": 3, "gates": ["reproduce", "fix"] }`)}\n`;
     case "station": {
       const text = (key: string, fallback: string): string => (typeof input[key] === "string" ? String(input[key]) : fallback);
       const block = JSON.stringify({ repository: text("repository", ""), path: text("path", ""), baseBranch: text("baseBranch", "main"), env: [], testPaths: [], setup: [], checks: [] }, null, 2);

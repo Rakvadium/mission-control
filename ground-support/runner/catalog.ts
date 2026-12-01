@@ -1,5 +1,7 @@
-import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { GATE_KINDS, type GateKind, gateSequenceProblem, isGateKind } from "./gate.ts";
 import type { Step } from "./verify.ts";
 
 export type Station = {
@@ -20,14 +22,34 @@ export type CatalogCheck = Step & { readonly cases?: Argv };
 
 const DEFAULT_OUTPUT_CAP = 1024 * 1024;
 
-export type Profile = { readonly name: string; readonly retryBudget: number };
+export type ProfileSettings = { readonly name: string; readonly retryBudget: number; readonly gates: readonly GateKind[] };
+
+export type Profile = ProfileSettings & { readonly digest: string };
+
+export const UNPINNED_PROFILE: ProfileSettings = { name: "bug-fix", retryBudget: 3, gates: ["reproduce", "fix"] };
 
 export function readProfile(profilesDir: string, name: string): Profile {
   const file = join(profilesDir, `${name}.md`);
-  const budget = jsonBlock(file).retryBudget;
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(name) || !existsSync(file)) {
+    throw new Error(`no Profile named ${name} in ${profilesDir}`);
+  }
+  const raw = jsonBlock(file);
+  const budget = raw.retryBudget;
+  const gates = Array.isArray(raw.gates) ? (raw.gates as unknown[]) : fail(file, "gates");
+  const unknown = gates.find((gate) => !isGateKind(gate));
+  if (unknown !== undefined) {
+    throw new Error(`${file}: "gates" names ${JSON.stringify(unknown)}, and the runner knows only ${Object.keys(GATE_KINDS).join(", ")}`);
+  }
+  const known = gates.filter(isGateKind);
+  const problem = gateSequenceProblem(known);
+  if (problem !== undefined) {
+    throw new Error(`${file}: "gates" ${problem}`);
+  }
   return {
     name,
+    digest: `sha256:${createHash("sha256").update(readFileSync(file)).digest("hex")}`,
     retryBudget: typeof budget === "number" && Number.isInteger(budget) && budget > 0 ? budget : fail(file, "retryBudget"),
+    gates: known,
   };
 }
 

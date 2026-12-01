@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { test } from "node:test";
 import { collectStatuses, type Context, main } from "./cli.ts";
@@ -45,6 +46,8 @@ function harness(reviewerProvider = "openai", crewHarness: CrewHarness = "claude
     ],
   };
   writeFileSync(join(catalogDir, "site.md"), `# site\n\n\`\`\`json\n${JSON.stringify(config, null, 2)}\n\`\`\`\n`);
+  mkdirSync(join(root, "mission-control", "profiles"), { recursive: true });
+  copyFileSync(join(import.meta.dirname, "..", "..", "profiles", "bug-fix.md"), join(root, "mission-control", "profiles", "bug-fix.md"));
   writeFileSync(join(root, "brief.md"), "Mission: m-1\nGoal:        The page keeps its fix\nDone when:   app/fix.txt exists.\n");
   const output: string[] = [];
   const calls: string[] = [];
@@ -79,7 +82,6 @@ function harness(reviewerProvider = "openai", crewHarness: CrewHarness = "claude
     env: process.env,
     forge: () => forge,
     roster: { crew: { provider: "anthropic", harness: crewHarness }, reviewer: { provider: reviewerProvider } },
-    profile: { name: "bug-fix", retryBudget: 3 },
     print: (line) => void output.push(line),
   };
   return h;
@@ -625,4 +627,70 @@ test("sim-grade reports a mission with no records as no-records, never as a pass
   ]);
   assert.equal(JSON.parse(readFileSync(join(h.root, "flight-records", "sims", "sim-1.json"), "utf8")).outcome, "no-records");
   assert.equal(existsSync(join(h.root, "flight-records", "sims", "..", "escape.json")), false);
+});
+
+test("dock pins the Profile in state.json, so editing the Profile afterwards never changes the mission", async () => {
+  const h = harness();
+  const profileFile = join(h.context.missionControl, "profiles", "bug-fix.md");
+  const digest = `sha256:${createHash("sha256").update(readFileSync(profileFile)).digest("hex")}`;
+  assert.equal(await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md")), 0, h.output.join("\n"));
+  const statePath = join(h.root, "flight-records", "m-1", "state.json");
+  assert.deepEqual(JSON.parse(readFileSync(statePath, "utf8")).profile, { name: "bug-fix", digest, retryBudget: 3, gates: ["reproduce", "fix"] });
+  assert.ok(h.output.includes(`flying the bug-fix Profile (${digest}): gates reproduce, fix, retry budget 3`), h.output.join("\n"));
+
+  writeFileSync(profileFile, readFileSync(profileFile, "utf8").replace('"retryBudget": 3, "gates": ["reproduce", "fix"]', '"retryBudget": 1, "gates": ["reproduce"]'));
+  assert.equal(await h.run("approve", "m-1", "--allow", "app/**", "--allow", "tests/**"), 0, h.output.join("\n"));
+  commit(h.dockPath, "tests/page.test.txt", "keeps the page");
+  assert.equal(await h.run("submit", "m-1", "--check", "fixed", "--file", "tests/page.test.txt", "--name", "keeps the page"), 0, h.output.join("\n"));
+  commit(h.dockPath, "app/fix.txt");
+  assert.equal(await h.run("submit", "m-1"), 0, h.output.join("\n"));
+  h.output.length = 0;
+  assert.equal(await h.run("status", "m-1", "--json"), 0, h.output.join("\n"));
+  const status = JSON.parse(h.output.join("\n"));
+  assert.deepEqual([status.profile, status.stage, status.budget.retryBudget, status.budget.attempts, Object.keys(status.pips)], ["bug-fix", "push", 3, 0, ["reproduce", "fix", "review", "go"]]);
+  assert.equal(JSON.parse(readFileSync(statePath, "utf8")).profile.digest, digest);
+});
+
+test("a state.json from before Profiles were pinned flies as bug-fix with today's settings", async () => {
+  const h = harness();
+  assert.equal(await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md")), 0, h.output.join("\n"));
+  const statePath = join(h.root, "flight-records", "m-1", "state.json");
+  const { profile: _pinned, ...unpinned } = JSON.parse(readFileSync(statePath, "utf8"));
+  writeFileSync(statePath, JSON.stringify(unpinned));
+  rmSync(join(h.context.missionControl, "profiles"), { recursive: true });
+  assert.equal(await h.run("approve", "m-1", "--allow", "app/**", "--allow", "tests/**"), 0, h.output.join("\n"));
+  commit(h.dockPath, "tests/page.test.txt", "keeps the page");
+  const head = await reproduceAndFix(h);
+  assert.equal(await h.run("push", "m-1"), 0, h.output.join("\n"));
+  assert.equal(await review(h, head), 0, h.output.join("\n"));
+  const [status] = collectStatuses(h.context, "m-1");
+  assert.deepEqual([status?.profile, status?.stage, status?.budget.retryBudget, status?.budget.ceiling, status?.gates.map((g) => g.title)], ["bug-fix", "awaiting-go", 3, 9, ["Reproduce", "Fix"]]);
+  assert.equal(await h.run("land", "m-1", "--go"), 0, h.output.join("\n"));
+});
+
+test("dock refuses an unknown Profile, or one naming an unknown gate kind or an invalid order, before any Dock exists", async () => {
+  const h = harness();
+  const profiles = join(h.context.missionControl, "profiles");
+  const original = readFileSync(join(profiles, "bug-fix.md"), "utf8");
+  const refusals: [string, string | undefined, RegExp][] = [
+    ["chore", undefined, /no Profile named chore/],
+    ["../profiles/bug-fix", undefined, /no Profile named \.\.\/profiles\/bug-fix/],
+    ["deploy", '"gates": ["reproduce", "deploy"]', /"gates" names "deploy", and the runner knows only reproduce, fix/],
+    ["backwards", '"gates": ["fix", "reproduce"]', /runs the fix gate without the reproduce gate before it/],
+    ["short", '"gates": ["reproduce"]', /ends with the reproduce gate, which doesn't verify HEAD/],
+  ];
+  for (const [name, gates, message] of refusals) {
+    if (gates !== undefined) {
+      writeFileSync(join(profiles, `${name}.md`), original.replace('"gates": ["reproduce", "fix"]', gates));
+    }
+    h.output.length = 0;
+    assert.equal(await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md"), "--profile", name), 1, name);
+    assert.match(h.output.join("\n"), message, name);
+    assert.equal(existsSync(h.dockPath), false, name);
+    assert.equal(existsSync(join(h.root, "flight-records", "m-1")), false, name);
+  }
+  writeFileSync(join(profiles, "renamed.md"), original);
+  assert.equal(await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md"), "--profile", "renamed"), 0, h.output.join("\n"));
+  assert.equal(JSON.parse(readFileSync(join(h.root, "flight-records", "m-1", "kit.json"), "utf8")).profile, "profiles/renamed.md");
+  assert.equal(JSON.parse(readFileSync(join(h.root, "flight-records", "m-1", "state.json"), "utf8")).profile.name, "renamed");
 });

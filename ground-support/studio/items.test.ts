@@ -83,7 +83,7 @@ test("each kind is created in its folder with the shape the graph and runner rea
   assert.equal(nodes.get("station:docs-site")?.meta.commissioned, false);
   assert.equal(nodes.get("station:docs-site")?.meta.sim, false);
   assert.equal(nodes.get("profile:chore")?.label, "chore");
-  assert.match(readFileSync(join(root, "profiles", "chore.md"), "utf8"), /```json\n\{ "retryBudget": 3 \}\n```/);
+  assert.match(readFileSync(join(root, "profiles", "chore.md"), "utf8"), /```json\n\{ "retryBudget": 3, "gates": \["reproduce", "fix"\] \}\n```/);
   assert.equal(nodes.get("template:debrief")?.label, "Debrief");
 });
 

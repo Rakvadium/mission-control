@@ -26,6 +26,13 @@ test("Safe Mode starts at three times the budget in attempts of any kind, not co
   assert.match(safeModeReason(records([...uncharged, { charged: false }]), 3) ?? "", /9 gate attempts, the ceiling of 9/);
 });
 
+test("Safe Mode counts only attempts that weren't accepted toward the ceiling, so many accepted Stages never trip it", () => {
+  const accepted = Array.from({ length: 20 }, () => ({ charged: false, verdict: "accepted" }));
+  const failed = Array.from({ length: 8 }, () => ({ charged: false }));
+  assert.equal(safeModeReason(records([...accepted, ...failed]), 3), undefined);
+  assert.match(safeModeReason(records([...accepted, ...failed, { charged: false, verdict: "hold" }]), 3) ?? "", /failed 9 gate attempts, the ceiling of 9/);
+});
+
 test("Safe Mode starts when the same real failure happens twice in a row", () => {
   const same = { charged: true, reasons: ["lint must pass"] };
   assert.match(safeModeReason(records([same, same]), 5) ?? "", /same real failure happened twice in a row/);

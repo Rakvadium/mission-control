@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { acceptedFix, recordAttempt } from "./gate.ts";
+import { recordAttempt, verifiedAt } from "./gate.ts";
 import { gateStation, NAME } from "./gate-fixture.ts";
 import { commit, sh } from "./test-station.ts";
 
@@ -26,8 +26,8 @@ test("a fix on top of the accepted Reproduce passes the gate and records Fix evi
   assert.equal(attempt.record?.reproduceCommit, s.reproCommit);
   assert.equal(attempt.record?.testsChanged, false);
   assert.equal(JSON.parse(readFileSync(attempt.record?.evidencePath ?? "", "utf8")).verdict, "passed");
-  assert.deepEqual(acceptedFix(s.recordsDir, s.lock.id, head), attempt.record);
-  assert.equal(acceptedFix(s.recordsDir, s.lock.id, s.reproCommit), undefined);
+  assert.deepEqual(verifiedAt(s.recordsDir, "fix", s.lock.id, head), attempt.record);
+  assert.equal(verifiedAt(s.recordsDir, "fix", s.lock.id, s.reproCommit), undefined);
 });
 
 test("without an accepted Reproduce under the current Scope Lock, Fix refuses", async () => {
