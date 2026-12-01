@@ -89,6 +89,19 @@ test("review changes send the mission back to Fix, and the round limit makes it 
   assert.deepEqual([held.stage, held.needsYou, held.pips.review, held.budget.reviewRounds], ["hold", true, "hold", 2]);
 });
 
+test("a one-Stage plan's Stage pip, which needs no acceptance, passes only once Reproduce has", () => {
+  const r = records();
+  const profile = { name: "pathfinder", retryBudget: 3, gates: ["reproduce", "stage", "fix"] as const };
+  approveScope(r.dir, { briefDigest: "sha256:b", baseSha: BASE, allowedFiles: ["**"], flightPlan: { stages: 1, packetDigest: "sha256:p" } });
+  const approved = missionStatus(r.input({ profile }));
+  assert.deepEqual([approved.stage, approved.pips.reproduce, approved.pips.stage], ["reproduce", "current", "pending"]);
+  r.attempt("reproduce", "refused", ["the test passed on the base"]);
+  assert.deepEqual([missionStatus(r.input({ profile })).pips.reproduce, missionStatus(r.input({ profile })).pips.stage], ["refused", "pending"]);
+  r.attempt("reproduce", "accepted");
+  const fixing = missionStatus(r.input({ profile }));
+  assert.deepEqual([fixing.stage, fixing.pips.reproduce, fixing.pips.stage, fixing.pips.fix], ["fix", "passed", "passed", "current"]);
+});
+
 test("the Kit manifest is reported when Dock recorded one", () => {
   const r = records();
   assert.equal(missionStatus(r.input()).kit, undefined);

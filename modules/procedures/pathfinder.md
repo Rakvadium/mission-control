@@ -20,10 +20,9 @@ Commit only the predicate's test files, in one commit directly on the base, then
 
 ## Stages
 
-Each Stage is an experiment. State the hypothesis, make the smallest change that tests it, commit, and submit with `node <Mission Control>/ground-support/runner/submit.ts <mission-id>`. The runner runs the Stage gate for Stages 1 to N−1 and the Fix gate for Stage N, and tells you which.
+Each Stage is an experiment, and every submission spends one of the N Stages the plan binds. State the hypothesis and make the smallest change that tests it. Measure it locally against the predicate and the baseline on the real artifact, never a self-report; when something passes too easily, suspect the measurement first. Discard an attempt that didn't advance, with `git reset --hard` to the last accepted Stage, and try again. Commit and submit only a Stage that advanced, with `node <Mission Control>/ground-support/runner/submit.ts <mission-id>`. The runner runs the Stage gate for Stages 1 to N−1 and the Fix gate for Stage N, and tells you which.
 
-- Measure each Stage against the predicate and the baseline on the real artifact, never a self-report. When something passes too easily, suspect the measurement first.
-- Keep a Stage that advanced. Revert one that didn't, in its own commit, before the next.
+- An accepted Stage can't be undone or replaced without a new approval: stop and report instead.
 - Never touch the predicate's test files before Stage N. Never skip or weaken the predicate. Stay inside the allowed files.
 - After each verdict, add a row to `.mission/decision-log.md`:
 

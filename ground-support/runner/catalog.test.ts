@@ -76,10 +76,13 @@ test("a Profile selects known gate kinds in an order the runner can run, and car
     [["fix", "reproduce"], /runs the fix gate without the reproduce gate before it/],
     [["reproduce", "reproduce", "fix"], /runs the reproduce gate twice/],
     [["reproduce"], /ends with the reproduce gate, which doesn't verify HEAD/],
+    [["reproduce", "stage"], /ends with the stage gate, which doesn't verify HEAD/],
+    [["stage", "fix"], /runs the stage gate without the reproduce gate before it/],
   ];
   for (const [gates, message] of refused) {
     assert.throws(() => readProfile(catalog(block({ retryBudget: 3, gates })), "s"), message, JSON.stringify(gates));
   }
+  assert.deepEqual(readProfile(catalog(block({ retryBudget: 3, gates: ["reproduce", "stage", "fix"] })), "s").gates, ["reproduce", "stage", "fix"]);
   assert.throws(() => readProfile(dir, "missing"), /no Profile named missing/);
   assert.throws(() => readProfile(dir, "../s"), /no Profile named \.\.\/s/);
 });

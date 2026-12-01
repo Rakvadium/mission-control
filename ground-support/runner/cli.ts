@@ -258,7 +258,7 @@ async function submit(context: Context, missionId: string, test: TestArgs): Prom
     throw new Error(`HEAD ${head} already passed the ${GATE_KINDS[gate].title} gate under Scope Lock ${lock.id}; commit new work before submitting again`);
   }
   if (!GATE_KINDS[gate].takesTest && (test.check !== undefined || test.file !== undefined || test.name !== undefined)) {
-    const before = gates[gates.indexOf(gate) - 1];
+    const before = gates.slice(0, gates.indexOf(gate)).filter((earlier) => GATE_KINDS[earlier].accepts(lock) > 0).at(-1);
     const accepted = before === undefined ? "" : `Scope Lock ${lock.id} already has an accepted ${GATE_KINDS[before].title}, so `;
     throw new Error(`${accepted}submit runs the ${GATE_KINDS[gate].title} gate and takes no test`);
   }

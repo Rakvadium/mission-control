@@ -723,6 +723,22 @@ test("approve takes --stages only for a Profile that runs the Stage gate, and th
   assert.equal(existsSync(join(h.root, "flight-records", "m-2", "scope-locks")), false);
 });
 
+test("after the predicate of a one-Stage plan, submit runs the Fix gate and says it follows the accepted Reproduce", async () => {
+  const h = harness();
+  copyFileSync(join(import.meta.dirname, "..", "..", "profiles", "pathfinder.md"), join(h.context.missionControl, "profiles", "pathfinder.md"));
+  assert.equal(await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md"), "--profile", "pathfinder"), 0, h.output.join("\n"));
+  writeFileSync(join(h.dockPath, ".mission", "pre-launch-packet.md"), "Flight Plan: 1. the fix");
+  assert.equal(await h.run("approve", "m-1", "--allow", "app/**", "--allow", "tests/**", "--stages", "1"), 0, h.output.join("\n"));
+  commit(h.dockPath, "tests/page.test.txt", "keeps the page");
+  const test = ["--check", "fixed", "--file", "tests/page.test.txt", "--name", "keeps the page"];
+  assert.equal(await h.run("submit", "m-1", ...test), 0, h.output.join("\n"));
+  commit(h.dockPath, "app/fix.txt");
+  h.output.length = 0;
+  assert.equal(await h.run("submit", "m-1", ...test), 1);
+  assert.match(h.output.join("\n"), /Scope Lock 1 already has an accepted Reproduce, so submit runs the Fix gate and takes no test/);
+  assert.equal(await h.run("submit", "m-1"), 0, h.output.join("\n"));
+});
+
 test("a Pathfinder mission flies its predicate, its Stages and the Fix gate, then pushes, is reviewed and lands as bug-fix does", async () => {
   const h = harness();
   copyFileSync(join(import.meta.dirname, "..", "..", "profiles", "pathfinder.md"), join(h.context.missionControl, "profiles", "pathfinder.md"));

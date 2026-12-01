@@ -5,7 +5,7 @@ import { test } from "node:test";
 import type { Budget } from "./gate.ts";
 import { gateDone, nextGate, verifiedAt } from "./gate.ts";
 import { gateStation, NAME } from "./gate-fixture.ts";
-import { commit } from "./test-station.ts";
+import { commit, sh } from "./test-station.ts";
 
 const PATHFINDER: Budget = { retryBudget: 3, gates: ["reproduce", "stage", "fix"] };
 
@@ -123,6 +123,28 @@ test("the last Stage needs its own commit, and a predicate weakened in it is ref
   const weakened = await s.runFix(s.lock);
   assert.equal(weakened.verdict, "refused");
   assert.match(weakened.reasons.join(), /must still run and fail on the base code/);
+});
+
+test("an empty commit, or a commit and its revert, changes no tree, so it is neither a Stage nor the last Stage", async () => {
+  const s = await predicate(2);
+  const empty = () => sh(s.dock.path, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "nothing");
+  empty();
+  const hollow = await s.runStage(s.lock);
+  assert.equal(hollow.verdict, "refused");
+  assert.match(hollow.reasons.join(), /Stage 1 must be a new commit on top of .* that changes its tree/);
+
+  commit(s.dock.path, "src/step-1.txt", "tried");
+  sh(s.dock.path, "-c", "user.name=t", "-c", "user.email=t@t", "revert", "--no-edit", "HEAD");
+  const reverted = await s.runStage(s.lock);
+  assert.equal(reverted.verdict, "refused");
+  assert.match(reverted.reasons.join(), /that changes its tree/);
+
+  commit(s.dock.path, "src/step-1.txt", "kept");
+  assert.equal((await s.runStage(s.lock)).verdict, "accepted");
+  empty();
+  const last = await s.runFix(s.lock);
+  assert.equal(last.verdict, "refused");
+  assert.match(last.reasons.join(), /the last Stage must be a new commit on top of the accepted Stage 1 commit .* that changes its tree/);
 });
 
 test("a one-Stage Flight Plan goes from the predicate straight to the Fix gate", async () => {

@@ -329,7 +329,7 @@ The core principle: **scripts enforce, agents propose.** Agents draft, build and
 - Factory: a mechanical check's result is the decision. CAPCOM relays it but never judges it. Any gate that needs judgment is a Built-in Hold.
 
 **Gate Kind** [FACTORY] · MVP
-- Factory: one automatic gate the runner knows how to run, defined in its code, never in a Profile: `reproduce`, `stage` and `fix` today. The `stage` kind runs once per Stage before the last of an approved Flight Plan: a new commit on the last accepted one, inside the allowed files, with the Predicate's test files unchanged and every check passing except the Predicate. A Profile only selects and orders them. `mc dock` refuses a Profile that names an unknown kind, repeats one, puts one before a kind it needs, or doesn't end with a kind that verifies HEAD. Push, review, Land and the Sim grade all read the mission's final gate.
+- Factory: one automatic gate the runner knows how to run, defined in its code, never in a Profile: `reproduce`, `stage` and `fix` today. The `stage` kind runs once per Stage before the last of an approved Flight Plan: a new commit on the last accepted one that changes its tree, inside the allowed files, with the Predicate's test files unchanged and every check passing except the Predicate. A Profile only selects and orders them. `mc dock` refuses a Profile that names an unknown kind, repeats one, puts one before a kind it needs, or doesn't end with a kind that verifies HEAD. Push, review, Land and the Sim grade all read the mission's final gate.
 
 **Go/No-Go Poll** [NASA] · MVP
 - Real: a launch status check where every position answers go or no-go.

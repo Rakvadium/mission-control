@@ -318,7 +318,7 @@ export function flightLog(context: Context, missionId: string): FlightLog | unde
       at: a.at as string,
       lane: "runner",
       tone: VERDICT_TONE[String(a.verdict)] ?? "refused",
-      title: `${gateTitle(a.gate)} ${String(a.verdict)}`,
+      title: `${gateTitle(a.gate, a.record)} ${String(a.verdict)}`,
       detail: [
         ...texts(a.reasons),
         ...(steps.length > 0 ? [`${expected} of ${steps.length} steps as expected`] : []),
@@ -371,7 +371,9 @@ export function flightLog(context: Context, missionId: string): FlightLog | unde
   };
 }
 
-function gateTitle(gate: unknown): string {
+function gateTitle(gate: unknown, record: unknown): string {
+  const { stage, stages } = (record ?? {}) as { stage?: unknown; stages?: unknown };
+  if (gate === "stage" && typeof stage === "number" && typeof stages === "number") return `Stage ${stage} of ${stages}`;
   return isGateKind(gate) ? GATE_KINDS[gate].title : String(gate);
 }
 
@@ -380,7 +382,7 @@ function logEvent(entry: LogEntry, kit: { readonly harness: string; readonly fli
   const reasons = Array.isArray(d.reasons) ? d.reasons.map(String) : typeof d.reason === "string" ? [d.reason] : [];
   const base = { at: entry.at };
   if (isGateKind(entry.kind)) {
-    return { ...base, lane: "runner", tone: VERDICT_TONE[String(d.verdict)] ?? "refused", title: `${gateTitle(entry.kind)} ${String(d.verdict ?? "")}`, detail: [...reasons, `head ${short(d.head)}`] };
+    return { ...base, lane: "runner", tone: VERDICT_TONE[String(d.verdict)] ?? "refused", title: `${gateTitle(entry.kind, d)} ${String(d.verdict ?? "")}`, detail: [...reasons, `head ${short(d.head)}`] };
   }
   switch (entry.kind) {
     case "docked":

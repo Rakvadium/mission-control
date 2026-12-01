@@ -80,7 +80,7 @@ export function missionStatus(input: StatusInput): MissionStatus {
   const recovered = !input.docked && existsSync(join(recordsDir, "mission"));
   const passed = (gate: GateKind): boolean =>
     lock !== undefined && (gate === final ? head !== undefined && verifiedAt(recordsDir, gate, lock.id, head) !== undefined : gateDone(recordsDir, gate, lock));
-  const cleared = new Set(profile.gates.filter(passed));
+  const cleared = new Set(profile.gates.filter((_, index) => profile.gates.slice(0, index + 1).every(passed)));
   const open = profile.gates.find((gate) => !cleared.has(gate));
   const allReviews = storedReviews(recordsDir);
   const review = lock === undefined ? undefined : allReviews.filter((r) => r.scopeLockId === lock.id && r.sha === head).at(-1);

@@ -64,8 +64,8 @@ export async function stage(request: StageRequest): Promise<StageAttempt> {
   }
   const number = staged.length + 1;
   const previous = staged.at(-1)?.sha ?? reproduced.commit;
-  if (head === previous || !isAncestor(dockPath, previous, head)) {
-    return refuse([`Stage ${number} must be a new commit on top of ${previous}`]);
+  if (!isAncestor(dockPath, previous, head) || diffPaths(dockPath, previous, head).length === 0) {
+    return refuse([`Stage ${number} must be a new commit on top of ${previous} that changes its tree`]);
   }
   const outside = diffPaths(dockPath, lock.baseSha, head).filter((path) => !matchesAny(path, lock.allowedFiles));
   if (outside.length > 0) {

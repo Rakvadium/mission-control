@@ -68,8 +68,8 @@ export async function fix(request: FixRequest): Promise<FixAttempt> {
   if (lastStage === undefined && !isAncestor(dockPath, reproduced.commit, head)) {
     return refuse([`HEAD doesn't descend from the accepted Reproduce commit ${reproduced.commit}`]);
   }
-  if (lastStage !== undefined && (head === lastStage.sha || !isAncestor(dockPath, lastStage.sha, head))) {
-    return refuse([`the last Stage must be a new commit on top of the accepted Stage ${lastStage.stage} commit ${lastStage.sha}`]);
+  if (lastStage !== undefined && (!isAncestor(dockPath, lastStage.sha, head) || diffPaths(dockPath, lastStage.sha, head).length === 0)) {
+    return refuse([`the last Stage must be a new commit on top of the accepted Stage ${lastStage.stage} commit ${lastStage.sha} that changes its tree`]);
   }
   const outside = diffPaths(dockPath, lock.baseSha, head).filter((path) => !matchesAny(path, lock.allowedFiles));
   if (outside.length > 0) {
