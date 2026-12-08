@@ -9,7 +9,7 @@ The runner reads this block. `sim` lets `mc sim-reset` force the base branch on 
 ```json
 {
   "repository": "local/sim-station",
-  "path": "C:\\Users\\xenos\\Programming\\sim-station",
+  "path": "../sim-station",
   "baseBranch": "main",
   "env": [],
   "testPaths": ["test/**/*.test.js"],

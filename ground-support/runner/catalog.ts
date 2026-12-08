@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { GATE_KINDS, type GateKind, gateSequenceProblem, isGateKind } from "./gate.ts";
 import type { Step } from "./verify.ts";
 
@@ -59,7 +59,7 @@ export function readStation(catalogDir: string, name: string): Station {
   return {
     name,
     repository: text_(raw, "repository", file),
-    path: text_(raw, "path", file),
+    path: stationPath(dirname(catalogDir), text_(raw, "path", file)),
     baseBranch: text_(raw, "baseBranch", file),
     env: list(raw, "env", file).map((value) => (typeof value === "string" ? value : fail(file, "env"))),
     testPaths: list(raw, "testPaths", file).map((value) => (typeof value === "string" && value !== "" ? value : fail(file, "testPaths"))),
@@ -67,6 +67,10 @@ export function readStation(catalogDir: string, name: string): Station {
     checks: list(raw, "checks", file).map((value) => catalogCheck(value, file)),
     sim: raw.sim === undefined ? false : typeof raw.sim === "boolean" ? raw.sim : fail(file, "sim"),
   };
+}
+
+export function stationPath(missionControl: string, path: string): string {
+  return resolve(missionControl, path);
 }
 
 export function jsonBlock(file: string): Record<string, unknown> {

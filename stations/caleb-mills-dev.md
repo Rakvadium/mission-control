@@ -9,7 +9,7 @@ The runner reads this block. Each check runs separately, with its own timeout, s
 ```json
 {
   "repository": "Rakvadium/caleb-mills-dev",
-  "path": "C:\\Users\\xenos\\Programming\\caleb-mills-dev",
+  "path": "../caleb-mills-dev",
   "baseBranch": "main",
   "env": ["CHROME", "CHROME_PATH"],
   "testPaths": ["**/*.stories.tsx", "**/*.test.ts"],
