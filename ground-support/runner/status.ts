@@ -7,7 +7,7 @@ import { readLandRecord } from "./land.ts";
 import { storedReviews } from "./review.ts";
 import { currentScopeLock, type ScopeLock } from "./scope-lock.ts";
 
-export type Stage = "awaiting-approval" | GateKind | "push" | "review" | "awaiting-go" | "hold" | "safe-mode" | "landed" | "recovered" | "unreadable";
+export type Stage = "planning" | "awaiting-approval" | GateKind | "push" | "review" | "awaiting-go" | "hold" | "safe-mode" | "landed" | "recovered" | "unreadable";
 
 export type Pip = "passed" | "current" | "refused" | "hold" | "pending";
 
@@ -35,6 +35,7 @@ export type StatusInput = {
   readonly recordsDir: string;
   readonly head: string | undefined;
   readonly docked: boolean;
+  readonly packetReady: boolean;
   readonly pullRequest: number | undefined;
   readonly profile: ProfileSettings;
   readonly reviewLimit: number;
@@ -93,7 +94,7 @@ export function missionStatus(input: StatusInput): MissionStatus {
   const [stage, detail]: [Stage, string] =
     land !== undefined ? [recovered ? "recovered" : "landed", `landed as ${land.mergedSha.slice(0, 7)}`]
     : recovered ? ["recovered", "recovered without a Land record"]
-    : lock === undefined ? ["awaiting-approval", "pre-launch packet waits for your approval"]
+    : lock === undefined ? (input.packetReady ? ["awaiting-approval", "pre-launch packet waits for your approval"] : ["planning", "Crew is exploring and writing the pre-launch packet"])
     : last?.verdict === "safe-mode" || safe !== undefined ? ["safe-mode", safe ?? last?.reasons[0] ?? "budgets spent"]
     : lastHere?.verdict === "hold" ? ["hold", lastHere.reasons[0] ?? "the runner is holding for you"]
     : open !== undefined ? [open, `${lastHere?.gate === open ? `last ${GATE_KINDS[open].title} ${lastHere.verdict}` : GATE_KINDS[open].waiting}${progress(open, lock)}`]

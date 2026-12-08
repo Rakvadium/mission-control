@@ -17,14 +17,14 @@ How the Crew flies the [bug-fix Profile](../../profiles/bug-fix.md). Every shipp
 
 ## Reproduce
 
-Write the smallest test that fails on the base SHA for the reason the Brief describes. Commit only test files, in one commit directly on the base. Then submit it yourself: `node <Mission Control>/ground-support/runner/submit.ts <mission-id> --check <check> --file <file> --name <exact name>`. The runner's Reproduce gate confirms it runs and fails on the base code while everything else passes.
+Write the smallest test that fails on the base SHA for the reason the Brief describes. Commit only test files, in one commit directly on the base, then stop and report the test's check, file and exact name. The runner's Reproduce gate confirms it runs and fails on the base code while everything else passes.
 
 ## Fix
 
 1. Narrow down the cause. List the candidate hypotheses and rule them out with runtime evidence, splitting the remaining problem space as much as each step allows. When the program's state is unclear, instrument it and read it, rather than guessing.
 2. Fix the first place the system went wrong, not the place the symptom showed up.
 3. Make the smallest change the evidence justifies. When evidence refutes a hypothesis, revert what that hypothesis motivated.
-4. Stay inside the allowed files. Never edit, skip or weaken the repro test to make it pass. Build the fix on top of the Reproduce commit. Commit, then run `node <Mission Control>/ground-support/runner/submit.ts <mission-id>`. The runner's Fix gate re-runs your test against the original code and refuses a test that no longer catches the bug. Stop when it answers `accepted`.
+4. Stay inside the allowed files. Never edit, skip or weaken the repro test to make it pass. Build the fix on top of the Reproduce commit. Commit, then stop and report ready. The runner's Fix gate re-runs your test against the original code and refuses a test that no longer catches the bug.
 
 ## When the runner recycles work to you
 

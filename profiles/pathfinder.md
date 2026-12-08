@@ -18,7 +18,7 @@ Use when no other Profile fits the request. The Crew drafts its own Flight Plan 
 
 **Oracle Protection:** the predicate is the repro test of bug-fix. Stage gates refuse any change to its test files, and the Fix gate proves the current version still fails on the base and, when it changed, that the original passes at HEAD.
 
-**Plan binding:** the runner routes each `submit.ts` by the bound Stage count, so the Crew can't skip a Stage, add one, or reach the Fix gate with a no-op. A plan that needs changing goes back to the Flight Director for a new approval.
+**Plan binding:** the runner routes each `mc submit` by the bound Stage count, so the Crew can't skip a Stage, add one, or reach the Fix gate with a no-op. A plan that needs changing goes back to the Flight Director for a new approval.
 
 **Decision Log:** the Crew keeps `.mission/decision-log.md`, one row per Stage. It is the Crew's own account, archived by Recovery, read by the Flight Director, never given to the Reviewer and never evidence.
 

@@ -27,6 +27,7 @@ const NEBULAE = ["#7a4fe0", "#3f7fe8", "#d8509e", "#2fb39a", "#e07a3f", "#5a5ae8
 const TILT = -14;
 const ORBIT_SECONDS = 18;
 const STAGE_LABEL = {
+	planning: "Exploring & planning",
 	"awaiting-approval": "Countdown hold · your approval",
 	review: "Docked at Review",
 	"awaiting-go": "Waiting for your Go",
@@ -72,7 +73,7 @@ function stageLabel(s) {
 }
 
 function modeOf(s) {
-	if (s.stage === "awaiting-approval") return "pad";
+	if (s.stage === "planning" || s.stage === "awaiting-approval") return "pad";
 	if (s.stage === "landed") return "landed";
 	if (s.stage === "recovered" || s.stage === "unreadable") return s.stage;
 	if (s.stage === "awaiting-go") return "beacon";
@@ -527,7 +528,8 @@ function rocketSvg(rk, n, pads) {
 	if (rk.mode === "pad") {
 		const pad = pads[ROCKETS.filter((x) => x.mode === "pad").indexOf(rk) % pads.length];
 		const out = { x: HUB.cx + (pad.x - HUB.cx) * 1.28, y: HUB.cy + (pad.y - HUB.cy) * 1.28 };
-		return wrap(`<circle cx="${out.x}" cy="${out.y}" r="16" fill="#ffc54d" class="pulse" pointer-events="none"/>${ship(out, pad.deg + 90, 40, { flame: false, cls: "shake" })}`, out, false);
+		const ring = rk.status.needsYou ? `<circle cx="${out.x}" cy="${out.y}" r="16" fill="#ffc54d" class="pulse" pointer-events="none"/>` : "";
+		return wrap(`${ring}${ship(out, pad.deg + 90, 40, { flame: false, cls: rk.status.needsYou ? "shake" : "" })}`, out, false);
 	}
 	if (rk.mode === "landed") {
 		const k = ROCKETS.filter((x) => x.station === rk.station && x.mode === "landed").indexOf(rk);
@@ -1003,7 +1005,7 @@ function rocketPanel(id) {
 		<div class="stats three">${budgets.map(([l, v]) => `<div class="stat"><b>${v}</b><span>${l}</span></div>`).join("")}</div>
 		${last ? `<div class="kicker">Last attempt</div><p><b>${esc(last.gate)}</b> ${esc(last.verdict)} · ${esc(when(last.at))}</p>${last.reasons.length ? `<ul class="plain">${last.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>` : ""}` : ""}
 		${kit ? `<div class="kicker">Kit Manifest</div>
-			<table class="kv"><tr><td>Harness</td><td>${esc(kit.harness)}</td></tr><tr><td>Profile</td><td><code>${esc(kit.profile)}</code></td></tr><tr><td>Procedure</td><td><code>${esc(kit.procedure)}</code></td></tr><tr><td>Denies</td><td>${kit.denies.length}</td></tr></table>
+			<table class="kv"><tr><td>Harness</td><td>${esc(kit.harness)}</td></tr><tr><td>Profile</td><td><code>${esc(kit.profile)}</code></td></tr><tr><td>Procedure</td><td><code>${esc(kit.procedure)}</code></td></tr></table>
 			<div class="kicker">Flight Rules · ${kit.flightRules.length}</div>${chips(kit.flightRules)}
 			<div class="kicker">Principles · ${kit.principles.length}</div>${chips(kit.principles)}
 			<div class="kicker">Station skills · ${kit.stationSkills.length}</div>${chips(kit.stationSkills)}` : ""}

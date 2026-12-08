@@ -15,7 +15,7 @@ const BASE = "b".repeat(40);
 
 function records() {
   const dir = mkdtempSync(join(tmpdir(), "status-"));
-  const input = (over: Partial<StatusInput> = {}): StatusInput => ({ missionId: "m-1", station: "site", recordsDir: dir, head: HEAD, docked: true, pullRequest: undefined, profile: UNPINNED_PROFILE, reviewLimit: 2, ...over });
+  const input = (over: Partial<StatusInput> = {}): StatusInput => ({ missionId: "m-1", station: "site", recordsDir: dir, head: HEAD, docked: true, packetReady: true, pullRequest: undefined, profile: UNPINNED_PROFILE, reviewLimit: 2, ...over });
   const lock = () => approveScope(dir, { briefDigest: "sha256:b", baseSha: BASE, allowedFiles: ["**"] });
   const attempt = (gate: "reproduce" | "fix", verdict: "accepted" | "refused" | "hold" | "infrastructure" | "safe-mode", reasons: string[] = [], head = HEAD) =>
     recordAttempt(dir, gate === "reproduce"
@@ -26,9 +26,10 @@ function records() {
   return { dir, input, lock, attempt, review };
 }
 
-test("a mission walks from approval to Land, one stage at a time, with pips that fill in order", () => {
+test("a mission walks from planning and approval to Land, one stage at a time, with pips that fill in order", () => {
   const r = records();
   const stage = (over?: Partial<StatusInput>) => missionStatus(r.input(over));
+  assert.deepEqual([stage({ packetReady: false }).stage, stage({ packetReady: false }).needsYou], ["planning", false]);
   assert.deepEqual([stage().stage, stage().needsYou], ["awaiting-approval", true]);
 
   r.lock();

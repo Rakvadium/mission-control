@@ -47,7 +47,7 @@ function landedMission(flightRecordsRoot: string, missionId: string): void {
   const records = join(flightRecordsRoot, missionId);
   const archive = join(records, "mission");
   mkdirSync(archive, { recursive: true });
-  writeFileSync(join(records, "state.json"), JSON.stringify({ missionId, station: "site", dock: { path: join(flightRecordsRoot, "..", "gone") }, kitDigest: "", pullRequest: 7 }));
+  writeFileSync(join(records, "state.json"), JSON.stringify({ missionId, station: "site", dock: { path: join(flightRecordsRoot, "..", "gone") }, pullRequest: 7 }));
   const paths = { log: join(archive, "mission.log"), anchor: join(records, "mission.anchor"), lock: join(records, "mission.log.lock") };
   const base = { missionId, scopeLockId: 1, steps: [], flakes: [] };
   at("2026-11-20T10:00:00Z", () => appendEntry(paths, missionId, "docked", { branch: `mission/${missionId}`, baseSha: SHA("0"), crewHarness: "claude-code" }));

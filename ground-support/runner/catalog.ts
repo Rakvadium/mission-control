@@ -16,6 +16,8 @@ export type Station = {
   readonly sim: boolean;
 };
 
+export type PinnedStation = Station & { readonly digest: string };
+
 export type Argv = readonly [string, ...string[]];
 
 export type CatalogCheck = Step & { readonly cases?: Argv };
@@ -67,6 +69,12 @@ export function readStation(catalogDir: string, name: string): Station {
     checks: list(raw, "checks", file).map((value) => catalogCheck(value, file)),
     sim: raw.sim === undefined ? false : typeof raw.sim === "boolean" ? raw.sim : fail(file, "sim"),
   };
+}
+
+export function readPinnedStation(catalogDir: string, name: string): PinnedStation {
+  const station = readStation(catalogDir, name);
+  const file = join(catalogDir, `${name}.md`);
+  return { ...station, digest: `sha256:${createHash("sha256").update(readFileSync(file)).digest("hex")}` };
 }
 
 export function jsonBlock(file: string): Record<string, unknown> {

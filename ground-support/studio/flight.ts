@@ -4,7 +4,7 @@ import { readStation } from "../runner/catalog.ts";
 import { type Context, collectStatuses, readMissionLog } from "../runner/cli.ts";
 import { GATE_KINDS, type GateKind, isGateKind } from "../runner/gate.ts";
 import type { LogEntry } from "../runner/mission-log.ts";
-import { CLI, firstParagraph, ROSTER, SUBMIT } from "./graph.ts";
+import { CLI, firstParagraph, ROSTER } from "./graph.ts";
 import { ItemError } from "./items.ts";
 import { MISSION_ID } from "./skyport.ts";
 
@@ -59,9 +59,9 @@ const STEPS: readonly StepSpec[] = [
   { id: "dock", lane: "capcom", kind: "step", label: "Dock", runs: ["mc dock"], rules: ["crew-writes-dock-only"], records: ["state.json", "kit.json"], logs: ["docked"] },
   { id: "explore", lane: "crew", kind: "step", stage: "Explore + plan", rules: ["crew-writes-dock-only"], template: "pre-launch-packet" },
   { id: "approve", lane: "flight-director", kind: "hold", stage: "Pre-launch approval", runs: ["mc approve"], records: ["scope-locks"], logs: ["approved"] },
-  { id: "test", lane: "crew", kind: "step", label: "Failing test", stage: "Reproduce", runs: ["submit.ts"], rules: ["crew-writes-dock-only", "no-secrets"] },
+  { id: "test", lane: "crew", kind: "step", label: "Failing test", stage: "Reproduce", rules: ["crew-writes-dock-only", "no-secrets"] },
   { id: "reproduce", lane: "runner", kind: "gate", stage: "Reproduce", gate: "reproduce", runs: ["mc reproduce"], records: ["gates"], logs: ["reproduce"] },
-  { id: "fix", lane: "crew", kind: "step", stage: "Fix", runs: ["submit.ts"], rules: ["crew-writes-dock-only", "no-secrets"] },
+  { id: "fix", lane: "crew", kind: "step", stage: "Fix", rules: ["crew-writes-dock-only", "no-secrets"] },
   { id: "verify", lane: "runner", kind: "gate", stage: "Verify", gate: "fix", runs: ["mc fix"], rules: ["no-secrets"], records: ["gates", "evidence"], logs: ["fix"] },
   { id: "push", lane: "capcom", kind: "step", label: "Push + PR", runs: ["mc push"], rules: ["no-push-to-main"], records: ["state.json"], logs: ["pushed"] },
   { id: "read", lane: "reviewer", kind: "step", stage: "Independent Review" },
@@ -161,7 +161,7 @@ export function flightPlan(root: string): FlightPlan {
       problems.push(`${profilePath} gates ${stage?.name} with ${gateCommand}, which the Flight Plan doesn't run`);
     }
     for (const command of spec.runs ?? []) {
-      const known = command === "submit.ts" ? existsSync(join(root, SUBMIT)) : new RegExp(`^\\s*${command}(?![\\w-])`, "m").test(usage);
+      const known = new RegExp(`^\\s*${command}(?![\\w-])`, "m").test(usage);
       if (!known) problems.push(`the runner has no ${command}`);
     }
     for (const record of spec.records ?? []) {

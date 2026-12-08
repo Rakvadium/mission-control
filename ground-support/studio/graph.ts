@@ -42,7 +42,6 @@ export const EDITABLE_DIRS = ["flight-rules", "modules", "profiles", "stations",
 export const EDITABLE_EXTS = new Set([".md", ".txt", ".json"]);
 export const ROSTER = "ground-support/crew-roster.json";
 export const CLI = "ground-support/runner/cli.ts";
-export const SUBMIT = "ground-support/runner/submit.ts";
 
 const EDGE_KIND: Partial<Record<NodeKind, EdgeKind>> = {
   role: "involves",
@@ -223,20 +222,6 @@ export function buildGraph(root: string): Graph {
       });
     }
   }
-  if (existsSync(join(root, SUBMIT))) {
-    add({
-      id: "command:submit.ts",
-      kind: "command",
-      name: "submit.ts",
-      label: "submit.ts",
-      description: "The Crew's only runner command: node ground-support/runner/submit.ts <mission-id>, which runs mc submit.",
-      path: SUBMIT,
-      line: 1,
-      order: 1000,
-      files: [SUBMIT],
-      meta: {},
-    });
-  }
 
   for (const { kind, dir } of FILE_KINDS) {
     const abs = join(root, dir);
@@ -334,7 +319,7 @@ export function buildGraph(root: string): Graph {
       matchers.push({ id: node.id, res: [new RegExp(slug, "g"), new RegExp(`\\b${escapeRegex(node.label)}\\b`, "gi")], masks: false });
     }
     if (node.kind === "command") {
-      const re = node.name === "submit.ts" ? /(?<![\w.-])submit\.ts(?![\w-])/g : new RegExp(`\\bmc ${escapeRegex(node.name)}(?![\\w-])`, "g");
+      const re = new RegExp(`\\bmc ${escapeRegex(node.name)}(?![\\w-])`, "g");
       matchers.push({ id: node.id, res: [re], masks: false });
     }
     if (node.kind === "role") matchers.push({ id: node.id, res: [new RegExp(`\\b${escapeRegex(node.label)}\\b(?! Roster)`, "g")], masks: false });

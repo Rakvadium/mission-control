@@ -14,7 +14,7 @@ export type ThreadView =
 export type Launcher = { readonly root: string; readonly env: Readonly<Record<string, string>>; readonly file: string };
 
 export const MISSING_CLI = "T3's command-line tool wasn't found; open T3 Code once, or set T3CODE_CLI_PATH";
-const PROVIDERS: Readonly<Record<string, string>> = { "claude-code": "claudeAgent", codex: "codex", antigravity: "antigravity", "grok-build": "grok", cursor: "cursor" };
+const PROVIDERS: Readonly<Record<string, string>> = { "claude-code": "claudeAgent", codex: "codex", antigravity: "antigravity", "grok-build": "grok", cursor: "cursor", muse: "muse" };
 const TIMEOUT_MS = 60_000;
 const TITLE_WORDS = 6;
 const TITLE_CHARS = 60;
