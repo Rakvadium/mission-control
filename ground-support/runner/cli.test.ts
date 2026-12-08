@@ -796,3 +796,18 @@ test("a quick-fix Profile runs verify without Reproduce or Review, and mc land -
   assert.match(h.output.join("\n"), /touched protected path\(s\): config\/prod\.json/);
   assert.equal(await h.run("land", "m-2", "--go"), 0, h.output.join("\n"));
 });
+
+test("dock and attach persist workflowRunId and role thread IDs into state.json and mc status", async () => {
+  const h = harness();
+  assert.equal(
+    await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md"), "--workflow", "wf-123", "--capcom-thread", "t-capcom"),
+    0,
+    h.output.join("\n"),
+  );
+  assert.equal(await h.run("attach", "m-1", "--role", "crew", "--thread", "t-crew"), 0, h.output.join("\n"));
+  h.output.length = 0;
+  assert.equal(await h.run("status", "m-1", "--json"), 0, h.output.join("\n"));
+  const status = JSON.parse(h.output.join("\n"));
+  assert.equal(status.workflowRunId, "wf-123");
+  assert.deepEqual(status.threads, { capcom: "t-capcom", crew: "t-crew" });
+});

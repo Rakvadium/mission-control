@@ -19,7 +19,7 @@ import { stage } from "./stage.ts";
 import { gradeMission, readScenario, resetScenario } from "./sim.ts";
 import { parseVerdict, recordReview, storedReviews } from "./review.ts";
 import { approveScope, type FlightPlan, requireScopeLock } from "./scope-lock.ts";
-import { type MissionStatus, missionStatus, unreadableStatus } from "./status.ts";
+import { type MissionStatus, missionStatus, type RoleThreads, unreadableStatus } from "./status.ts";
 import { verifyGate } from "./verify-gate.ts";
 
 export type Context = {
@@ -42,6 +42,8 @@ type MissionState = {
   readonly profile?: Profile;
   readonly dock: Dock;
   readonly pullRequest?: number;
+  readonly workflowRunId?: string;
+  readonly threads?: RoleThreads;
 };
 
 type TestArgs = { readonly check?: string; readonly file?: string; readonly name?: string };
@@ -53,14 +55,15 @@ const SUBMIT_GATE: Readonly<Record<GateKind, (context: Context, missionId: strin
   verify: (context, missionId) => runVerifyGate(context, missionId),
 };
 
-const ARITY: Readonly<Record<string, number>> = { status: 2, dock: 3, approve: 2, submit: 2, reproduce: 2, fix: 2, verify: 2, push: 2, review: 2, land: 2, recover: 3, "sim-reset": 3, "sim-grade": 3 };
+const ARITY: Readonly<Record<string, number>> = { status: 2, dock: 3, attach: 2, approve: 2, submit: 2, reproduce: 2, fix: 2, verify: 2, push: 2, review: 2, land: 2, recover: 3, "sim-reset": 3, "sim-grade": 3 };
 
 const REVIEW_ROUNDS = 2;
 
 const EXIT_FOR = { accepted: 0, refused: 1, infrastructure: 3, hold: 4, "safe-mode": 5 } as const;
 
 const USAGE = `usage:
-  mc dock <station> <mission-id> --brief <file> [--profile <name>] [--pre-launch <always|never|auto-if-low-risk>] [--land <always|never|auto-if-low-risk>]
+  mc dock <station> <mission-id> --brief <file> [--profile <name>] [--pre-launch <always|never|auto-if-low-risk>] [--land <always|never|auto-if-low-risk>] [--workflow <run-id>] [--capcom-thread <thread-id>]
+  mc attach <mission-id> [--role <role> --thread <thread-id>] [--workflow <run-id>]
   mc approve <mission-id> --allow <path-or-dir/**> [--allow <path-or-dir/**>]... [--stages <n>]
   mc submit <mission-id> [--check <check> --file <test file> --name <exact test name>]
   mc reproduce <mission-id> --check <check> --file <test file> --name <exact test name>
@@ -84,6 +87,9 @@ export async function main(argv: readonly string[], context: Context): Promise<n
         profile: { type: "string", default: "bug-fix" },
         "pre-launch": { type: "string" },
         land: { type: "string" },
+        workflow: { type: "string" },
+        "capcom-thread": { type: "string" },
+        role: { type: "string" },
         allow: { type: "string", multiple: true },
         stages: { type: "string" },
         verdict: { type: "string" },
@@ -110,7 +116,11 @@ export async function main(argv: readonly string[], context: Context): Promise<n
         return dock(context, need(first, "station"), need(second, "mission-id"), need(values.brief, "--brief"), values.profile, {
           preLaunch: values["pre-launch"],
           land: values.land,
+          workflowRunId: values.workflow,
+          capcomThreadId: values["capcom-thread"],
         });
+      case "attach":
+        return attach(context, need(first, "mission-id"), { role: values.role, threadId: values.thread, workflowRunId: values.workflow });
       case "approve":
         return approve(context, need(first, "mission-id"), values.allow ?? [], values.stages);
       case "submit":
@@ -174,7 +184,7 @@ function dock(
   missionId: string,
   briefFile: string,
   profileName: string,
-  holdOverrides: { readonly preLaunch?: string | undefined; readonly land?: string | undefined } = {},
+  options: { readonly preLaunch?: string | undefined; readonly land?: string | undefined; readonly workflowRunId?: string | undefined; readonly capcomThreadId?: string | undefined } = {},
 ): number {
   const station = readPinnedStation(context.catalogDir, stationName);
   const loaded = readProfile(join(context.missionControl, "profiles"), profileName);
@@ -182,8 +192,8 @@ function dock(
     ...loaded,
     holds: {
       ...loaded.holds,
-      preLaunch: holdOverrides.preLaunch === undefined ? loaded.holds.preLaunch : parseHoldPolicy(holdOverrides.preLaunch, "--pre-launch"),
-      land: holdOverrides.land === undefined ? loaded.holds.land : parseHoldPolicy(holdOverrides.land, "--land"),
+      preLaunch: options.preLaunch === undefined ? loaded.holds.preLaunch : parseHoldPolicy(options.preLaunch, "--pre-launch"),
+      land: options.land === undefined ? loaded.holds.land : parseHoldPolicy(options.land, "--land"),
     },
   };
   const brief = readFileSync(briefFile, "utf8");
@@ -203,7 +213,16 @@ function dock(
     git(created.stationPath, ["branch", "-D", created.branch]);
     throw error;
   }
-  const state: MissionState = { missionId, station: station.name, pinnedStation: station, profile, dock: created };
+  const threads: RoleThreads | undefined = options.capcomThreadId ? { capcom: options.capcomThreadId } : undefined;
+  const state: MissionState = {
+    missionId,
+    station: station.name,
+    pinnedStation: station,
+    profile,
+    dock: created,
+    ...(options.workflowRunId ? { workflowRunId: options.workflowRunId } : {}),
+    ...(threads === undefined ? {} : { threads }),
+  };
   writeState(context, state);
   const manifest = kitManifest(context.missionControl, created.path, context.roster.crew.harness, profile.name);
   writeFileSync(join(recordsDir(context, missionId), "kit.json"), `${JSON.stringify(manifest, null, 2)}\n`);
@@ -214,6 +233,7 @@ function dock(
     stationDigest: station.digest,
     profile: profile.name,
     profileDigest: profile.digest,
+    ...(options.workflowRunId ? { workflowRunId: options.workflowRunId } : {}),
   });
   context.print(`docked ${missionId} at ${created.path} on ${created.branch} from ${created.baseSha}, packed for ${context.roster.crew.harness}`);
   context.print(`flying the ${profile.name} Profile (${profile.digest}): gates ${profile.gates.join(", ")}, retry budget ${profile.retryBudget}`);
@@ -221,6 +241,38 @@ function dock(
   for (const line of crewKickoff(context.missionControl, created.path, missionId, profile.name)) {
     context.print(line);
   }
+  return 0;
+}
+
+function attach(
+  context: Context,
+  missionId: string,
+  input: { readonly role?: string | undefined; readonly threadId?: string | undefined; readonly workflowRunId?: string | undefined },
+): number {
+  const role = input.role?.trim();
+  const threadId = input.threadId?.trim();
+  const workflowRunId = input.workflowRunId?.trim();
+  if ((role === undefined) !== (threadId === undefined)) {
+    throw new Error("attach needs both --role and --thread together");
+  }
+  if ((role === undefined || role === "") && (workflowRunId === undefined || workflowRunId === "")) {
+    throw new Error("attach needs --role with --thread, or --workflow");
+  }
+  const state = readState(context, missionId);
+  const threads: RoleThreads | undefined =
+    role && threadId ? { ...(state.threads ?? {}), [role]: threadId } : state.threads;
+  const next: MissionState = {
+    ...state,
+    ...(workflowRunId ? { workflowRunId } : {}),
+    ...(threads === undefined ? {} : { threads }),
+  };
+  writeState(context, next);
+  appendEntry(logPaths(context, missionId), missionId, "linked", {
+    ...(role && threadId ? { role, threadId } : {}),
+    ...(workflowRunId ? { workflowRunId } : {}),
+  });
+  const parts = [role && threadId ? `${role}=${threadId}` : undefined, workflowRunId ? `workflow=${workflowRunId}` : undefined].filter(Boolean);
+  context.print(`linked ${missionId}: ${parts.join(", ")}`);
   return 0;
 }
 
@@ -441,6 +493,7 @@ function runReview(context: Context, missionId: string, verdictFile: string, thr
     crewProvider: crew.provider,
     reviewerProvider: reviewer.provider,
   });
+  writeState(context, { ...state, threads: { ...(state.threads ?? {}), reviewer: threadId } });
   appendEntry(logPaths(context, missionId), missionId, "reviewed", { sha: head, verdict: verdict.verdict, blocking: verdict.blocking.length, threadId });
   for (const finding of verdict.blocking) {
     context.print(`  - blocking: ${finding.summary}${finding.file === undefined ? "" : ` (${finding.file})`}`);
@@ -609,7 +662,19 @@ export function collectStatuses(context: Context, missionId?: string): MissionSt
       } catch {
         head = undefined;
       }
-      return missionStatus({ missionId: id, station: state.station, recordsDir: recordsDir(context, id), head, docked, packetReady, pullRequest: state.pullRequest, profile: profileOf(state), reviewLimit: REVIEW_ROUNDS });
+      return missionStatus({
+        missionId: id,
+        station: state.station,
+        recordsDir: recordsDir(context, id),
+        head,
+        docked,
+        packetReady,
+        pullRequest: state.pullRequest,
+        workflowRunId: state.workflowRunId,
+        threads: state.threads,
+        profile: profileOf(state),
+        reviewLimit: REVIEW_ROUNDS,
+      });
     } catch (error) {
       if (missionId !== undefined) throw error;
       return unreadableStatus(id, (error as Error).message, UNPINNED_PROFILE, REVIEW_ROUNDS);

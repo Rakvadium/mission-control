@@ -12,5 +12,5 @@
     "exactOptionalPropertyTypes": true,
     "types": ["node"]
   },
-  "include": ["*.ts", "../studio/*.ts"]
+  "include": ["*.ts", "../studio/*.ts", "../workflows/*.ts"]
 }

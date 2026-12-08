@@ -12,6 +12,8 @@ export type Stage = "planning" | "awaiting-approval" | GateKind | "push" | "revi
 
 export type Pip = "passed" | "current" | "refused" | "hold" | "pending";
 
+export type RoleThreads = Readonly<Record<string, string>>;
+
 export type MissionStatus = {
   readonly missionId: string;
   readonly station: string;
@@ -25,6 +27,8 @@ export type MissionStatus = {
   readonly head: string | undefined;
   readonly scopeLockId: number | undefined;
   readonly pullRequest: number | undefined;
+  readonly workflowRunId: string | undefined;
+  readonly threads: RoleThreads;
   readonly pips: Readonly<Partial<Record<GateKind, Pip>>> & { readonly review?: Pip; readonly go: Pip };
   readonly budget: { readonly charged: number; readonly retryBudget: number; readonly attempts: number; readonly ceiling: number; readonly reviewRounds: number; readonly reviewLimit: number };
   readonly lastAttempt: { readonly gate: string; readonly verdict: Verdict; readonly at: string; readonly reasons: readonly string[] } | undefined;
@@ -40,6 +44,8 @@ export type StatusInput = {
   readonly docked: boolean;
   readonly packetReady: boolean;
   readonly pullRequest: number | undefined;
+  readonly workflowRunId?: string | undefined;
+  readonly threads?: RoleThreads | undefined;
   readonly profile: ProfileSettings;
   readonly reviewLimit: number;
 };
@@ -65,6 +71,8 @@ export function unreadableStatus(missionId: string, problem: string, profile: Pr
     head: undefined,
     scopeLockId: undefined,
     pullRequest: undefined,
+    workflowRunId: undefined,
+    threads: {},
     pips: {
       ...Object.fromEntries(profile.gates.map((gate) => [gate, "pending" as const])),
       ...(profile.review === "none" ? {} : { review: "pending" as const }),
@@ -136,6 +144,8 @@ export function missionStatus(input: StatusInput): MissionStatus {
     head,
     scopeLockId: lock?.id,
     pullRequest: input.pullRequest,
+    workflowRunId: input.workflowRunId,
+    threads: input.threads ?? {},
     pips,
     budget: {
       charged: window.filter((a) => a.charged).length,
