@@ -74,7 +74,10 @@ The core principle: **scripts enforce, agents propose.** Agents draft, build and
 
 **Crew Roster** [ADAPTED] · MVP
 - Real: NASA announces crew assignments for each mission.
-- Factory: one config file in `ground-support/` that assigns a provider and model to each role (CAPCOM, Crew, Reviewer and panels). Each model runs in its vendor's harness: Anthropic in Claude Code, OpenAI in Codex, xAI in Grok Build, Google DeepMind in Antigravity. T3 orchestrates them.
+- Factory: one config file in `ground-support/crew-roster.json` that assigns a provider, harness and model to each role: CAPCOM, Crew, Reviewer, and sub-agent roles (`explorer`, `worker`). Each role pairs with its Role File in `modules/roles/`. T3 orchestrates them across all configured subscriptions.
+
+**Hold Policy** [FACTORY] · MVP
+- Factory: per-Hold rule (`always`, `never`, or `auto-if-low-risk`) configured in a Profile's `holds` block and overridable at `mc dock` (`--pre-launch`, `--land`). Under `auto-if-low-risk`, the runner evaluates mechanical blast-radius thresholds (`maxFiles`, `maxLines`, binary files, Station `protectedPaths`, clean checks with no retries/flakes, and clean review) and escalates to a Human Hold with exact reasons whenever any threshold trips.
 
 **Kit Adapter** [FACTORY] · MVP
 - Factory: Ground Support code that delivers Modules in the form the Crew's harness loads, when packing a mission. Modules are written once, as `SKILL.md` skills in `.agents/skills/` and instructions in `AGENTS.md`, which every harness reads. What each harness loads was measured and is recorded in `ground-support/harnesses.md`. Only Claude Code needs its skills adapted: the Dock exposes `.agents/skills/` as `.claude/skills/`, excluded from git. The adapter projects Home Repo skills and context only; it writes no per-harness permission denies, so every T3 harness can serve as Crew.

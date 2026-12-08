@@ -18,7 +18,7 @@ function simSetUp(sim = true, key: Record<string, unknown> | null = {}) {
   const { root, stationPath, origin } = makeStation({ "src/v.txt": "broken" });
   sh(stationPath, "tag", "scenario/v");
   const tagged = sh(stationPath, "rev-parse", "scenario/v");
-  const station: Station = { name: "sim", repository: "local/sim", path: stationPath, baseBranch: "main", env: [], testPaths: [], setup: [], checks: [], sim };
+  const station: Station = { name: "sim", repository: "local/sim", path: stationPath, baseBranch: "main", env: [], testPaths: [], protectedPaths: [], setup: [], checks: [], sim };
   const simKeys = join(root, "sim-keys");
   mkdirSync(join(simKeys, "v"), { recursive: true });
   writeFileSync(join(simKeys, "v", "key.json"), JSON.stringify(key === null ? null : { tag: "scenario/v", acceptance: "test/acceptance.test.js", ...key }));

@@ -24,6 +24,7 @@ export type KitManifest = {
   readonly harness: Harness;
   readonly flightRules: readonly string[];
   readonly principles: readonly string[];
+  readonly roles: readonly string[];
   readonly profile: string;
   readonly procedure: string;
   readonly stationSkills: readonly string[];
@@ -36,6 +37,7 @@ export function kitManifest(missionControl: string, dockPath: string, harness: H
     harness,
     flightRules: names(join(missionControl, "flight-rules"), (e) => e.isFile() && e.name.endsWith(".md")),
     principles: names(join(missionControl, "modules", "principles"), (e) => e.isDirectory()),
+    roles: names(join(missionControl, "modules", "roles"), (e) => e.isFile() && e.name.endsWith(".md")),
     profile: `profiles/${profile}.md`,
     procedure: `modules/procedures/${profile}.md`,
     stationSkills: names(join(dockPath, ".agents", "skills"), (e) => e.isDirectory()),
@@ -49,6 +51,8 @@ export function crewKickoff(missionControl: string, dockPath: string, missionId:
     `Brief: ${join(dockPath, ".mission", "brief.md")}`,
     `Profile: ${join(missionControl, "profiles", `${profile}.md`)}`,
     `Procedure: ${join(missionControl, "modules", "procedures", `${profile}.md`)}`,
+    `Roles: ${join(missionControl, "modules", "roles")}`,
+    `Crew Roster: ${join(missionControl, "ground-support", "crew-roster.json")}`,
     `Flight Rules: ${join(missionControl, "flight-rules")}`,
     `Pre-launch packet template: ${join(missionControl, "templates", "pre-launch-packet.md")}`,
     `Mission Control: ${missionControl}`,

@@ -34,7 +34,9 @@ test("the Catalog reads a Station's test paths and each check's optional cases c
   assert.equal(station.checks[1]?.cases, undefined);
   assert.equal(station.checks[1]?.outputCapBytes, 1024 * 1024);
   assert.equal(station.sim, false);
+  assert.deepEqual(station.protectedPaths, []);
   assert.equal(readStation(catalog(block({ ...valid, sim: true })), "s").sim, true);
+  assert.deepEqual(readStation(catalog(block({ ...valid, protectedPaths: ["package.json", "auth/**"] })), "s").protectedPaths, ["package.json", "auth/**"]);
 });
 
 test("an entry with no json block, or a missing or mistyped field, is rejected by name", () => {
@@ -45,6 +47,7 @@ test("an entry with no json block, or a missing or mistyped field, is rejected b
     ["empty argv", block({ ...valid, checks: [{ name: "x", argv: [], timeoutMs: 1 }] }), /"argv"/],
     ["string timeout", block({ ...valid, checks: [{ name: "x", argv: ["a"], timeoutMs: "1" }] }), /"timeoutMs"/],
     ["non-string test path", block({ ...valid, testPaths: [3] }), /"testPaths"/],
+    ["non-string protected path", block({ ...valid, protectedPaths: [""] }), /"protectedPaths"/],
     ["non-boolean sim", block({ ...valid, sim: "yes" }), /"sim"/],
     ["bad cases command", block({ ...valid, checks: [{ name: "x", argv: ["a"], timeoutMs: 1, cases: "node x" }] }), /"cases"/],
   ];
@@ -71,7 +74,7 @@ test("a Profile selects known gate kinds in an order the runner can run, and car
     [undefined, /"gates" is missing/],
     ["reproduce", /"gates" is missing/],
     [[], /names no gate/],
-    [["reproduce", "deploy"], /names "deploy", and the runner knows only reproduce, stage, fix/],
+    [["reproduce", "deploy"], /names "deploy", and the runner knows only reproduce, stage, fix, verify/],
     [["fix"], /runs the fix gate without the reproduce gate before it/],
     [["fix", "reproduce"], /runs the fix gate without the reproduce gate before it/],
     [["reproduce", "reproduce", "fix"], /runs the reproduce gate twice/],
@@ -83,6 +86,13 @@ test("a Profile selects known gate kinds in an order the runner can run, and car
     assert.throws(() => readProfile(catalog(block({ retryBudget: 3, gates })), "s"), message, JSON.stringify(gates));
   }
   assert.deepEqual(readProfile(catalog(block({ retryBudget: 3, gates: ["reproduce", "stage", "fix"] })), "s").gates, ["reproduce", "stage", "fix"]);
+  const quick = readProfile(
+    catalog(block({ retryBudget: 2, gates: ["verify"], plan: false, review: "none", holds: { preLaunch: "never", land: "auto-if-low-risk", lowRisk: { maxFiles: 2, maxLines: 20 } } })),
+    "s",
+  );
+  assert.deepEqual([quick.gates, quick.plan, quick.review, quick.holds], [["verify"], false, "none", { preLaunch: "never", land: "auto-if-low-risk", lowRisk: { maxFiles: 2, maxLines: 20 } }]);
+  assert.throws(() => readProfile(catalog(block({ retryBudget: 2, gates: ["verify"], review: "unknown" })), "s"), /"review"/);
+  assert.throws(() => readProfile(catalog(block({ retryBudget: 2, gates: ["verify"], holds: { land: "maybe" } })), "s"), /"holds\.land"/);
   assert.throws(() => readProfile(dir, "missing"), /no Profile named missing/);
   assert.throws(() => readProfile(dir, "../s"), /no Profile named \.\.\/s/);
 });

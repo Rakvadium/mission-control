@@ -32,6 +32,11 @@ export type StageRecord = {
   readonly stages: number;
 };
 
+export type VerifyRecord = {
+  readonly sha: string;
+  readonly evidencePath: string;
+};
+
 export type GateStep = { readonly name: string; readonly outcome: string; readonly expected: string };
 
 export type Verdict = "accepted" | "refused" | "hold" | "infrastructure" | "safe-mode";
@@ -51,13 +56,16 @@ type AttemptBase = {
 export type GateAttempt =
   | (AttemptBase & { readonly gate: "reproduce"; readonly record?: ReproduceRecord })
   | (AttemptBase & { readonly gate: "stage"; readonly record?: StageRecord })
-  | (AttemptBase & { readonly gate: "fix"; readonly record?: FixRecord });
+  | (AttemptBase & { readonly gate: "fix"; readonly record?: FixRecord })
+  | (AttemptBase & { readonly gate: "verify"; readonly record?: VerifyRecord });
 
 export type ReproduceAttempt = Extract<GateAttempt, { readonly gate: "reproduce" }>;
 
 export type StageAttempt = Extract<GateAttempt, { readonly gate: "stage" }>;
 
 export type FixAttempt = Extract<GateAttempt, { readonly gate: "fix" }>;
+
+export type VerifyAttempt = Extract<GateAttempt, { readonly gate: "verify" }>;
 
 export type GateKind = GateAttempt["gate"];
 
@@ -76,6 +84,7 @@ export const GATE_KINDS: Readonly<Record<GateKind, GateKindSpec>> = {
   reproduce: { title: "Reproduce", waiting: "the Crew is writing the failing test", needs: [], accepts: () => 1, takesTest: true, verifiesHead: false },
   stage: { title: "Stage", waiting: "the Crew is flying its Flight Plan", needs: ["reproduce"], accepts: (lock) => plannedStages(lock) - 1, takesTest: false, verifiesHead: false },
   fix: { title: "Fix", waiting: "the Crew is writing the fix", needs: ["reproduce"], accepts: () => 1, takesTest: false, verifiesHead: true },
+  verify: { title: "Verify", waiting: "the Crew is writing the change", needs: [], accepts: () => 1, takesTest: false, verifiesHead: true },
 };
 
 export function isGateKind(value: unknown): value is GateKind {

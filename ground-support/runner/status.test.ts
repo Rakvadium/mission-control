@@ -92,7 +92,7 @@ test("review changes send the mission back to Fix, and the round limit makes it 
 
 test("a one-Stage plan's Stage pip, which needs no acceptance, passes only once Reproduce has", () => {
   const r = records();
-  const profile = { name: "pathfinder", retryBudget: 3, gates: ["reproduce", "stage", "fix"] as const };
+  const profile = { ...UNPINNED_PROFILE, name: "pathfinder", gates: ["reproduce", "stage", "fix"] as const };
   approveScope(r.dir, { briefDigest: "sha256:b", baseSha: BASE, allowedFiles: ["**"], flightPlan: { stages: 1, packetDigest: "sha256:p" } });
   const approved = missionStatus(r.input({ profile }));
   assert.deepEqual([approved.stage, approved.pips.reproduce, approved.pips.stage], ["reproduce", "current", "pending"]);
@@ -101,6 +101,18 @@ test("a one-Stage plan's Stage pip, which needs no acceptance, passes only once 
   r.attempt("reproduce", "accepted");
   const fixing = missionStatus(r.input({ profile }));
   assert.deepEqual([fixing.stage, fixing.pips.reproduce, fixing.pips.stage, fixing.pips.fix], ["fix", "passed", "passed", "current"]);
+});
+
+test("a quick-fix Profile with verify gate and no review skips the Review stage and pip", () => {
+  const r = records();
+  const profile = { ...UNPINNED_PROFILE, name: "quick-fix", retryBudget: 2, gates: ["verify"] as const, plan: false, review: "none" as const };
+  r.lock();
+  const waiting = missionStatus(r.input({ profile }));
+  assert.deepEqual([waiting.stage, Object.keys(waiting.pips)], ["verify", ["verify", "go"]]);
+  recordAttempt(r.dir, { gate: "verify", missionId: "m-1", scopeLockId: 1, head: HEAD, verdict: "accepted", reasons: [], steps: [], charged: false, flakes: [], record: { sha: HEAD, evidencePath: "/e.json" } });
+  assert.equal(missionStatus(r.input({ profile })).stage, "push");
+  const ready = missionStatus(r.input({ profile, pullRequest: 5 }));
+  assert.deepEqual([ready.stage, ready.needsYou, ready.pips], ["awaiting-go", true, { verify: "passed", go: "hold" }]);
 });
 
 test("the Kit manifest is reported when Dock recorded one", () => {

@@ -51,11 +51,13 @@ test("parseHarness accepts every known T3 harness and refuses unknown ones", () 
   assert.throws(() => parseHarness("unknown"), /unknown harness/);
 });
 
-test("kitManifest lists the packed harness, Home Repo rules, principles, Profile, Procedure and Station skills", () => {
+test("kitManifest lists the packed harness, Home Repo rules, principles, roles, Profile, Procedure and Station skills", () => {
   const d = dockAt({ "a.txt": "a", ".agents/skills/verify-site/SKILL.md": SKILL });
   mkdirSync(join(d.missionControl, "flight-rules"), { recursive: true });
   mkdirSync(join(d.missionControl, "modules", "principles", "principle-prove-it-works"), { recursive: true });
+  mkdirSync(join(d.missionControl, "modules", "roles"), { recursive: true });
   writeFileSync(join(d.missionControl, "flight-rules", "no-secrets.md"), "# No secrets\n");
+  writeFileSync(join(d.missionControl, "modules", "roles", "explorer.md"), "# Explorer\n");
 
   packKit(d.dockPath, "antigravity");
   const manifest = kitManifest(d.missionControl, d.dockPath, "antigravity", "bug-fix");
@@ -64,6 +66,7 @@ test("kitManifest lists the packed harness, Home Repo rules, principles, Profile
     harness: "antigravity",
     flightRules: ["no-secrets"],
     principles: ["principle-prove-it-works"],
+    roles: ["explorer"],
     profile: "profiles/bug-fix.md",
     procedure: "modules/procedures/bug-fix.md",
     stationSkills: ["verify-site"],

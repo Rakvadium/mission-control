@@ -64,7 +64,7 @@ test("an entry's star system and planet design pass through to the Skyport, and 
   writeFileSync(join(catalogDir, "site.md"), `# site\n\nThe site.\n\n**Commissioned:** No.\n\n\`\`\`json\n${JSON.stringify(config, null, 2)}\n\`\`\`\n`);
   writeFileSync(join(catalogDir, "loose.md"), `# loose\n\nNo looks.\n\n\`\`\`json\n{ "system": "", "skyport": [1] }\n\`\`\`\n`);
 
-  assert.deepEqual(readStation(catalogDir, "site"), { name: "site", repository: "owner/site", path: root, baseBranch: "main", env: [], testPaths: [], setup: [], checks: [], sim: false });
+  assert.deepEqual(readStation(catalogDir, "site"), { name: "site", repository: "owner/site", path: root, baseBranch: "main", env: [], testPaths: [], protectedPaths: [], setup: [], checks: [], sim: false });
   const [loose, site] = stationCatalog(catalogDir);
   assert.equal(site?.problem, undefined);
   assert.equal(site?.system, "Andromeda");

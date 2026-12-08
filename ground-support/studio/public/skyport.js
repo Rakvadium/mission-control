@@ -58,8 +58,8 @@ let WORLD = [0, 0, W, H];
 const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 const stagesOf = (s) => [
-	...(s?.gates ?? []).map((g, i, all) => [g.title, all.length > 1 ? 0.25 + (i * 0.25) / (all.length - 1) : 0.5, g.kind]),
-	["Review", 0.72, "review"],
+	...(s?.gates ?? []).map((g, i, all) => [g.title, all.length > 1 ? 0.25 + (i * 0.25) / (all.length - 1) : 0.45, g.kind]),
+	...(s?.review === "none" ? [] : [["Review", 0.72, "review"]]),
 	["Your Go", 0.88, "go"],
 ];
 const laneStages = (st) => stagesOf(ROCKETS.find((r) => r.station === st.id && LANE_MODES.includes(r.mode) && !r.orbit)?.status);
@@ -1008,6 +1008,7 @@ function rocketPanel(id) {
 			<table class="kv"><tr><td>Harness</td><td>${esc(kit.harness)}</td></tr><tr><td>Profile</td><td><code>${esc(kit.profile)}</code></td></tr><tr><td>Procedure</td><td><code>${esc(kit.procedure)}</code></td></tr></table>
 			<div class="kicker">Flight Rules · ${kit.flightRules.length}</div>${chips(kit.flightRules)}
 			<div class="kicker">Principles · ${kit.principles.length}</div>${chips(kit.principles)}
+			${kit.roles?.length ? `<div class="kicker">Roles · ${kit.roles.length}</div>${chips(kit.roles)}` : ""}
 			<div class="kicker">Station skills · ${kit.stationSkills.length}</div>${chips(kit.stationSkills)}` : ""}
 		<div class="kicker">Mission Log</div>${log}
 		${backButton}`;

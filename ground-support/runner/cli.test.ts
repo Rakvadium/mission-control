@@ -458,6 +458,8 @@ test("dock prints the Crew's kickoff, opening with its Role File, with every pat
     `Brief: ${join(h.dockPath, ".mission", "brief.md")}`,
     `Profile: ${join(mc, "profiles", "bug-fix.md")}`,
     `Procedure: ${join(mc, "modules", "procedures", "bug-fix.md")}`,
+    `Roles: ${join(mc, "modules", "roles")}`,
+    `Crew Roster: ${join(mc, "ground-support", "crew-roster.json")}`,
     `Flight Rules: ${join(mc, "flight-rules")}`,
     `Pre-launch packet template: ${join(mc, "templates", "pre-launch-packet.md")}`,
     `Mission Control: ${mc}`,
@@ -594,10 +596,23 @@ test("dock pins the Profile in state.json, so editing the Profile afterwards nev
   const digest = `sha256:${createHash("sha256").update(readFileSync(profileFile)).digest("hex")}`;
   assert.equal(await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md")), 0, h.output.join("\n"));
   const statePath = join(h.root, "flight-records", "m-1", "state.json");
-  assert.deepEqual(JSON.parse(readFileSync(statePath, "utf8")).profile, { name: "bug-fix", digest, retryBudget: 3, gates: ["reproduce", "fix"] });
+  assert.deepEqual(JSON.parse(readFileSync(statePath, "utf8")).profile, {
+    name: "bug-fix",
+    digest,
+    retryBudget: 3,
+    gates: ["reproduce", "fix"],
+    plan: true,
+    review: "single",
+    holds: { preLaunch: "always", land: "always", lowRisk: { maxFiles: 3, maxLines: 40 } },
+  });
   assert.ok(h.output.includes(`flying the bug-fix Profile (${digest}): gates reproduce, fix, retry budget 3`), h.output.join("\n"));
 
-  writeFileSync(profileFile, readFileSync(profileFile, "utf8").replace('"retryBudget": 3, "gates": ["reproduce", "fix"]', '"retryBudget": 1, "gates": ["reproduce"]'));
+  writeFileSync(
+    profileFile,
+    readFileSync(profileFile, "utf8")
+      .replace('"retryBudget": 3', '"retryBudget": 1')
+      .replace('"gates": ["reproduce", "fix"]', '"gates": ["reproduce"]'),
+  );
   assert.equal(await h.run("approve", "m-1", "--allow", "app/**", "--allow", "tests/**"), 0, h.output.join("\n"));
   commit(h.dockPath, "tests/page.test.txt", "keeps the page");
   assert.equal(await h.run("submit", "m-1", "--check", "fixed", "--file", "tests/page.test.txt", "--name", "keeps the page"), 0, h.output.join("\n"));
@@ -634,7 +649,7 @@ test("dock refuses an unknown Profile, or one naming an unknown gate kind or an 
   const refusals: [string, string | undefined, RegExp][] = [
     ["chore", undefined, /no Profile named chore/],
     ["../profiles/bug-fix", undefined, /no Profile named \.\.\/profiles\/bug-fix/],
-    ["deploy", '"gates": ["reproduce", "deploy"]', /"gates" names "deploy", and the runner knows only reproduce, stage, fix/],
+    ["deploy", '"gates": ["reproduce", "deploy"]', /"gates" names "deploy", and the runner knows only reproduce, stage, fix, verify/],
     ["backwards", '"gates": ["fix", "reproduce"]', /runs the fix gate without the reproduce gate before it/],
     ["short", '"gates": ["reproduce"]', /ends with the reproduce gate, which doesn't verify HEAD/],
   ];
@@ -744,4 +759,40 @@ test("a Pathfinder mission flies its predicate, its Stages and the Fix gate, the
   h.output.length = 0;
   assert.equal(await h.run("status"), 0);
   assert.match(h.output.join("\n"), /landed\s+●●●●●\s+m-1\s+\(site\)/);
+});
+
+test("a quick-fix Profile runs verify without Reproduce or Review, and mc land --auto lands low-risk changes or holds when blast-radius limits trip", async () => {
+  const h = harness();
+  copyFileSync(join(import.meta.dirname, "..", "..", "profiles", "quick-fix.md"), join(h.context.missionControl, "profiles", "quick-fix.md"));
+  const stationFile = join(h.context.catalogDir, "site.md");
+  writeFileSync(
+    stationFile,
+    readFileSync(stationFile, "utf8").replace('"testPaths":', '"protectedPaths": ["config/**"],\n  "testPaths":'),
+  );
+  assert.equal(await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md"), "--profile", "quick-fix"), 0, h.output.join("\n"));
+  assert.equal(await h.run("approve", "m-1", "--allow", "app/**", "--allow", "config/**"), 0, h.output.join("\n"));
+  const head = commit(h.dockPath, "app/fix.txt", "small fix\n");
+  assert.equal(await h.run("submit", "m-1"), 0, h.output.join("\n"));
+  assert.equal(await h.run("push", "m-1"), 0, h.output.join("\n"));
+  h.output.length = 0;
+  assert.equal(await h.run("review", "m-1", "--verdict", writeReview(h, head), "--thread", "thread-1"), 1);
+  assert.match(h.output.join("\n"), /requires no Independent Review/);
+  assert.equal(await h.run("land", "m-1", "--auto"), 0, h.output.join("\n"));
+  assert.deepEqual(h.calls, [OPENED, `merge 5 ${head}`]);
+
+  writeFileSync(join(h.dockPath, ".mission", "mission-report.md"), "Outcome: met");
+  assert.equal(await h.run("recover", "m-1", "landed"), 0, h.output.join("\n"));
+
+  assert.equal(await h.run("dock", "site", "m-2", "--brief", join(h.root, "brief.md"), "--profile", "quick-fix", "--pre-launch", "never"), 0, h.output.join("\n"));
+  assert.equal(JSON.parse(readFileSync(join(h.root, "flight-records", "m-2", "state.json"), "utf8")).profile.holds.preLaunch, "never");
+  assert.equal(await h.run("approve", "m-2", "--allow", "app/**", "--allow", "config/**"), 0, h.output.join("\n"));
+  const dock2 = join(h.root, "docks", "site-m-2");
+  commit(dock2, "app/fix.txt", "ok\n");
+  commit(dock2, "config/prod.json", "{}\n");
+  assert.equal(await h.run("submit", "m-2"), 0, h.output.join("\n"));
+  assert.equal(await h.run("push", "m-2"), 0, h.output.join("\n"));
+  h.output.length = 0;
+  assert.equal(await h.run("land", "m-2", "--auto"), 4);
+  assert.match(h.output.join("\n"), /touched protected path\(s\): config\/prod\.json/);
+  assert.equal(await h.run("land", "m-2", "--go"), 0, h.output.join("\n"));
 });

@@ -44,5 +44,15 @@ A Profile that runs the Stage gate counts its budgets per Stage: only attempts s
 The runner reads this block at Dock and pins it to the mission:
 
 ```json
-{ "retryBudget": 3, "gates": ["reproduce", "stage", "fix"] }
+{
+  "retryBudget": 3,
+  "gates": ["reproduce", "stage", "fix"],
+  "plan": true,
+  "review": "single",
+  "holds": {
+    "preLaunch": "always",
+    "land": "always",
+    "lowRisk": { "maxFiles": 3, "maxLines": 40 }
+  }
+}
 ```

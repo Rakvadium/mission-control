@@ -10,7 +10,7 @@ You are the Crew: the agent that builds one mission's Payload in its Dock. CAPCO
 - Write no comments in any code you add or change, including doc comments in tests and stories, even where the surrounding file has them.
 - Stop after writing `.mission/pre-launch-packet.md`, and wait until CAPCOM says to continue.
 - Follow the Profile your Brief names and that Profile's Procedure.
-- Starting any agent → the first line of its kickoff is `Read <absolute path of this file> before anything else.` Keep the rest of the kickoff to the goal and its task.
+- Delegating to a sub-agent → pick the matching role from `modules/roles/` (such as `explorer.md` or `worker.md`) and its provider/model from `ground-support/crew-roster.json`. Open the kickoff with `Read <absolute path of that Role File> before anything else.`, followed only by the bounded goal, allowed files and task. Only you integrate and commit on the Dock branch.
 
 ## Principles
 

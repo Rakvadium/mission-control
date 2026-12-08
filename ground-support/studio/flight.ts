@@ -130,9 +130,12 @@ export function flightPlan(root: string): FlightPlan {
   } catch (error) {
     problems.push(`${ROSTER} can't be read: ${(error as Error).message}`);
   }
+  const usedLanes = new Set(STEPS.map((s) => s.lane));
   const lanes: Lane[] = [
     FLIGHT_DIRECTOR,
-    ...Object.entries(roster).map(([id, a]) => ({ id, label: id === "capcom" ? "CAPCOM" : `${id[0]?.toUpperCase()}${id.slice(1)}`, provider: a.provider ?? "", harness: a.harness ?? "", model: a.model ?? "" })),
+    ...Object.entries(roster)
+      .filter(([id]) => usedLanes.has(id))
+      .map(([id, a]) => ({ id, label: id === "capcom" ? "CAPCOM" : `${id[0]?.toUpperCase()}${id.slice(1)}`, provider: a.provider ?? "", harness: a.harness ?? "", model: a.model ?? "" })),
     RUNNER,
   ];
 
