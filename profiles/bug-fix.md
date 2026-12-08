@@ -42,8 +42,18 @@ The runner classifies each failure before anything counts against a budget.
 
 Only real failures are charged: a named test that ran with the wrong result, or a check that failed by exit code on the mission's code but passed on the base. A failure that passes when rerun once is a flake, logged and not charged. A check that also fails on the base is a base failure: a Hold for the Flight Director, not charged. Setup errors, timeouts and refusals before anything runs aren't charged either. These values are starting points to tune as real missions come in.
 
-The runner reads this block at Dock and pins it to the mission, so a later edit here changes only missions docked after it. `gates` selects, in order, the gate kinds the runner runs:
+The runner reads this block at Dock and pins it to the mission, so a later edit here changes only missions docked after it. `gates` selects, in order, the gate kinds the runner runs, while `plan`, `review` and `holds` configure the rest of the Playbook:
 
 ```json
-{ "retryBudget": 3, "gates": ["reproduce", "fix"] }
+{
+  "retryBudget": 3,
+  "gates": ["reproduce", "fix"],
+  "plan": true,
+  "review": "single",
+  "holds": {
+    "preLaunch": "always",
+    "land": "always",
+    "lowRisk": { "maxFiles": 3, "maxLines": 40 }
+  }
+}
 ```

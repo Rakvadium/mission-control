@@ -73,12 +73,10 @@ function harness(reviewerProvider = "openai", crewHarness: CrewHarness = "claude
   const context: Context = {
     missionControl: join(root, "mission-control"),
     simKeys: join(root, "sim-keys"),
-    backups: join(root, "backups"),
     catalogDir,
     docksRoot: join(root, "docks"),
     flightRecordsRoot: join(root, "flight-records"),
     scratchRoot: join(root, "scratch"),
-    userHome: join(root, "home"),
     env: process.env,
     forge: () => forge,
     roster: { crew: { provider: "anthropic", harness: crewHarness }, reviewer: { provider: reviewerProvider } },
@@ -140,7 +138,8 @@ test("a full mission: dock, reproduce, fix, push, land, recover", async () => {
   const archive = join(h.root, "flight-records", "m-1");
   assert.equal(existsSync(join(archive, "mission", "brief.md")), true);
   assert.equal(existsSync(join(archive, "state.json")), true);
-  assert.deepEqual(logKinds(join(archive, "mission", "mission.log")), ["docked", "approved", "reproduce", "fix", "pushed", "reviewed", "landed", "recovery"]);
+  assert.equal(existsSync(join(archive, "mission", "mission.log")), false);
+  assert.deepEqual(logKinds(join(archive, "mission.log")), ["docked", "approved", "reproduce", "fix", "pushed", "reviewed", "landed", "recovery"]);
   assert.equal(existsSync(h.dockPath), false);
 });
 
@@ -348,11 +347,12 @@ test("mc fix accepts a fix on top of the accepted Reproduce, and the mission log
   assert.equal(await h.run("fix", "m-1"), 0, h.output.join("\n"));
   assert.match(h.output.join("\n"), /Fix accepted/);
 
-  const kinds = readFileSync(join(h.dockPath, ".mission", "mission.log"), "utf8")
+  const kinds = readFileSync(join(h.root, "flight-records", "m-1", "mission.log"), "utf8")
     .split("\n")
     .filter(Boolean)
     .map((line) => JSON.parse(line.slice(line.indexOf(" ") + 1)).kind);
   assert.deepEqual(kinds, ["docked", "approved", "fix", "reproduce", "fix"]);
+  assert.equal(existsSync(join(h.dockPath, ".mission", "mission.log")), false);
 });
 
 test("mc review stores an approving verdict for HEAD in Flight Records, bound to the mission, Brief, Scope Lock and Reviewer thread", async () => {
@@ -447,19 +447,6 @@ test("submit runs Reproduce until one is accepted under the Scope Lock, then the
   assert.match(h.output.join("\n"), /unexpected arguments: land/);
 });
 
-test("once the Crew's permission settings change, every gated command refuses", async () => {
-  const h = harness();
-  const head = await dockAndFix(h);
-  writeFileSync(join(h.dockPath, ".claude", "settings.local.json"), JSON.stringify({ permissions: { deny: [] } }));
-
-  for (const argv of [["submit", "m-1"], ["fix", "m-1"], ["push", "m-1"], ["review", "m-1", "--verdict", writeReview(h, head), "--thread", "thread-1"], ["land", "m-1", "--go"]]) {
-    h.output.length = 0;
-    assert.equal(await h.run(...argv), 1, argv.join(" "));
-    assert.match(h.output.join("\n"), /permission settings in .* changed since Dock/, argv.join(" "));
-  }
-  assert.deepEqual(h.calls, []);
-});
-
 test("dock prints the Crew's kickoff, opening with its Role File, with every path absolute", async () => {
   const h = harness();
   assert.equal(await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md")), 0, h.output.join("\n"));
@@ -471,6 +458,8 @@ test("dock prints the Crew's kickoff, opening with its Role File, with every pat
     `Brief: ${join(h.dockPath, ".mission", "brief.md")}`,
     `Profile: ${join(mc, "profiles", "bug-fix.md")}`,
     `Procedure: ${join(mc, "modules", "procedures", "bug-fix.md")}`,
+    `Roles: ${join(mc, "modules", "roles")}`,
+    `Crew Roster: ${join(mc, "ground-support", "crew-roster.json")}`,
     `Flight Rules: ${join(mc, "flight-rules")}`,
     `Pre-launch packet template: ${join(mc, "templates", "pre-launch-packet.md")}`,
     `Mission Control: ${mc}`,
@@ -479,79 +468,42 @@ test("dock prints the Crew's kickoff, opening with its Role File, with every pat
   assert.equal(readFileSync(join(h.dockPath, ".mission", "brief.md"), "utf8"), readFileSync(join(h.root, "brief.md"), "utf8"));
 });
 
-test("dock refuses a Crew harness without measured permission denies, before any Dock exists", async () => {
-  const h = harness("openai", "antigravity");
-  assert.equal(await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md")), 1);
-  assert.match(h.output.join("\n"), /antigravity has no measured permission denies/);
-  assert.equal(existsSync(h.dockPath), false);
+test("every T3 Crew harness docks cleanly with no deny configs, including Antigravity and Muse", async () => {
+  for (const crewHarness of ["antigravity", "muse", "codex", "grok-build", "cursor"] as const) {
+    const h = harness("openai", crewHarness);
+    assert.equal(await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md")), 0, h.output.join("\n"));
+    const kit = JSON.parse(readFileSync(join(h.root, "flight-records", "m-1", "kit.json"), "utf8"));
+    assert.equal(kit.harness, crewHarness);
+    assert.equal(existsSync(join(h.dockPath, ".claude", "settings.local.json")), false);
+    assert.equal(existsSync(join(h.dockPath, ".codex")), false);
+    assert.equal(existsSync(join(h.dockPath, ".cursor")), false);
+    assert.equal(existsSync(join(h.root, "flight-records", "m-1", "mission.log")), true);
+    assert.equal(existsSync(join(h.dockPath, ".mission", "mission.log")), false);
+  }
 });
 
-test("a Codex Dock records the digest of both its Kit files, and a changed rules file stops every gated command", async () => {
-  const h = harness("openai", "codex");
-  assert.equal(await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md")), 0, h.output.join("\n"));
-  const kit = JSON.parse(readFileSync(join(h.root, "flight-records", "m-1", "kit.json"), "utf8"));
-  assert.equal(kit.harness, "codex");
-  assert.ok(kit.denies.some((rule: string) => rule.includes(`"git.exe"], "push"`)));
-  assert.equal(await h.run("approve", "m-1", "--allow", "app/**"), 0, h.output.join("\n"));
-  writeFileSync(join(h.dockPath, ".codex", "rules", "crew.rules"), "");
-
-  h.output.length = 0;
-  assert.equal(await h.run("fix", "m-1"), 1);
-  assert.match(h.output.join("\n"), /permission settings in .* changed since Dock/);
-  assert.deepEqual(h.calls, []);
-});
-
-test("dock refuses a Station that tracks a file the Kit writes, and leaves no Dock behind", async () => {
+test("dock pins the Station Catalog entry in state.json, so editing the Station afterwards never changes a flying mission's checks", async () => {
   const h = harness();
-  commit(h.stationPath, ".claude/settings.local.json", "{}");
-  sh(h.stationPath, "push", "-q", "origin", "main");
-  assert.equal(await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md")), 1);
-  assert.match(h.output.join("\n"), /the Station tracks \.claude\/settings\.local\.json/);
-  assert.equal(existsSync(h.dockPath), false);
-  assert.equal(sh(h.stationPath, "branch", "--list", "mission/m-1"), "");
-
-  sh(h.stationPath, "rm", "-q", "--cached", ".claude/settings.local.json");
-  sh(h.stationPath, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "untrack");
-  sh(h.stationPath, "push", "-q", "origin", "main");
-  h.output.length = 0;
+  const stationFile = join(h.context.catalogDir, "site.md");
+  const digest = `sha256:${createHash("sha256").update(readFileSync(stationFile)).digest("hex")}`;
   assert.equal(await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md")), 0, h.output.join("\n"));
+  const state = JSON.parse(readFileSync(join(h.root, "flight-records", "m-1", "state.json"), "utf8"));
+  assert.equal(state.pinnedStation.digest, digest);
+
+  writeFileSync(
+    stationFile,
+    `# site\n\n\`\`\`json\n${JSON.stringify({ repository: "owner/site", path: h.stationPath, baseBranch: "main", testPaths: ["**/*.test.txt"], setup: [], checks: [] }, null, 2)}\n\`\`\`\n`,
+  );
+  assert.equal(await h.run("approve", "m-1", "--allow", "app/**", "--allow", "tests/**"), 0, h.output.join("\n"));
+  commit(h.dockPath, "tests/page.test.txt", "keeps the page");
+  assert.equal(await h.run("reproduce", "m-1", "--check", "fixed", "--file", "tests/page.test.txt", "--name", "keeps the page"), 0, h.output.join("\n"));
+  commit(h.dockPath, "app/unrelated.txt");
+  assert.notEqual(await h.run("fix", "m-1"), 0);
+  commit(h.dockPath, "app/fix.txt");
+  assert.equal(await h.run("fix", "m-1"), 0, h.output.join("\n"));
 });
 
-test("a mission docked before kit.json existed is gated as a Claude Code mission, and an unknown harness in kit.json is refused", async () => {
-  const h = harness();
-  assert.equal(await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md")), 0, h.output.join("\n"));
-  assert.equal(await h.run("approve", "m-1", "--allow", "app/**"), 0, h.output.join("\n"));
-  const kitPath = join(h.root, "flight-records", "m-1", "kit.json");
-  const manifest = readFileSync(kitPath, "utf8");
-  rmSync(kitPath);
-
-  h.output.length = 0;
-  assert.equal(await h.run("fix", "m-1"), 1);
-  assert.match(h.output.join("\n"), /no accepted Reproduce/);
-
-  writeFileSync(kitPath, manifest.replace(`"claude-code"`, `"gemini"`));
-  h.output.length = 0;
-  assert.equal(await h.run("fix", "m-1"), 1);
-  assert.match(h.output.join("\n"), /unknown harness gemini/);
-});
-
-test("a gated command refuses a Codex Dock its harness doesn't trust, and goes on once the Dock is trusted", async () => {
-  const h = harness("openai", "codex");
-  assert.equal(await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md")), 0, h.output.join("\n"));
-  assert.equal(await h.run("approve", "m-1", "--allow", "app/**"), 0, h.output.join("\n"));
-
-  h.output.length = 0;
-  assert.equal(await h.run("fix", "m-1"), 1);
-  assert.match(h.output.join("\n"), /codex doesn't trust .* trust it in .*config\.toml before the Crew starts/);
-
-  mkdirSync(join(h.root, "home", ".codex"), { recursive: true });
-  writeFileSync(join(h.root, "home", ".codex", "config.toml"), `[projects.${JSON.stringify(h.dockPath)}]\ntrust_level = "trusted"\n`);
-  h.output.length = 0;
-  assert.equal(await h.run("fix", "m-1"), 1);
-  assert.match(h.output.join("\n"), /no accepted Reproduce/);
-});
-
-test("mc status reports each mission's stage as it flies, and dock records the Kit manifest", async () => {
+test("mc status reports planning until the pre-launch packet exists, then walks each stage, and dock records the Kit manifest", async () => {
   const h = harness();
   const stageOf = async () => {
     h.output.length = 0;
@@ -561,8 +513,9 @@ test("mc status reports each mission's stage as it flies, and dock records the K
   assert.equal(await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md")), 0, h.output.join("\n"));
   const kit = JSON.parse(readFileSync(join(h.root, "flight-records", "m-1", "kit.json"), "utf8"));
   assert.equal(kit.harness, "claude-code");
-  assert.ok(kit.denies.includes("Bash(git push *)"));
-  assert.equal((await stageOf()).stage, "awaiting-approval");
+  assert.deepEqual([(await stageOf()).stage, (await stageOf()).needsYou], ["planning", false]);
+  writeFileSync(join(h.dockPath, ".mission", "pre-launch-packet.md"), "Readback: fix it");
+  assert.deepEqual([(await stageOf()).stage, (await stageOf()).needsYou], ["awaiting-approval", true]);
 
   assert.equal(await h.run("approve", "m-1", "--allow", "app/**", "--allow", "tests/**"), 0, h.output.join("\n"));
   commit(h.dockPath, "tests/page.test.txt", "keeps the page");
@@ -586,8 +539,13 @@ test("collectStatuses lists missions that need you first, then those in flight, 
   const h = harness();
   const records = (id: string) => join(h.root, "flight-records", id);
   for (const id of ["m-4", "m-2", "m-3", "m-1"]) {
+    const dock = join(h.root, "docks", id);
     mkdirSync(records(id), { recursive: true });
-    writeFileSync(join(records(id), "state.json"), JSON.stringify({ missionId: id, station: "site", dock: { path: join(h.root, "docks", id) }, kitDigest: "" }));
+    mkdirSync(join(dock, ".mission"), { recursive: true });
+    if (id === "m-1" || id === "m-3") {
+      writeFileSync(join(dock, ".mission", "pre-launch-packet.md"), "Readback: ready");
+    }
+    writeFileSync(join(records(id), "state.json"), JSON.stringify({ missionId: id, station: "site", dock: { path: dock } }));
   }
   mkdirSync(join(h.root, "flight-records", "sims"));
   const approval = { briefDigest: "sha256:b", baseSha: "b".repeat(40), allowedFiles: ["**"] };
@@ -601,7 +559,10 @@ test("collectStatuses lists missions that need you first, then those in flight, 
 
 test("one mission with corrupt records is reported as unreadable and needs you, and the rest still load", () => {
   const h = harness();
-  for (const [id, text] of [["m-1", JSON.stringify({ missionId: "m-1", station: "site", dock: { path: join(h.root, "docks", "m-1") }, kitDigest: "" })], ["m-2", "{ not json"]] as [string, string][]) {
+  const dock = join(h.root, "docks", "m-1");
+  mkdirSync(join(dock, ".mission"), { recursive: true });
+  writeFileSync(join(dock, ".mission", "pre-launch-packet.md"), "Readback: ready");
+  for (const [id, text] of [["m-1", JSON.stringify({ missionId: "m-1", station: "site", dock: { path: dock } })], ["m-2", "{ not json"]] as [string, string][]) {
     mkdirSync(join(h.root, "flight-records", id), { recursive: true });
     writeFileSync(join(h.root, "flight-records", id, "state.json"), text);
   }
@@ -635,10 +596,23 @@ test("dock pins the Profile in state.json, so editing the Profile afterwards nev
   const digest = `sha256:${createHash("sha256").update(readFileSync(profileFile)).digest("hex")}`;
   assert.equal(await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md")), 0, h.output.join("\n"));
   const statePath = join(h.root, "flight-records", "m-1", "state.json");
-  assert.deepEqual(JSON.parse(readFileSync(statePath, "utf8")).profile, { name: "bug-fix", digest, retryBudget: 3, gates: ["reproduce", "fix"] });
+  assert.deepEqual(JSON.parse(readFileSync(statePath, "utf8")).profile, {
+    name: "bug-fix",
+    digest,
+    retryBudget: 3,
+    gates: ["reproduce", "fix"],
+    plan: true,
+    review: "single",
+    holds: { preLaunch: "always", land: "always", lowRisk: { maxFiles: 3, maxLines: 40 } },
+  });
   assert.ok(h.output.includes(`flying the bug-fix Profile (${digest}): gates reproduce, fix, retry budget 3`), h.output.join("\n"));
 
-  writeFileSync(profileFile, readFileSync(profileFile, "utf8").replace('"retryBudget": 3, "gates": ["reproduce", "fix"]', '"retryBudget": 1, "gates": ["reproduce"]'));
+  writeFileSync(
+    profileFile,
+    readFileSync(profileFile, "utf8")
+      .replace('"retryBudget": 3', '"retryBudget": 1')
+      .replace('"gates": ["reproduce", "fix"]', '"gates": ["reproduce"]'),
+  );
   assert.equal(await h.run("approve", "m-1", "--allow", "app/**", "--allow", "tests/**"), 0, h.output.join("\n"));
   commit(h.dockPath, "tests/page.test.txt", "keeps the page");
   assert.equal(await h.run("submit", "m-1", "--check", "fixed", "--file", "tests/page.test.txt", "--name", "keeps the page"), 0, h.output.join("\n"));
@@ -675,7 +649,7 @@ test("dock refuses an unknown Profile, or one naming an unknown gate kind or an 
   const refusals: [string, string | undefined, RegExp][] = [
     ["chore", undefined, /no Profile named chore/],
     ["../profiles/bug-fix", undefined, /no Profile named \.\.\/profiles\/bug-fix/],
-    ["deploy", '"gates": ["reproduce", "deploy"]', /"gates" names "deploy", and the runner knows only reproduce, stage, fix/],
+    ["deploy", '"gates": ["reproduce", "deploy"]', /"gates" names "deploy", and the runner knows only reproduce, stage, fix, verify/],
     ["backwards", '"gates": ["fix", "reproduce"]', /runs the fix gate without the reproduce gate before it/],
     ["short", '"gates": ["reproduce"]', /ends with the reproduce gate, which doesn't verify HEAD/],
   ];
@@ -781,8 +755,59 @@ test("a Pathfinder mission flies its predicate, its Stages and the Fix gate, the
   assert.deepEqual([waiting.stage, Object.values(waiting.pips)], ["awaiting-go", ["passed", "passed", "passed", "passed", "hold"]]);
   assert.equal(await h.run("land", "m-1", "--go"), 0, h.output.join("\n"));
   assert.deepEqual(h.calls, [OPENED, `merge 5 ${head}`]);
-  assert.deepEqual(logKinds(join(h.dockPath, ".mission", "mission.log")).filter((kind) => ["reproduce", "stage", "fix"].includes(kind)), ["reproduce", "stage", "fix", "fix"]);
+  assert.deepEqual(logKinds(join(h.root, "flight-records", "m-1", "mission.log")).filter((kind) => ["reproduce", "stage", "fix"].includes(kind)), ["reproduce", "stage", "fix", "fix"]);
   h.output.length = 0;
   assert.equal(await h.run("status"), 0);
   assert.match(h.output.join("\n"), /landed\s+●●●●●\s+m-1\s+\(site\)/);
+});
+
+test("a quick-fix Profile runs verify without Reproduce or Review, and mc land --auto lands low-risk changes or holds when blast-radius limits trip", async () => {
+  const h = harness();
+  copyFileSync(join(import.meta.dirname, "..", "..", "profiles", "quick-fix.md"), join(h.context.missionControl, "profiles", "quick-fix.md"));
+  const stationFile = join(h.context.catalogDir, "site.md");
+  writeFileSync(
+    stationFile,
+    readFileSync(stationFile, "utf8").replace('"testPaths":', '"protectedPaths": ["config/**"],\n  "testPaths":'),
+  );
+  assert.equal(await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md"), "--profile", "quick-fix"), 0, h.output.join("\n"));
+  assert.equal(await h.run("approve", "m-1", "--allow", "app/**", "--allow", "config/**"), 0, h.output.join("\n"));
+  const head = commit(h.dockPath, "app/fix.txt", "small fix\n");
+  assert.equal(await h.run("submit", "m-1"), 0, h.output.join("\n"));
+  assert.equal(await h.run("push", "m-1"), 0, h.output.join("\n"));
+  h.output.length = 0;
+  assert.equal(await h.run("review", "m-1", "--verdict", writeReview(h, head), "--thread", "thread-1"), 1);
+  assert.match(h.output.join("\n"), /requires no Independent Review/);
+  assert.equal(await h.run("land", "m-1", "--auto"), 0, h.output.join("\n"));
+  assert.deepEqual(h.calls, [OPENED, `merge 5 ${head}`]);
+
+  writeFileSync(join(h.dockPath, ".mission", "mission-report.md"), "Outcome: met");
+  assert.equal(await h.run("recover", "m-1", "landed"), 0, h.output.join("\n"));
+
+  assert.equal(await h.run("dock", "site", "m-2", "--brief", join(h.root, "brief.md"), "--profile", "quick-fix", "--pre-launch", "never"), 0, h.output.join("\n"));
+  assert.equal(JSON.parse(readFileSync(join(h.root, "flight-records", "m-2", "state.json"), "utf8")).profile.holds.preLaunch, "never");
+  assert.equal(await h.run("approve", "m-2", "--allow", "app/**", "--allow", "config/**"), 0, h.output.join("\n"));
+  const dock2 = join(h.root, "docks", "site-m-2");
+  commit(dock2, "app/fix.txt", "ok\n");
+  commit(dock2, "config/prod.json", "{}\n");
+  assert.equal(await h.run("submit", "m-2"), 0, h.output.join("\n"));
+  assert.equal(await h.run("push", "m-2"), 0, h.output.join("\n"));
+  h.output.length = 0;
+  assert.equal(await h.run("land", "m-2", "--auto"), 4);
+  assert.match(h.output.join("\n"), /touched protected path\(s\): config\/prod\.json/);
+  assert.equal(await h.run("land", "m-2", "--go"), 0, h.output.join("\n"));
+});
+
+test("dock and attach persist workflowRunId and role thread IDs into state.json and mc status", async () => {
+  const h = harness();
+  assert.equal(
+    await h.run("dock", "site", "m-1", "--brief", join(h.root, "brief.md"), "--workflow", "wf-123", "--capcom-thread", "t-capcom"),
+    0,
+    h.output.join("\n"),
+  );
+  assert.equal(await h.run("attach", "m-1", "--role", "crew", "--thread", "t-crew"), 0, h.output.join("\n"));
+  h.output.length = 0;
+  assert.equal(await h.run("status", "m-1", "--json"), 0, h.output.join("\n"));
+  const status = JSON.parse(h.output.join("\n"));
+  assert.equal(status.workflowRunId, "wf-123");
+  assert.deepEqual(status.threads, { capcom: "t-capcom", crew: "t-crew" });
 });

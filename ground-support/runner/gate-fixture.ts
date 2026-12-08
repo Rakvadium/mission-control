@@ -44,6 +44,7 @@ export function gateStation(seed: Record<string, string> = {}, extra: { setup?: 
     baseBranch: "main",
     env: [],
     testPaths: ["**/*.test.txt"],
+    protectedPaths: [],
     setup: extra.setup ?? [],
     checks: [
       { name: "tests", ...node(""), cases: [process.execPath, join(tools, "wrapper.cjs")] },

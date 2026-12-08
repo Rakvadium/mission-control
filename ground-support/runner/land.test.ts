@@ -100,6 +100,7 @@ test("only a stored review for this SHA, mission, Brief and current Scope Lock c
   assert.match(refusal(facts({ reviews: [review(), changes] })).join(), /requests changes, with 1 blocking/);
   assert.match(refusal(facts({ reviews: [review({ verdict: "request-changes" })] })).join(), /requests changes/);
   assert.equal(decideLand(facts({ reviews: [changes, review()] })).go, true);
+  assert.equal(decideLand(facts({ reviews: [], reviewRequired: false })).go, true);
 });
 
 test("a change outside the allowed files is refused and named", () => {

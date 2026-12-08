@@ -12,7 +12,6 @@ test("every node kind is built from its source", () => {
     "command:approve",
     "command:dock",
     "command:sim-reset",
-    "command:submit.ts",
     "principle:principle-misnamed",
     "principle:principle-prove-it-works",
     "procedure:bug-fix",
@@ -65,7 +64,6 @@ test("references become typed edges with their exact file and line", () => {
   assert.equal(edge(graph, "profile:bug-fix", "template:pre-launch-packet")?.kind, "uses");
   assert.equal(edge(graph, "procedure:bug-fix", "profile:bug-fix")?.kind, "flies");
   assert.equal(edge(graph, "procedure:bug-fix", "principle:principle-prove-it-works")?.kind, "applies");
-  assert.equal(edge(graph, "procedure:bug-fix", "command:submit.ts")?.kind, "runs");
   assert.equal(edge(graph, "principle:principle-prove-it-works", "rule:no-secrets")?.kind, "follows");
   assert.equal(edge(graph, "rule:land-on-go", "command:approve")?.kind, "runs");
 });
@@ -74,7 +72,6 @@ test("a role with a Role File carries it, and its references become the role's e
   assert.deepEqual(graph.nodes.find((n) => n.id === "role:crew")?.files, ["ground-support/crew-roster.json", "modules/roles/crew.md"]);
   assert.deepEqual(graph.nodes.find((n) => n.id === "role:capcom")?.files, ["ground-support/crew-roster.json"]);
   assert.equal(edge(graph, "role:crew", "principle:principle-prove-it-works")?.kind, "applies");
-  assert.equal(edge(graph, "role:crew", "command:submit.ts")?.kind, "runs");
 });
 
 test("a procedure mention is not also read as its Profile, and text outside the steps is not scanned", () => {

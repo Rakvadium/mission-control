@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
-import { CLI, EDITABLE_DIRS, EDITABLE_EXTS, ROSTER, SUBMIT } from "./graph.ts";
+import { CLI, EDITABLE_DIRS, EDITABLE_EXTS, ROSTER } from "./graph.ts";
 
 export class ItemError extends Error {}
 export class ConflictError extends Error {}
@@ -10,7 +10,7 @@ export const ITEM_KINDS = ["rule", "principle", "procedure", "profile", "station
 export type ItemKind = (typeof ITEM_KINDS)[number];
 
 export const NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
-const READ_ONLY = [ROSTER, CLI, SUBMIT];
+const READ_ONLY = [ROSTER, CLI];
 
 export const hash = (content: string): string => createHash("sha1").update(content).digest("hex");
 export const toPosix = (p: string): string => p.split(sep).join("/");

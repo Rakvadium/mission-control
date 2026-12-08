@@ -61,6 +61,8 @@ export function createDock(request: DockRequest): Dock {
 export function removeDock(dock: Dock, docksRoot: string): void {
   if (worktreeAt(dock.stationPath, dock.path) !== undefined) {
     removeWorktree(dock.stationPath, dock.path);
+  } else if (existsSync(dock.path)) {
+    rmSync(dock.path, { recursive: true, force: true, maxRetries: 3 });
   }
   const lock = lockPath(docksRoot, dock.station);
   if (existsSync(lock) && readLock(lock) === dock.missionId) {

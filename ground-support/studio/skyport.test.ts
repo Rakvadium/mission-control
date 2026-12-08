@@ -64,7 +64,7 @@ test("an entry's star system and planet design pass through to the Skyport, and 
   writeFileSync(join(catalogDir, "site.md"), `# site\n\nThe site.\n\n**Commissioned:** No.\n\n\`\`\`json\n${JSON.stringify(config, null, 2)}\n\`\`\`\n`);
   writeFileSync(join(catalogDir, "loose.md"), `# loose\n\nNo looks.\n\n\`\`\`json\n{ "system": "", "skyport": [1] }\n\`\`\`\n`);
 
-  assert.deepEqual(readStation(catalogDir, "site"), { name: "site", repository: "owner/site", path: root, baseBranch: "main", env: [], testPaths: [], setup: [], checks: [], sim: false });
+  assert.deepEqual(readStation(catalogDir, "site"), { name: "site", repository: "owner/site", path: root, baseBranch: "main", env: [], testPaths: [], protectedPaths: [], setup: [], checks: [], sim: false });
   const [loose, site] = stationCatalog(catalogDir);
   assert.equal(site?.problem, undefined);
   assert.equal(site?.system, "Andromeda");
@@ -96,8 +96,8 @@ function flight(): { context: Context; dock: string; records: string } {
   const dock = join(root, "docks", "site-m-1");
   mkdirSync(records, { recursive: true });
   mkdirSync(join(dock, ".mission"), { recursive: true });
-  writeFileSync(join(records, "state.json"), JSON.stringify({ missionId: "m-1", station: "site", dock: { path: dock }, kitDigest: "" }));
-  const paths = { log: join(dock, ".mission", "mission.log"), anchor: join(records, "mission.anchor"), lock: join(records, "mission.log.lock") };
+  writeFileSync(join(records, "state.json"), JSON.stringify({ missionId: "m-1", station: "site", dock: { path: dock } }));
+  const paths = { log: join(records, "mission.log"), anchor: join(records, "mission.anchor"), lock: join(records, "mission.log.lock") };
   appendEntry(paths, "m-1", "docked", { branch: "mission/m-1", crewHarness: "claude-code" });
   appendEntry(paths, "m-1", "fix", { verdict: "refused", head: "a".repeat(40), reasons: ["lint failed"] });
   const context = {
@@ -106,10 +106,16 @@ function flight(): { context: Context; dock: string; records: string } {
   return { context, dock, records };
 }
 
-test("a mission's detail reads its Mission Log from the Dock while it flies, and from Flight Records once recovered", () => {
+test("a mission's detail reads its Mission Log from Flight Records while it flies and once recovered, and tracks packet readiness", () => {
   const { context, dock, records } = flight();
+  const planning = missionDetail(context, "m-1");
+  assert.equal(planning?.status.stage, "planning");
+  assert.equal(planning?.status.needsYou, false);
+
+  writeFileSync(join(dock, ".mission", "pre-launch-packet.md"), "Readback: fix it");
   const docked = missionDetail(context, "m-1");
   assert.equal(docked?.status.stage, "awaiting-approval");
+  assert.equal(docked?.status.needsYou, true);
   assert.deepEqual(docked?.log.map((e) => [e.seq, e.kind, e.summary]), [
     [1, "docked", "on mission/m-1 · packed for claude-code"],
     [2, "fix", "refused · lint failed"],
@@ -123,8 +129,8 @@ test("a mission's detail reads its Mission Log from the Dock while it flies, and
 });
 
 test("a mission's detail reports a log that fails its chain, and finds nothing for an unknown or unsafe mission id", () => {
-  const { context, dock } = flight();
-  writeFileSync(join(dock, ".mission", "mission.log"), "");
+  const { context, records } = flight();
+  writeFileSync(join(records, "mission.log"), "");
   const detail = missionDetail(context, "m-1");
   assert.deepEqual(detail?.log, []);
   assert.match(detail?.logProblem ?? "", /anchor records entry 2/);

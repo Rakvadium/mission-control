@@ -4,7 +4,7 @@
   "type": "module",
   "engines": { "node": ">=22.18" },
   "scripts": {
-    "test": "node --test \"**/*.test.ts\" \"../studio/*.test.ts\"",
+    "test": "node --test \"**/*.test.ts\" \"../studio/*.test.ts\" \"../workflows/*.test.ts\"",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

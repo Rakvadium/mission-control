@@ -16,11 +16,11 @@ How the Crew flies the [Pathfinder Profile](../../profiles/pathfinder.md) when n
 
 ## Predicate
 
-Commit only the predicate's test files, in one commit directly on the base, then submit: `node <Mission Control>/ground-support/runner/submit.ts <mission-id> --check <check> --file <file> --name <exact name>`. The Reproduce gate confirms it fails on the base while everything else passes.
+Commit only the predicate's test files, in one commit directly on the base, then stop and report the predicate's check, file and exact name. The Reproduce gate confirms it fails on the base while everything else passes.
 
 ## Stages
 
-Each Stage is an experiment, and every submission spends one of the N Stages the plan binds. State the hypothesis and make the smallest change that tests it. Measure it locally against the predicate and the baseline on the real artifact, never a self-report; when something passes too easily, suspect the measurement first. Discard an attempt that didn't advance, with `git reset --hard` to the last accepted Stage, and try again. Commit and submit only a Stage that advanced, with `node <Mission Control>/ground-support/runner/submit.ts <mission-id>`. The runner runs the Stage gate for Stages 1 to N−1 and the Fix gate for Stage N, and tells you which.
+Each Stage is an experiment, and every verification spends one of the N Stages the plan binds. State the hypothesis and make the smallest change that tests it. Measure it locally against the predicate and the baseline on the real artifact, never a self-report; when something passes too easily, suspect the measurement first. Discard an attempt that didn't advance, with `git reset --hard` to the last accepted Stage, and try again. Commit only a Stage that advanced, then stop and report ready. The runner runs the Stage gate for Stages 1 to N−1 and the Fix gate for Stage N outside the Crew.
 
 - An accepted Stage can't be undone or replaced without a new approval: stop and report instead.
 - Never touch the predicate's test files before Stage N. Never skip or weaken the predicate. Stay inside the allowed files.
