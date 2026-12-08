@@ -28,6 +28,7 @@ export type PlanEdge = { readonly from: string; readonly to: string; readonly ki
 
 export type FlightPlan = {
   readonly profile: { readonly name: string; readonly title: string; readonly path: string; readonly description: string };
+  readonly profiles: readonly string[];
   readonly lanes: readonly Lane[];
   readonly steps: readonly PlanStep[];
   readonly edges: readonly PlanEdge[];
@@ -101,25 +102,105 @@ function tableUnder(raw: string, heading: string): string[][] {
   return rows.slice(2);
 }
 
-export function flightPlan(root: string): FlightPlan {
+function dynamicSpecs(
+  settings: { readonly gates: readonly GateKind[]; readonly plan: boolean; readonly review: string; readonly holds: { readonly preLaunch: string; readonly land: string } },
+): { readonly steps: readonly StepSpec[]; readonly loops: readonly (Omit<PlanEdge, "label"> & { readonly label: string })[] } {
+  const steps: StepSpec[] = [
+    { id: "brief", lane: "capcom", kind: "step", label: "Brief", template: "mission-brief" },
+    { id: "dock", lane: "capcom", kind: "step", label: "Dock", runs: ["mc dock"], rules: ["crew-writes-dock-only"], records: ["state.json", "kit.json"], logs: ["docked"] },
+  ];
+  const loops: (Omit<PlanEdge, "label"> & { readonly label: string })[] = [];
+  if (settings.plan) {
+    steps.push({ id: "explore", lane: "crew", kind: "step", label: "Explore + plan", rules: ["crew-writes-dock-only"], template: "pre-launch-packet" });
+  }
+  steps.push({
+    id: "approve",
+    lane: "flight-director",
+    kind: "hold",
+    label: settings.holds.preLaunch === "always" ? "Pre-launch approval" : `Scope (${settings.holds.preLaunch})`,
+    runs: ["mc approve"],
+    records: ["scope-locks"],
+    logs: ["approved"],
+  });
+  loops.push({ from: "approve", to: "recover", kind: "refuse", label: "Rejection → Recovery" });
+  let lastCrewStep = "approve";
+  for (const gate of settings.gates) {
+    const crewId = `crew-${gate}`;
+    const gateId = `gate-${gate}`;
+    const crewLabel = gate === "reproduce" ? "Failing test" : gate === "stage" ? "Flight Stages" : gate === "verify" ? "Change" : "Fix";
+    steps.push({ id: crewId, lane: "crew", kind: "step", label: crewLabel, rules: ["crew-writes-dock-only", "no-secrets"] });
+    steps.push({
+      id: gateId,
+      lane: "runner",
+      kind: "gate",
+      label: GATE_KINDS[gate].title,
+      gate,
+      runs: [gate === "stage" ? "mc submit" : `mc ${gate}`],
+      rules: ["no-secrets"],
+      records: gate === "fix" || gate === "verify" ? ["gates", "evidence"] : ["gates"],
+      logs: [gate],
+    });
+    loops.push({ from: gateId, to: crewId, kind: "refuse", label: `Recycle to ${crewLabel}` });
+    loops.push({ from: gateId, to: "flight-director", kind: "hold", label: "Hold, base failure or Safe Mode" });
+    lastCrewStep = crewId;
+  }
+  steps.push({ id: "push", lane: "capcom", kind: "step", label: "Push + PR", runs: ["mc push"], rules: ["no-push-to-main"], records: ["state.json"], logs: ["pushed"] });
+  if (settings.review !== "none") {
+    steps.push({ id: "read", lane: "reviewer", kind: "step", label: "Independent Review" });
+    steps.push({ id: "review", lane: "runner", kind: "gate", label: "Review", runs: ["mc review"], rules: ["verified-before-land"], records: ["reviews"], logs: ["reviewed"] });
+    loops.push({ from: "review", to: lastCrewStep, kind: "refuse", label: "Recycle on blocking findings" });
+    loops.push({ from: "review", to: "flight-director", kind: "hold", label: "second round requests changes" });
+  }
+  steps.push({
+    id: "land",
+    lane: "flight-director",
+    kind: "hold",
+    label: settings.holds.land === "always" ? "Go to land" : `Land (${settings.holds.land})`,
+    runs: ["mc land"],
+    rules: ["land-on-go", "verified-before-land"],
+    records: ["land.json"],
+    logs: ["landed", "land-refused", "land-hold"],
+  });
+  loops.push({ from: "land", to: lastCrewStep, kind: "refuse", label: "Request changes" });
+  steps.push({ id: "recover", lane: "capcom", kind: "step", label: "Recovery", runs: ["mc recover"], template: "mission-report", records: ["mission"], logs: ["recovery"] });
+  return { steps, loops };
+}
+
+export function flightPlan(root: string, requestedProfile?: string): FlightPlan {
   const problems: string[] = [];
-  const profilePath = `profiles/${PROFILE}.md`;
+  const profilesDir = join(root, "profiles");
+  const profiles = existsSync(profilesDir)
+    ? readdirSync(profilesDir).filter((f) => f.endsWith(".md")).map((f) => f.slice(0, -3)).sort()
+    : [];
+  const selected = requestedProfile && /^[a-z0-9][a-z0-9-]*$/.test(requestedProfile) ? requestedProfile : PROFILE;
+  const profilePath = `profiles/${selected}.md`;
   const profileRaw = existsSync(join(root, profilePath)) ? readFileSync(join(root, profilePath), "utf8") : "";
   if (profileRaw === "") problems.push(`${profilePath} is missing`);
   const stages: ProfileStage[] = tableUnder(profileRaw, "## Stages").map(([number = "", name = "", owner = "", gate = "", onFailure = ""]) => ({ number: Number(number), name, owner, gate, onFailure }));
   const budgets = tableUnder(profileRaw, "## Budgets").map(([limit = "", value = ""]) => ({ limit, value }));
   let retryBudget: number | null = null;
   let gates: unknown = null;
+  let planFlag = true;
+  let reviewPolicy = "single";
+  let holds = { preLaunch: "always", land: "always" };
   try {
     const block = /```json\r?\n([\s\S]*?)\r?\n```/.exec(profileRaw)?.[1];
-    const settings = block === undefined ? {} : (JSON.parse(block) as { retryBudget?: unknown; gates?: unknown });
+    const settings = block === undefined ? {} : (JSON.parse(block) as { retryBudget?: unknown; gates?: unknown; plan?: unknown; review?: unknown; holds?: { preLaunch?: unknown; land?: unknown } });
     retryBudget = typeof settings.retryBudget === "number" && Number.isInteger(settings.retryBudget) && settings.retryBudget > 0 ? settings.retryBudget : null;
     gates = settings.gates ?? null;
+    if (typeof settings.plan === "boolean") planFlag = settings.plan;
+    if (typeof settings.review === "string") reviewPolicy = settings.review;
+    if (typeof settings.holds?.preLaunch === "string") holds = { ...holds, preLaunch: settings.holds.preLaunch };
+    if (typeof settings.holds?.land === "string") holds = { ...holds, land: settings.holds.land };
   } catch {
     retryBudget = null;
   }
   if (retryBudget === null) problems.push(`${profilePath} has no retryBudget for the runner`);
-  const drawn = STEPS.flatMap((spec) => (spec.gate === undefined ? [] : [spec.gate]));
+  const isBugFix = selected === PROFILE;
+  const knownGates = Array.isArray(gates) ? gates.filter(isGateKind) : [];
+  const dynamic = isBugFix ? null : dynamicSpecs({ gates: knownGates, plan: planFlag, review: reviewPolicy, holds });
+  const specs = dynamic ? dynamic.steps : STEPS;
+  const drawn = specs.flatMap((spec) => (spec.gate === undefined ? [] : [spec.gate]));
   if (JSON.stringify(gates) !== JSON.stringify(drawn)) problems.push(`${profilePath} selects the gates ${JSON.stringify(gates)}, but the Flight Plan draws ${drawn.join(", ")}`);
 
   let roster: Record<string, Record<string, string>> = {};
@@ -130,7 +211,7 @@ export function flightPlan(root: string): FlightPlan {
   } catch (error) {
     problems.push(`${ROSTER} can't be read: ${(error as Error).message}`);
   }
-  const usedLanes = new Set(STEPS.map((s) => s.lane));
+  const usedLanes = new Set(specs.map((s) => s.lane));
   const lanes: Lane[] = [
     FLIGHT_DIRECTOR,
     ...Object.entries(roster)
@@ -149,9 +230,9 @@ export function flightPlan(root: string): FlightPlan {
     const names = [literal, ...[...runnerSource.matchAll(new RegExp(`const (\\w+) = ${literal};`, "g"))].map((m) => m[1] ?? "")];
     return writers.some((chunk) => names.some((name) => new RegExp(`(?<![\\w-])${name}(?![\\w-])`).test(chunk)));
   };
-  const logKinds =new Set([...runnerSource.matchAll(/appendEntry\([^"]*"([a-z-]+)"/g)].map((m) => m[1]));
+  const logKinds = new Set([...runnerSource.matchAll(/appendEntry\([^"]*"([a-z-]+)"/g)].map((m) => m[1]));
 
-  const steps: PlanStep[] = STEPS.map((spec) => {
+  const steps: PlanStep[] = specs.map((spec) => {
     const stage = spec.stage === undefined ? null : stages.find((s) => s.name === spec.stage) ?? null;
     const lane = lanes.find((l) => l.id === spec.lane);
     if (lane === undefined) problems.push(`${spec.id} sits on a lane the Crew Roster doesn't list: ${spec.lane}`);
@@ -202,22 +283,26 @@ export function flightPlan(root: string): FlightPlan {
       writes: [...(spec.records ?? []).map((r) => (r.includes(".") ? r : `${r}/`)), ...(spec.logs ?? []).map((k) => `mission.log: ${k}`)],
     };
   });
-  for (const stage of stages) {
-    const kinds = STEPS.filter((s) => s.stage === stage.name).map((s) => s.kind);
-    if (kinds.length === 0) {
-      problems.push(`${profilePath} Stage ${stage.number}, ${stage.name}, has no place on the Flight Plan`);
-      continue;
+  if (isBugFix) {
+    for (const stage of stages) {
+      const kinds = STEPS.filter((s) => s.stage === stage.name).map((s) => s.kind);
+      if (kinds.length === 0) {
+        problems.push(`${profilePath} Stage ${stage.number}, ${stage.name}, has no place on the Flight Plan`);
+        continue;
+      }
+      const automatic = stage.gate.startsWith("Automatic");
+      const hold = stage.gate.startsWith("Built-in Hold");
+      if (kinds.includes("gate") !== automatic) problems.push(automatic ? `${profilePath} makes ${stage.name} an automatic gate, which the Flight Plan doesn't draw` : `${profilePath} doesn't make ${stage.name} an automatic gate`);
+      if (kinds.includes("hold") !== hold) problems.push(hold ? `${profilePath} makes ${stage.name} a Built-in Hold, which the Flight Plan doesn't draw` : `${profilePath} doesn't make ${stage.name} a Built-in Hold`);
+      if (automatic && !/`mc [a-z-]+`/.test(stage.gate)) problems.push(`${profilePath} names no mc command for the ${stage.name} gate`);
     }
-    const automatic = stage.gate.startsWith("Automatic");
-    const hold = stage.gate.startsWith("Built-in Hold");
-    if (kinds.includes("gate") !== automatic) problems.push(automatic ? `${profilePath} makes ${stage.name} an automatic gate, which the Flight Plan doesn't draw` : `${profilePath} doesn't make ${stage.name} an automatic gate`);
-    if (kinds.includes("hold") !== hold) problems.push(hold ? `${profilePath} makes ${stage.name} a Built-in Hold, which the Flight Plan doesn't draw` : `${profilePath} doesn't make ${stage.name} a Built-in Hold`);
-    if (automatic && !/`mc [a-z-]+`/.test(stage.gate)) problems.push(`${profilePath} names no mc command for the ${stage.name} gate`);
   }
 
+  const mainIds = dynamic ? specs.map((s) => s.id) : MAIN;
+  const activeLoops = dynamic ? dynamic.loops : LOOPS;
   const edges: PlanEdge[] = [
-    ...MAIN.slice(1).map((to, i) => ({ from: MAIN[i] ?? "", to, kind: "main" as const, label: "" })),
-    ...LOOPS.map((loop) => {
+    ...mainIds.slice(1).map((to, i) => ({ from: mainIds[i] ?? "", to, kind: "main" as const, label: "" })),
+    ...activeLoops.map((loop) => {
       const stage = steps.find((s) => s.id === loop.from)?.stage;
       const label = typeof loop.label === "string" ? loop.label : stage ? loop.label(stage) : "";
       return { from: loop.from, to: loop.to, kind: loop.kind, label };
@@ -225,7 +310,8 @@ export function flightPlan(root: string): FlightPlan {
   ];
 
   return {
-    profile: { name: PROFILE, title: /^#\s+(.+)$/m.exec(profileRaw)?.[1]?.trim() ?? PROFILE, path: profilePath, description: firstParagraph(profileRaw) },
+    profile: { name: selected, title: /^#\s+(.+)$/m.exec(profileRaw)?.[1]?.trim() ?? selected, path: profilePath, description: firstParagraph(profileRaw) },
+    profiles,
     lanes,
     steps,
     edges,

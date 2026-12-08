@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
+import { isHoldPolicy } from "../runner/policy.ts";
 import { runCheck } from "../runner/run-check.ts";
 import { type ChecklistItem, inspectStation } from "./commission.ts";
 import { ItemError } from "./items.ts";
@@ -47,11 +48,20 @@ export function capcomFlags(root: string): string[] {
   return ["--provider", provider, "--model", roster.capcom.model];
 }
 
-export function capcomMessage(request: string, station: string, missionId?: string): string {
+export type LaunchOptions = {
+  readonly profile?: string | undefined;
+  readonly preLaunch?: string | undefined;
+  readonly land?: string | undefined;
+};
+
+export function capcomMessage(request: string, station: string, missionId?: string, options?: LaunchOptions): string {
   const lines = [request.trim()];
   const name = station.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   if (!new RegExp(`(?<![\\w-])${name}(?![\\w-])`).test(request)) lines.push(`Station: ${station}`);
   if (missionId !== undefined) lines.push(`Use mission id ${missionId}.`);
+  if (options?.profile) lines.push(`Profile: ${options.profile}`);
+  if (options?.preLaunch) lines.push(`Pre-launch hold: ${options.preLaunch}`);
+  if (options?.land) lines.push(`Land hold: ${options.land}`);
   return lines.join("\n");
 }
 
@@ -119,12 +129,23 @@ export async function launchMission(launcher: Launcher, input: Record<string, un
   if (request === "") throw new ItemError("the request is empty; say what CAPCOM should do");
   const given = String(input.missionId ?? "").trim();
   if (given !== "" && !MISSION_ID.test(given)) throw new ItemError("a mission id is lowercase letters, digits and hyphens, at most 40, like fix-nav-404");
-  return startCapcom(launcher, station, request, given === "" ? undefined : given, at);
+  const profile = String(input.profile ?? "").trim();
+  if (profile !== "" && !/^[a-z0-9][a-z0-9-]*$/.test(profile)) throw new ItemError(`invalid Profile name: ${profile}`);
+  const preLaunch = String(input.preLaunch ?? "").trim();
+  if (preLaunch !== "" && !isHoldPolicy(preLaunch)) throw new ItemError(`invalid pre-launch hold policy: ${preLaunch}`);
+  const land = String(input.land ?? "").trim();
+  if (land !== "" && !isHoldPolicy(land)) throw new ItemError(`invalid land hold policy: ${land}`);
+  const options: LaunchOptions = {
+    ...(profile ? { profile } : {}),
+    ...(preLaunch ? { preLaunch } : {}),
+    ...(land ? { land } : {}),
+  };
+  return startCapcom(launcher, station, request, given === "" ? undefined : given, at, options);
 }
 
-async function startCapcom(launcher: Launcher, station: string, request: string, missionId: string | undefined, at: Date): Promise<{ threadId: string; title: string }> {
+async function startCapcom(launcher: Launcher, station: string, request: string, missionId: string | undefined, at: Date, options?: LaunchOptions): Promise<{ threadId: string; title: string }> {
   const title = capcomTitle(request, missionId);
-  const out = await t3(launcher, ["thread", "start", "--title", title, ...capcomFlags(launcher.root), "--json", launcher.root, "-"], capcomMessage(request, station, missionId));
+  const out = await t3(launcher, ["thread", "start", "--title", title, ...capcomFlags(launcher.root), "--json", launcher.root, "-"], capcomMessage(request, station, missionId, options));
   const json = parse(out);
   const threadId = [json?.threadId, (json?.thread as Record<string, unknown> | undefined)?.threadId, json?.id].find((id) => typeof id === "string" && id !== "") as string | undefined
     ?? /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.exec(out)?.[0];

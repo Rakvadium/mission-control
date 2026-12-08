@@ -9,7 +9,7 @@ const LANE_COLORS = ["var(--hold)", "var(--info)", "var(--go)", "#ff9fd0", "#c9b
 
 const DEFAULT_LANES = [["flight-director", "Flight Director"], ["capcom", "CAPCOM"], ["crew", "Crew"], ["reviewer", "Reviewer"], ["runner", "Runner"]].map(([id, label]) => ({ id, label, provider: "", model: "" }));
 
-const flight = { plan: null, planError: "", statuses: [], sims: new Set(), mission: null, log: null, logError: "", shown: null, timer: 0, ticket: 0, keyStep: null };
+const flight = { profile: "bug-fix", plan: null, planError: "", statuses: [], sims: new Set(), mission: null, log: null, logError: "", shown: null, timer: 0, ticket: 0, keyStep: null };
 const lanesNow = () => flight.plan?.lanes ?? DEFAULT_LANES;
 
 const laneTop = (lanes, id) => TOP + Math.max(0, lanes.findIndex((l) => l.id === id)) * LANE_H;
@@ -111,7 +111,16 @@ function renderPlan() {
 		$("#plan-canvas").innerHTML = `<p class="problem pad">${esc(flight.planError || "Loading the Flight Plan…")}</p>`;
 		return;
 	}
-	$("#plan-sub").textContent = `${plan.profile.title} Profile · ${plan.profile.path}`;
+	const profiles = plan.profiles?.length ? plan.profiles : [plan.profile.name];
+	const select = profiles.length > 1
+		? `<select id="plan-profile" aria-label="Profile">${profiles.map((p) => `<option value="${esc(p)}"${p === plan.profile.name ? " selected" : ""}>${esc(p)}</option>`).join("")}</select> · `
+		: "";
+	$("#plan-sub").innerHTML = `${select}${esc(plan.profile.title)} Profile · ${esc(plan.profile.path)}`;
+	$("#plan-profile")?.addEventListener("change", (e) => {
+		flight.profile = e.target.value;
+		flight.keyStep = null;
+		loadPlan();
+	});
 	const { at, width, height } = planLayout(plan);
 	const order = { hold: 0, refuse: 1, main: 2 };
 	const edges = [...plan.edges].sort((a, b) => order[a.kind] - order[b.kind]).map((e) => edgeSvg(e, plan, at)).join("");
@@ -300,7 +309,7 @@ async function getJson(path) {
 
 async function loadPlan() {
 	try {
-		flight.plan = await getJson("/api/flight-plan");
+		flight.plan = await getJson(`/api/flight-plan?profile=${encodeURIComponent(flight.profile)}`);
 	} catch (error) {
 		flight.planError = `Couldn't load the Flight Plan: ${error.message}`;
 	}

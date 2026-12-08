@@ -13,6 +13,7 @@ import { launchCommissioning, launchMission, type Launcher, launchUpkeep, messag
 import { readPrefs, ROCKET_COLORS, setProposalState, setRocketColor } from "./prefs.ts";
 import { proposalBacklog } from "./proposals.ts";
 import { homeInventory, missionDetail, stationCatalog } from "./skyport.ts";
+import { answerWorkflowHold, listWorkflowQuestions, showWorkflowRun } from "./workflows.ts";
 
 const root = resolve(import.meta.dirname, "..", "..");
 const trashDir = join(import.meta.dirname, ".trash");
@@ -108,11 +109,14 @@ async function route(req: IncomingMessage, res: ServerResponse, url: URL): Promi
     const detail = missionDetail(homeContext(), url.searchParams.get("id") ?? "");
     return detail ? send(res, 200, detail) : send(res, 404, { error: "no such mission in Flight Records" });
   }
-  if (req.method === "GET" && url.pathname === "/api/flight-plan") return send(res, 200, flightPlan(root));
+  if (req.method === "GET" && url.pathname === "/api/flight-plan") return send(res, 200, flightPlan(root, url.searchParams.get("profile") ?? undefined));
   if (req.method === "GET" && url.pathname === "/api/flight-log") {
     const log = flightLog(homeContext(), url.searchParams.get("mission") ?? "");
     return log ? send(res, 200, log) : send(res, 404, { error: "no such mission in Flight Records" });
   }
+  if (req.method === "GET" && url.pathname === "/api/workflows/questions") return send(res, 200, { questions: await listWorkflowQuestions(root, commandEnv()) });
+  if (req.method === "GET" && url.pathname === "/api/workflows/run") return send(res, 200, await showWorkflowRun(root, commandEnv(), url.searchParams.get("id")));
+  if (req.method === "POST" && url.pathname === "/api/workflows/signal") return send(res, 200, await answerWorkflowHold(root, commandEnv(), await readJson(req)));
 
   if (req.method === "GET" && url.pathname === "/api/events") {
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });

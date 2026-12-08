@@ -245,8 +245,15 @@ test("the Studio serves the Flight Plan and a mission's Flight Log read-only fro
       output += chunk.toString();
     }
     const base = output.match(/http:\/\/localhost:\d+/)![0];
-    const plan = (await (await fetch(`${base}/api/flight-plan`)).json()) as { problems: string[]; steps: unknown[] };
+    const plan = (await (await fetch(`${base}/api/flight-plan`)).json()) as { problems: string[]; steps: unknown[]; profiles: string[] };
     assert.deepEqual([plan.problems, plan.steps.length], [[], 13]);
+    assert.ok(plan.profiles.includes("quick-fix") && plan.profiles.includes("pathfinder"));
+    const quick = (await (await fetch(`${base}/api/flight-plan?profile=quick-fix`)).json()) as { profile: { name: string }; problems: string[]; steps: { id: string; kind: string }[]; lanes: { id: string }[] };
+    assert.equal(quick.profile.name, "quick-fix");
+    assert.deepEqual(quick.problems, []);
+    assert.equal(quick.steps.some((s) => s.id === "review"), false);
+    assert.equal(quick.lanes.some((l) => l.id === "reviewer"), false);
+    assert.ok(quick.steps.some((s) => s.id === "gate-verify" && s.kind === "gate"));
     const res = await fetch(`${base}/api/flight-log?mission=m-1`);
     const log = (await res.json()) as { missionId: string; events: { title: string }[]; stage: string };
     assert.deepEqual([res.status, log.missionId, log.stage, log.events.length, log.events.at(-1)?.title], [200, "m-1", "recovered", 11, "Recovered · landed"]);

@@ -41,3 +41,6 @@ export const messageCapcom = (threadId, text) => call("/api/launches/message", s
 export const showThread = (id) => call(`/api/launches/thread?id=${encodeURIComponent(id)}`);
 export const setRocketColor = (missionId, color) => call("/api/prefs/rocket", sendJson("PUT", { missionId, color }));
 export const setProposalState = (id, state) => call("/api/proposals", sendJson("PUT", { id, state }));
+export const listQuestions = () => call("/api/workflows/questions");
+export const showWorkflow = (id) => call(`/api/workflows/run?id=${encodeURIComponent(id)}`);
+export const signalWorkflow = (fields) => call("/api/workflows/signal", sendJson("POST", fields));

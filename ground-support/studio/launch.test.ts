@@ -53,8 +53,12 @@ function launcher(behavior = CANNED): Launcher & { calls: () => Call[] } {
   return { root, env: baseEnv({ T3CODE_CLI_PATH: t3.cli }), file: join(root, "launches.json"), calls: t3.calls };
 }
 
-test("CAPCOM's message is the request, then the Station when the request doesn't name it, then the mission id", () => {
+test("CAPCOM's message is the request, then the Station when the request doesn't name it, then the mission id and Playbook options", () => {
   assert.equal(capcomMessage("  The nav link 404s.\nRepro: click Blog.  ", "caleb-mills-dev", "fix-nav"), "The nav link 404s.\nRepro: click Blog.\nStation: caleb-mills-dev\nUse mission id fix-nav.");
+  assert.equal(
+    capcomMessage("Fix typo in footer.", "caleb-mills-dev", "fix-typo", { profile: "quick-fix", preLaunch: "never", land: "auto-if-low-risk" }),
+    "Fix typo in footer.\nStation: caleb-mills-dev\nUse mission id fix-typo.\nProfile: quick-fix\nPre-launch hold: never\nLand hold: auto-if-low-risk",
+  );
   assert.equal(capcomMessage("Bug on caleb-mills-dev: the nav link 404s.", "caleb-mills-dev"), "Bug on caleb-mills-dev: the nav link 404s.");
   assert.equal(capcomMessage("Bug on caleb-mills-dev-old: x", "caleb-mills-dev"), "Bug on caleb-mills-dev-old: x\nStation: caleb-mills-dev");
   assert.equal(capcomTitle("Bug on caleb-mills-dev: the nav link 404s on mobile", "fix-nav"), "CAPCOM: fix-nav");
