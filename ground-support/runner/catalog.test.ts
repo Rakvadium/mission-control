@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { readProfile, readStation } from "./catalog.ts";
 
@@ -35,6 +35,13 @@ test("the Catalog reads a Station's test paths and each check's optional cases c
   assert.equal(station.checks[1]?.outputCapBytes, 1024 * 1024);
   assert.equal(station.sim, false);
   assert.equal(readStation(catalog(block({ ...valid, sim: true })), "s").sim, true);
+});
+
+test("a Station's path resolves from Mission Control's folder, and an absolute one stands", () => {
+  const dir = catalog(block({ ...valid, path: "../site" }));
+  assert.equal(readStation(dir, "s").path, resolve(dirname(dir), "..", "site"));
+  const absolute = join(tmpdir(), "site");
+  assert.equal(readStation(catalog(block({ ...valid, path: absolute })), "s").path, absolute);
 });
 
 test("an entry with no json block, or a missing or mistyped field, is rejected by name", () => {

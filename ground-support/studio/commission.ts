@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, resolve } from "node:path";
-import { type Argv, jsonBlock, readStation } from "../runner/catalog.ts";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { type Argv, jsonBlock, readStation, stationPath } from "../runner/catalog.ts";
 import { runCheck } from "../runner/run-check.ts";
 import { createItem, ItemError, NAME, writablePath } from "./items.ts";
 
@@ -38,7 +38,8 @@ function entryFields(root: string, name: string): { path: string; repository: st
     if (block !== null && typeof block === "object") raw = block as Record<string, unknown>;
   } catch {}
   const text = (key: string): string => (typeof raw[key] === "string" ? String(raw[key]) : "");
-  return { path: text("path"), repository: text("repository"), base: text("baseBranch") };
+  const path = text("path");
+  return { path: path === "" ? "" : stationPath(root, path), repository: text("repository"), base: text("baseBranch") };
 }
 
 async function localProblem(path: string, env: Env): Promise<string | undefined> {
@@ -243,7 +244,7 @@ export async function attachStation(root: string, input: Record<string, unknown>
   }
   const head = await run(["git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD"], path, env);
   const baseBranch = head.ok && head.out.startsWith("origin/") ? head.out.slice("origin/".length) : "main";
-  const created = createItem(root, { kind: "station", name, description: "One line on what this Station is.", path, repository, baseBranch });
+  const created = createItem(root, { kind: "station", name, description: "One line on what this Station is.", path: dirname(path) === dirname(resolve(root)) ? `../${basename(path)}` : path, repository, baseBranch });
   return { ...created, checklist: await inspectStation(root, name, env) };
 }
 

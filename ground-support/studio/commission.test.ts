@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { basename, delimiter, dirname, join } from "node:path";
 import { test } from "node:test";
 import { fakeGh, makeStation, sh } from "../runner/test-station.ts";
 import { attachStation, type ChecklistItem, commissionStation, githubRepos, inspectStation, remoteRepository } from "./commission.ts";
@@ -197,6 +197,16 @@ test("attach clones the repository with gh when the path doesn't exist yet, then
   assert.equal(out.path, "stations/site.md");
   assert.equal(existsSync(join(path, ".git")), true);
   assert.match(readFileSync(join(root, "stations", "site.md"), "utf8"), /"baseBranch": "main"/);
+});
+
+test("attaching a clone beside Mission Control writes a path that works on every machine", async () => {
+  const root = fixtureRepo();
+  const path = mkdtempSync(join(dirname(root), "sibling-"));
+  sh(path, "init", "-q");
+  sh(path, "config", "remote.origin.url", "git@github.com:owner/site.git");
+  const out = await attachStation(root, { name: "site", path, repository: "owner/site" }, fakeGh("").env);
+  assert.ok(readFileSync(join(root, "stations", "site.md"), "utf8").includes(`"path": "../${basename(path)}"`));
+  assert.equal(byId(out.checklist).repository!.ok, true);
 });
 
 test("attach never clones over an existing path, and a failed clone says why and writes nothing", async () => {

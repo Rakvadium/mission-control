@@ -128,7 +128,7 @@ The core principle: **scripts enforce, agents propose.** Agents draft, build and
 **Station Catalog** [ADAPTED] · MVP
 - Real: the space object catalog (SATCAT) lists every tracked object in orbit.
 - Factory: the `stations/` folder, with one `stations/<name>.md` per Station. Each entry holds:
-  - local path, remote and base branch
+  - local path (absolute, or relative to Mission Control, so one entry works on every machine), remote and base branch
   - Dock setup (dependency install, `.env` handling, isolated port and database) and Dock teardown
   - check commands, each with a timeout: build, type check, lint, tests, secret scan, `verify-<station>`
   - required CI check names
