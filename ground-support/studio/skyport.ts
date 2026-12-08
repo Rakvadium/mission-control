@@ -32,9 +32,12 @@ export type HomeInventory = {
   readonly roster: readonly { readonly role: string; readonly label: string; readonly provider: string; readonly harness: string; readonly model: string }[];
 };
 
+export type MissionDoc = { readonly id: string; readonly title: string; readonly content: string };
+
 export type MissionDetail = {
   readonly status: MissionStatus;
   readonly log: readonly { readonly seq: number; readonly at: string; readonly kind: string; readonly summary: string }[];
+  readonly docs: readonly MissionDoc[];
   readonly logProblem?: string;
 };
 
@@ -99,15 +102,67 @@ export function homeInventory(graph: Graph): HomeInventory {
   };
 }
 
+const MISSION_DOCS: readonly (readonly [string, string, string])[] = [
+  ["pre-launch-packet", "Pre-launch packet", "pre-launch-packet.md"],
+  ["brief", "Mission Brief", "brief.md"],
+  ["mission-report", "Mission Report", "mission-report.md"],
+];
+const MAX_DOC_CHARS = 64_000;
+
+function readCapped(file: string): string | undefined {
+  if (!existsSync(file)) return undefined;
+  try {
+    const raw = readFileSync(file, "utf8").trim();
+    return raw === "" ? undefined : raw.slice(0, MAX_DOC_CHARS);
+  } catch {
+    return undefined;
+  }
+}
+
+function missionDocs(context: Context, missionId: string): MissionDoc[] {
+  const recordDir = join(context.flightRecordsRoot, missionId);
+  const dirs: string[] = [];
+  try {
+    const state = JSON.parse(readFileSync(join(recordDir, "state.json"), "utf8")) as { dock?: { path?: string } };
+    if (typeof state.dock?.path === "string" && state.dock.path !== "") {
+      dirs.push(join(state.dock.path, ".mission"));
+    }
+  } catch {
+  }
+  dirs.push(join(recordDir, "mission"));
+  const docs: MissionDoc[] = [];
+  for (const [id, title, file] of MISSION_DOCS) {
+    for (const dir of dirs) {
+      const content = readCapped(join(dir, file));
+      if (content !== undefined) {
+        docs.push({ id, title, content });
+        break;
+      }
+    }
+  }
+  try {
+    const verdicts = readdirSync(recordDir).filter((f) => /^review-verdict-\d+\.json$/.test(f)).sort().reverse();
+    if (verdicts.length > 0) {
+      const content = readCapped(join(recordDir, verdicts[0]!));
+      if (content !== undefined) {
+        docs.push({ id: "review-verdict", title: "Review verdict", content });
+      }
+    }
+  } catch {
+  }
+  return docs;
+}
+
 export function missionDetail(context: Context, missionId: string): MissionDetail | undefined {
   if (!MISSION_ID.test(missionId) || !existsSync(join(context.flightRecordsRoot, missionId, "state.json"))) return undefined;
   const [status] = collectStatuses(context, missionId);
   if (status === undefined) return undefined;
+  const docs = missionDocs(context, missionId);
   try {
     const log = readMissionLog(context, missionId).map((entry) => ({ seq: entry.seq, at: entry.at, kind: entry.kind, summary: summarize(entry.data) }));
-    return { status, log };
+    return { status, log, docs };
   } catch (error) {
-    return { status, log: [], logProblem: (error as Error).message };
+    return { status, log: [], docs, logProblem: (error as Error).message };
   }
 }
 

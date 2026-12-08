@@ -21,6 +21,7 @@ const backupDir = join(import.meta.dirname, "backups");
 const launchesFile = join(import.meta.dirname, "launches.json");
 const prefsFile = join(import.meta.dirname, "skyport-prefs.json");
 const port = Number(process.env.MC_STUDIO_PORT ?? 4478);
+const host = process.env.MC_STUDIO_HOST ?? "127.0.0.1";
 const MAX_BODY = 60 * 1024 * 1024;
 const staticFiles: Record<string, [string, string]> = {
   "/": ["index.html", "text/html"],
@@ -206,8 +207,16 @@ async function route(req: IncomingMessage, res: ServerResponse, url: URL): Promi
   send(res, 404, { error: "not found" });
 }
 
+const LOOPBACK_HOST = /^(localhost|127\.0\.0\.1)(:\d+)?$/;
+const LAN_HOST = /^(localhost|127\.0\.0\.1|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+|[A-Za-z0-9-]+(\.local)?)(:\d+)?$/;
+
+function allowedHost(header: string): boolean {
+  if (host === "127.0.0.1") return LOOPBACK_HOST.test(header);
+  return LAN_HOST.test(header) || header === host || header.startsWith(`${host}:`);
+}
+
 const server = createServer((req, res) => {
-  if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.host ?? "")) return send(res, 403, { error: "forbidden host" });
+  if (!allowedHost(req.headers.host ?? "")) return send(res, 403, { error: "forbidden host" });
   const url = new URL(req.url ?? "/", `http://${req.headers.host}`);
   route(req, res, url).catch((error: unknown) => {
     if (error instanceof ConflictError) return send(res, 409, { error: error.message });
@@ -216,6 +225,8 @@ const server = createServer((req, res) => {
   });
 });
 
-server.listen(port, "127.0.0.1", () => {
-  console.log(`Mission Control Studio: http://localhost:${(server.address() as AddressInfo).port}`);
+server.listen(port, host, () => {
+  const actualPort = (server.address() as AddressInfo).port;
+  const shown = host === "0.0.0.0" || host === "127.0.0.1" ? "localhost" : host;
+  console.log(`Mission Control Studio: http://${shown}:${actualPort} (bound to ${host})`);
 });

@@ -50,7 +50,7 @@ function hash(text) {
 }
 
 const data = { stations: [], home: null, statuses: [], launches: [], proposals: [], questions: [], prefs: { rocketColors: [], rockets: {} } };
-const view = { filter: "all", focus: null, box: [0, 0, W, H], panel: { kind: "overview" }, detail: null, edit: null, form: null, confirm: null, note: null, checks: {}, threads: {}, drafts: {}, looks: {}, closedProposals: {}, workflows: {}, holdReasons: {}, signaling: {} };
+const view = { filter: "all", focus: null, box: [0, 0, W, H], panel: { kind: "overview" }, detail: null, details: {}, openDocs: {}, edit: null, form: null, confirm: null, note: null, checks: {}, threads: {}, drafts: {}, looks: {}, closedProposals: {}, workflows: {}, holdReasons: {}, signaling: {} };
 let STATIONS = [];
 let ROCKETS = [];
 let SYSTEMS = [];
@@ -814,17 +814,38 @@ function overview() {
 		<p class="hint">Tap a planet to fly in, or Mission Control to see what's at home. Scroll or pinch to zoom, drag to pan, and press 0 to see everything again. Pips under each rocket: each gate of its Profile, then Review and Your Go.</p>`;
 }
 
+const statusForHold = (q) => data.statuses.find((s) => (s.workflowRunId && q.runId === s.workflowRunId) || q.request.title.includes(s.missionId));
+
+function docAccordion(doc, key, defaultOpen = false) {
+	const open = Object.hasOwn(view.openDocs, key) ? view.openDocs[key] : defaultOpen;
+	return `<details class="packet" data-open-doc="${esc(key)}"${open ? " open" : ""}><summary>${esc(doc.title)}</summary><pre class="doc-body">${esc(doc.content)}</pre></details>`;
+}
+
 function holdItem(q) {
 	const key = `${q.runId}:${q.name}`;
-	const choices = (q.request.choices ?? []).map((c) => (typeof c === "string" ? { value: c, label: c, requireReason: false } : { value: c.value, label: c.label ?? c.value, requireReason: Boolean(c.requireReason) }));
+	const details = new Map((q.request.choiceDetails ?? []).map((d) => [d.value, d]));
+	const choices = (q.request.choices ?? []).map((c) => {
+		const raw = typeof c === "string" ? { value: c, label: c } : { value: c.value, label: c.label ?? c.value, requireReason: Boolean(c.requireReason) };
+		const detail = details.get(raw.value);
+		return { value: raw.value, label: raw.label, requireReason: Boolean(raw.requireReason || detail?.requireReason) };
+	});
 	const needsReason = choices.some((c) => c.requireReason);
 	const busyNow = Boolean(view.signaling[key]);
 	const links = (q.request.links ?? []).map((l) => `<a href="${esc(l.url)}" target="_blank" rel="noreferrer">${esc(l.label)}</a>`).join(" · ");
+	const mission = statusForHold(q);
+	const docs = mission ? (view.details[mission.missionId]?.docs ?? []) : [];
+	const order = q.request.kind === "land" ? ["review-verdict", "pre-launch-packet", "brief", "mission-report"] : ["pre-launch-packet", "brief", "review-verdict", "mission-report"];
+	const sortedDocs = [...docs].sort((a, b) => (order.indexOf(a.id) + 1 || 99) - (order.indexOf(b.id) + 1 || 99));
+	const docsHtml = sortedDocs.length
+		? sortedDocs.map((d, i) => docAccordion(d, `hold:${key}:${d.id}`, i === 0)).join("")
+		: mission && !view.details[mission.missionId] ? `<small>Loading mission packet…</small>` : "";
+	const inspect = mission && view.panel.kind !== "rocket" ? `<button class="mini-btn" data-rk="${esc(mission.missionId)}">Inspect ${esc(mission.missionId)}</button>` : "";
 	return `<div class="doc proposal">
 		<span>${q.request.kind ? `<span class="mini" style="background:var(--hold)">${esc(q.request.kind)}</span> ` : ""}${esc(q.request.title)}</span>
 		<small>run <code>${esc(q.runId.slice(0, 12))}</code> · ${esc(when(q.askedAt))}${links ? ` · ${links}` : ""}</small>
+		${docsHtml}
 		${needsReason ? `<input class="hold-reason" data-reason="${esc(key)}" value="${esc(view.holdReasons[key] ?? "")}" placeholder="Reason (required for Reject / Request changes)" autocomplete="off">` : ""}
-		<span class="acts">${choices.map((c) => `<button class="mini-btn${c.value === "Approve" || c.value === "Go" ? " go" : c.value === "Reject" || c.value === "Abort" ? " danger" : ""}" data-signal-run="${esc(q.runId)}" data-signal-wait="${esc(q.name)}" data-signal-choice="${esc(c.value)}" data-signal-reason="${c.requireReason ? "1" : ""}"${busyNow ? " disabled" : ""}>${esc(c.label)}</button>`).join("")}</span>
+		<span class="acts">${choices.map((c) => `<button class="mini-btn${c.value === "Approve" || c.value === "Go" ? " go" : c.value === "Reject" || c.value === "Abort" ? " danger" : ""}" data-signal-run="${esc(q.runId)}" data-signal-wait="${esc(q.name)}" data-signal-choice="${esc(c.value)}" data-signal-reason="${c.requireReason ? "1" : ""}"${busyNow ? " disabled" : ""}>${esc(c.label)}</button>`).join("")}${inspect}</span>
 	</div>`;
 }
 
@@ -1020,12 +1041,15 @@ function rocketPanel(id) {
 	const last = s.lastAttempt;
 	const kit = s.kit;
 	const facts = [s.scopeLockId !== undefined ? `Scope Lock ${s.scopeLockId}` : null, s.pullRequest !== undefined ? `PR #${s.pullRequest}` : null, s.head ? `head ${s.head.slice(0, 7)}` : null, s.landed ? `merged as ${s.landed.mergedSha.slice(0, 7)} by ${s.landed.mergedBy}` : null].filter(Boolean);
-	const detail = view.detail?.status.missionId === id ? view.detail : null;
+	const detail = view.details[id] ?? (view.detail?.status.missionId === id ? view.detail : null);
+	const docsHtml = detail?.docs?.length
+		? `<div class="kicker">Mission Documents · ${detail.docs.length}</div><div class="roster">${detail.docs.map((d) => docAccordion(d, `rocket:${id}:${d.id}`, (s.stage === "awaiting-approval" && d.id === "pre-launch-packet") || (s.stage === "awaiting-go" && d.id === "review-verdict"))).join("")}</div>`
+		: "";
 	const log = !detail ? `<p class="hint">Loading the Mission Log…</p>`
 		: detail.logProblem ? `<p class="problem">${esc(detail.logProblem)}</p>`
 		: detail.log.length ? `<ol class="timeline">${detail.log.map((e) => `<li><time>${esc(when(e.at))}</time><b>${esc(e.kind)}</b>${e.summary ? `<span>${esc(e.summary)}</span>` : ""}</li>`).join("")}</ol>`
 		: `<p class="hint">No entries yet.</p>`;
-	const missionHolds = s.workflowRunId ? data.questions.filter((q) => q.runId === s.workflowRunId) : [];
+	const missionHolds = data.questions.filter((q) => (s.workflowRunId && q.runId === s.workflowRunId) || q.request.title.includes(id));
 	const wf = s.workflowRunId ? view.workflows[s.workflowRunId] : null;
 	const wfHtml = !s.workflowRunId ? ""
 		: !wf ? `<div class="kicker">Workflow</div><p class="hint">Loading workflow ${esc(s.workflowRunId.slice(0, 12))}…</p>`
@@ -1053,6 +1077,7 @@ function rocketPanel(id) {
 		${last ? `<div class="kicker">Last attempt</div><p><b>${esc(last.gate)}</b> ${esc(last.verdict)} · ${esc(when(last.at))}</p>${last.reasons.length ? `<ul class="plain">${last.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>` : ""}` : ""}
 		${threadsHtml}
 		${wfHtml}
+		${docsHtml}
 		${kit ? `<div class="kicker">Kit Manifest</div>
 			<table class="kv"><tr><td>Harness</td><td>${esc(kit.harness)}</td></tr><tr><td>Profile</td><td><code>${esc(kit.profile)}</code></td></tr><tr><td>Procedure</td><td><code>${esc(kit.procedure)}</code></td></tr></table>
 			<div class="kicker">Flight Rules · ${kit.flightRules.length}</div>${chips(kit.flightRules)}
@@ -1111,6 +1136,7 @@ function renderCard() {
 	card.querySelectorAll("[data-color]").forEach((b) => b.addEventListener("click", () => pickColor(view.panel.id, b.dataset.color)));
 	card.querySelectorAll("[data-decide]").forEach((b) => b.addEventListener("click", () => decide(b.dataset.decide, b.dataset.state)));
 	card.querySelectorAll("details[data-closed]").forEach((d) => d.addEventListener("toggle", () => (view.closedProposals[d.dataset.closed] = d.open)));
+	card.querySelectorAll("details[data-open-doc]").forEach((d) => d.addEventListener("toggle", () => (view.openDocs[d.dataset.openDoc] = d.open)));
 	const design = card.querySelector("#design-form");
 	if (design) wireDesign(card, design, view.panel.id);
 }
@@ -1442,10 +1468,28 @@ async function answerHold(runId, wait, choice, requireReason) {
 	if (!busy()) renderCard();
 }
 
+async function fetchMissionDetail(id) {
+	const res = await fetch(`/api/mission?id=${encodeURIComponent(id)}`);
+	const detail = res.ok ? await res.json() : { status: { missionId: id }, log: [], docs: [], logProblem: `Couldn't load the Mission Log (HTTP ${res.status}).` };
+	view.details[id] = detail;
+	return detail;
+}
+
+async function prefetchHoldDocs() {
+	const ids = [...new Set(data.questions.map(statusForHold).filter(Boolean).map((s) => s.missionId))];
+	if (!ids.length) return;
+	let changed = false;
+	for (const id of ids) {
+		const prev = view.details[id];
+		const next = await fetchMissionDetail(id).catch(() => null);
+		if (next && JSON.stringify(next.docs) !== JSON.stringify(prev?.docs)) changed = true;
+	}
+	if (changed && !busy()) renderCard();
+}
+
 async function pickRocket(id) {
 	showPanel({ kind: "rocket", id });
-	const res = await fetch(`/api/mission?id=${encodeURIComponent(id)}`);
-	view.detail = res.ok ? await res.json() : { status: { missionId: id }, log: [], logProblem: `Couldn't load the Mission Log (HTTP ${res.status}).` };
+	view.detail = await fetchMissionDetail(id);
 	const runId = view.detail?.status?.workflowRunId;
 	if (runId) {
 		const wf = await showWorkflow(runId).catch((error) => ({ ok: false, error: error.message }));
@@ -1490,6 +1534,7 @@ async function load(parts) {
 	build();
 	render();
 	if (!busy()) renderCard();
+	if (parts.includes("questions") || parts.includes("status")) prefetchHoldDocs();
 	if (view.panel.kind === "rocket" && parts.includes("status")) pickRocket(view.panel.id);
 }
 
@@ -1520,6 +1565,25 @@ const queue = (parts) => {
 };
 events.addEventListener("status", () => queue(["status", "proposals", "questions"]));
 events.addEventListener("change", () => queue(["stations", "home"]));
+setInterval(async () => {
+	if (document.hidden || busy()) return;
+	const next = (await listQuestions().catch(() => null))?.questions;
+	if (next && JSON.stringify(next) !== JSON.stringify(data.questions)) {
+		data.questions = next;
+		renderCard();
+		prefetchHoldDocs();
+	}
+	if (view.panel.kind === "rocket") {
+		const s = statusOf(view.panel.id);
+		if (s?.workflowRunId) {
+			const wf = await showWorkflow(s.workflowRunId).catch(() => null);
+			if (wf?.ok && JSON.stringify(wf) !== JSON.stringify(view.workflows[s.workflowRunId])) {
+				view.workflows[s.workflowRunId] = wf;
+				renderCard();
+			}
+		}
+	}
+}, 4000);
 
 showTab(location.hash.length > 1 ? "docs" : "skyport");
 load(["status", "stations", "home", "launches", "proposals", "questions", "prefs"]);

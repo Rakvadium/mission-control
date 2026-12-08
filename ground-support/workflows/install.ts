@@ -8,5 +8,5 @@ const source = resolve(import.meta.dirname, "mission.ts");
 const target = join(workflowsDir, "mission.ts");
 
 mkdirSync(workflowsDir, { recursive: true });
-writeFileSync(target, `export { default } from ${JSON.stringify(pathToFileURL(source).href)};\n`);
+writeFileSync(target, `export { default } from ${JSON.stringify(`${pathToFileURL(source).href}?v=${Date.now()}`)};\n`);
 console.log(`installed Mission Control workflow at ${target} -> ${source}`);

@@ -1,10 +1,10 @@
-import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { PinnedStation, Profile } from "../runner/catalog.ts";
 import type { Dock } from "../runner/dock.ts";
 import { type HoldPolicy, isHoldPolicy } from "../runner/policy.ts";
+import { runCheck } from "../runner/run-check.ts";
 import type { MissionStatus } from "../runner/status.ts";
 import { buildDockArgs, type DockedInfo, type McResult, missionProgram, type MissionOutcome, type MissionPayload, type ReviewVerdict, type ThreadTurnResult, type WorkflowOp } from "./engine.ts";
 
@@ -17,7 +17,7 @@ declare const T3: {
 };
 declare const Effect: {
   fn: <A extends readonly unknown[], R>(body: (...args: A) => Generator<unknown, R, unknown>) => (...args: A) => unknown;
-  sync: <T>(fn: () => T) => unknown;
+  promise: <T>(fn: () => Promise<T>) => unknown;
 };
 declare const Schema: {
   Struct: (fields: Record<string, unknown>) => unknown;
@@ -34,7 +34,7 @@ const PROVIDERS: Readonly<Record<string, string>> = {
   "claude-code": "claudeAgent",
   codex: "codex",
   antigravity: "antigravity",
-  "grok-build": "grok",
+  "grok-build": "cursor",
   cursor: "cursor",
   muse: "muse",
 };
@@ -42,6 +42,12 @@ const PROVIDERS: Readonly<Record<string, string>> = {
 const HOME = resolve(import.meta.dirname, "..", "..");
 const RECORDS_ROOT = resolve(HOME, "..", "flight-records");
 const MC_TS = join(HOME, "ground-support", "runner", "mc.ts");
+const THREAD_TIMEOUT_MS = 30 * 60 * 1000;
+const CMD_TIMEOUT_MS = 10 * 60 * 1000;
+
+function envMap(): Record<string, string> {
+  return Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined));
+}
 
 function findT3(): string {
   const envPath = process.env.T3CODE_CLI_PATH;
@@ -50,16 +56,30 @@ function findT3(): string {
   return existsSync(bin) ? bin : "t3";
 }
 
-function runCommand(command: string, args: readonly string[], input = ""): McResult {
-  const winCmd = process.platform === "win32" && /\.(cmd|bat)$/i.test(command);
-  const res = winCmd
-    ? spawnSync("cmd.exe", ["/d", "/s", "/c", command, ...args], { cwd: HOME, encoding: "utf8", input })
-    : spawnSync(command, [...args], { cwd: HOME, encoding: "utf8", input });
-  const stdout = `${res.stdout ?? ""}${res.stderr ? `\n${res.stderr}` : ""}`.trim();
-  return { exitCode: res.status ?? 1, stdout };
+async function runCommand(command: string, args: readonly string[], input?: string, timeoutMs = CMD_TIMEOUT_MS): Promise<McResult> {
+  const result = await runCheck({
+    name: command,
+    argv: [command, ...args],
+    cwd: HOME,
+    env: envMap(),
+    timeoutMs,
+    outputCapBytes: 4 * 1024 * 1024,
+    ...(input === undefined ? {} : { input }),
+  });
+  if (result.outcome === "passed") {
+    return { exitCode: 0, stdout: result.output.stdout.trim() };
+  }
+  if (result.outcome === "failed") {
+    const out = `${result.output.stdout.trim()}${result.output.stderr.trim() ? `\n${result.output.stderr.trim()}` : ""}`.trim();
+    return { exitCode: result.exitCode ?? 1, stdout: out };
+  }
+  if (result.outcome === "timed-out") {
+    return { exitCode: 124, stdout: `command timed out after ${timeoutMs}ms` };
+  }
+  return { exitCode: 1, stdout: result.reason };
 }
 
-function runMc(argv: readonly string[]): McResult {
+function runMc(argv: readonly string[]): Promise<McResult> {
   return runCommand(process.execPath, [MC_TS, ...argv]);
 }
 
@@ -80,7 +100,7 @@ function roleFlags(role: string): string[] {
   return flags;
 }
 
-function withSchemaFile<T>(schema: Record<string, unknown> | undefined, fn: (flag: string[]) => T): T {
+function withSchemaFile<T>(schema: Record<string, unknown> | undefined, fn: (flag: string[]) => Promise<T>): Promise<T> {
   if (!schema) return fn([]);
   const dir = join(tmpdir(), "mc-workflow-schemas");
   mkdirSync(dir, { recursive: true });
@@ -95,8 +115,8 @@ function parseThreadOutput<T>(raw: string): ThreadTurnResult<T> {
   return { threadId, output: parsed.output, text: parsed.text ?? parsed.reply ?? "" };
 }
 
-function assembleReport(missionId: string, dockPath: string, outcome: string, detail: string): void {
-  const statusRes = runMc(["status", missionId, "--json"]);
+async function assembleReport(missionId: string, dockPath: string, outcome: string, detail: string): Promise<void> {
+  const statusRes = await runMc(["status", missionId, "--json"]);
   const status = statusRes.exitCode === 0 ? (JSON.parse(statusRes.stdout) as MissionStatus) : undefined;
   const lines = [
     "# Mission Report",
@@ -115,11 +135,11 @@ function assembleReport(missionId: string, dockPath: string, outcome: string, de
   writeFileSync(join(dockPath, ".mission", "mission-report.md"), lines.join("\n"));
 }
 
-function executeOp(op: Exclude<WorkflowOp, { readonly op: "title" | "ask" }>): unknown {
+async function executeOp(op: Exclude<WorkflowOp, { readonly op: "title" | "ask" }>): Promise<unknown> {
   const t3 = findT3();
   switch (op.op) {
     case "dock": {
-      const res = runMc(buildDockArgs(op.payload));
+      const res = await runMc(buildDockArgs(op.payload));
       if (res.exitCode !== 0) throw new Error(`mc dock failed: ${res.stdout}`);
       const state = JSON.parse(readFileSync(join(RECORDS_ROOT, op.payload.missionId, "state.json"), "utf8")) as {
         dock: Dock;
@@ -135,28 +155,28 @@ function executeOp(op: Exclude<WorkflowOp, { readonly op: "title" | "ask" }>): u
     case "mc":
       return runMc(op.argv);
     case "status": {
-      const res = runMc(["status", op.missionId, "--json"]);
+      const res = await runMc(["status", op.missionId, "--json"]);
       if (res.exitCode !== 0) throw new Error(`mc status failed: ${res.stdout}`);
       return JSON.parse(res.stdout) as MissionStatus;
     }
     case "add-project": {
-      const res = runCommand(t3, ["project", "add", "--title", op.title, op.dockPath]);
+      const res = await runCommand(t3, ["project", "add", "--title", op.title, op.dockPath]);
       if (res.exitCode !== 0 && !/already/i.test(res.stdout)) throw new Error(`t3 project add failed: ${res.stdout}`);
       return true;
     }
     case "remove-project": {
-      runCommand(t3, ["project", "remove", "--force", op.dockPath]);
+      await runCommand(t3, ["project", "remove", "--force", op.dockPath]);
       return true;
     }
     case "start-thread":
-      return withSchemaFile(op.schema, (schemaFlags) => {
-        const res = runCommand(t3, ["thread", "start", "--title", op.title, ...roleFlags(op.role), ...schemaFlags, "--wait", "--json", op.projectPath, "-"], op.prompt);
+      return withSchemaFile(op.schema, async (schemaFlags) => {
+        const res = await runCommand(t3, ["thread", "start", "--title", op.title, ...roleFlags(op.role), ...schemaFlags, "--wait", "--json", op.projectPath, "-"], op.prompt, THREAD_TIMEOUT_MS);
         if (res.exitCode !== 0) throw new Error(`t3 thread start failed: ${res.stdout}`);
         return parseThreadOutput(res.stdout);
       });
     case "send-thread":
-      return withSchemaFile(op.schema, (schemaFlags) => {
-        const res = runCommand(t3, ["thread", "send", ...schemaFlags, "--wait", "--json", op.threadId, "-"], op.prompt);
+      return withSchemaFile(op.schema, async (schemaFlags) => {
+        const res = await runCommand(t3, ["thread", "send", ...schemaFlags, "--wait", "--json", op.threadId, "-"], op.prompt, THREAD_TIMEOUT_MS);
         if (res.exitCode !== 0) throw new Error(`t3 thread send failed: ${res.stdout}`);
         return parseThreadOutput(res.stdout);
       });
@@ -167,7 +187,7 @@ function executeOp(op: Exclude<WorkflowOp, { readonly op: "title" | "ask" }>): u
       return path;
     }
     case "write-report":
-      assembleReport(op.missionId, op.dockPath, op.outcome, op.detail);
+      await assembleReport(op.missionId, op.dockPath, op.outcome, op.detail);
       return true;
   }
 }
@@ -218,7 +238,7 @@ export default T3.workflow(
         });
         stepResult = Option.isSome<{ choice: string; reason?: string }>(answer) ? answer.value : undefined;
       } else {
-        stepResult = yield* T3.step(op.name, { returns: Schema.Unknown }, Effect.sync(() => executeOp(op)));
+        stepResult = yield* T3.step(op.name, { returns: Schema.Unknown }, Effect.promise(() => executeOp(op)));
       }
     }
   }),

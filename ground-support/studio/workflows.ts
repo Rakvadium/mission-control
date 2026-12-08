@@ -11,6 +11,7 @@ export type WorkflowQuestion = {
     readonly kind?: string;
     readonly title: string;
     readonly choices: readonly WorkflowQuestionChoice[];
+    readonly choiceDetails?: readonly { readonly value: string; readonly requireReason?: boolean }[];
     readonly links?: readonly { readonly label: string; readonly url: string }[];
   };
   readonly askedAt: string;
