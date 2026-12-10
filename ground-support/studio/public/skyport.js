@@ -623,7 +623,7 @@ const live = {
 			const s = data.refit.session, diff = data.refit.diff, busy = ui.refitBusy || s?.status === "working" || s?.status === "verifying";
 			if (!s) {
 				const a = head("Live Refit Workshop", "<b>Mission Control Drydock</b>") + `<p class="txt">Iterate rapidly on Mission Control itself in an isolated worktree with an auto-reloading preview on <code>:4479</code> and a warm Crew thread. Run checks and land when you're happy.</p>`;
-				const b = `<label class="fld"><b>What should we improve?</b><textarea name="goal" rows="4" required placeholder="e.g. Tighten the Station card spacing and make commit hashes clickable links"></textarea></label><p class="problem" data-error>${esc(ui.refitErr)}</p>`;
+				const b = `<label class="fld"><b>Initial goal (optional)</b><textarea name="goal" rows="3" placeholder="Leave blank to open a live preview Drydock and talk through tweaks on CAPCOM Radio…"></textarea></label><p class="problem" data-error>${esc(ui.refitErr)}</p>`;
 				return `<form data-form="refit-start">${cards(a, b, `<button class="btn go"${busy ? " disabled" : ""}>Start Refit Drydock</button>`)}</form>`;
 			}
 			const tone = s.status === "failed" ? "bad" : s.status === "working" || s.status === "verifying" ? "now" : s.status === "pr-open" || s.status === "verified" ? "ok" : "hold";
@@ -1002,12 +1002,11 @@ async function submitLaunch(form) {
 
 async function submitRefitStart(form) {
 	const goal = form.elements.goal.value.trim();
-	if (!goal) return;
 	ui.refitErr = "";
 	const out = await sending(form, "Starting Drydock…", startRefit({ goal }));
 	if (!out) return;
 	await load(["refit"]);
-	toast(`Refit started — live preview on ${out.session.previewUrl}`);
+	toast(`Refit ready — live preview on ${out.session.previewUrl}`);
 	paint(true);
 }
 

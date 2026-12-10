@@ -312,7 +312,6 @@ export async function startRefit(
     throw new ItemError(`a Refit session (${existing.id}) is already active; iterate on it, ship it, or discard it first`);
   }
   const goal = String(input.goal ?? "").trim();
-  if (!goal) throw new ItemError("describe what you want to improve in Mission Control");
   const cli = findT3(ctx.env);
   if (!cli) throw new ItemError(MISSING_CLI);
 
@@ -336,21 +335,21 @@ export async function startRefit(
   const now = new Date().toISOString();
   const session = writeRefitSession(ctx.flightRecordsRoot, {
     id,
-    goal,
+    goal: goal || "Live Refit Workshop",
     branch,
     baseSha,
     worktreePath,
     previewPort,
     previewUrl: `http://localhost:${previewPort}`,
     previewPid,
-    status: "working",
-    detail: "Crew applying initial Refit pass",
+    status: goal ? "working" : "ready",
+    detail: goal ? "Crew applying initial Refit pass" : `Drydock ready on preview :${previewPort}`,
     startedAt: now,
     updatedAt: now,
     turns: 0,
   });
 
-  runCrewTurnBackground(ctx, id, "start", initialCrewPrompt(session));
+  if (goal) runCrewTurnBackground(ctx, id, "start", initialCrewPrompt(session));
   return session;
 }
 
@@ -367,13 +366,21 @@ export function iterateRefit(
   if (!instruction) throw new ItemError("instruction is empty");
   const uiContext = typeof input.uiContext === "string" && input.uiContext.trim() ? input.uiContext.trim() : undefined;
 
+  const isFirst = !session.crewThreadId;
+  const nextGoal = isFirst && session.goal === "Live Refit Workshop" ? instruction : session.goal;
   const updated = writeRefitSession(ctx.flightRecordsRoot, {
     ...session,
+    goal: nextGoal,
     status: "working",
     detail: "Crew applying tweak",
     lastError: undefined,
   });
-  runCrewTurnBackground(ctx, session.id, session.crewThreadId ? "send" : "start", followUpPrompt(instruction, uiContext));
+  runCrewTurnBackground(
+    ctx,
+    session.id,
+    isFirst ? "start" : "send",
+    isFirst ? initialCrewPrompt({ ...updated, goal: uiContext ? `${instruction}\n(Current Skyport view: ${uiContext})` : instruction }) : followUpPrompt(instruction, uiContext),
+  );
   return updated;
 }
 

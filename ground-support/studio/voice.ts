@@ -179,14 +179,13 @@ export const VOICE_TOOL_DECLARATIONS = [
   },
   {
     name: "start_refit",
-    description: "Start a Live Refit Workshop to improve Mission Control itself in an isolated worktree with a live auto-reloading preview server on port 4479 and a warm Refit Crew thread. Call immediately when the Flight Director asks to improve or tweak Mission Control.",
+    description: "Start a Live Refit Workshop to improve Mission Control itself in an isolated worktree with a live auto-reloading preview server on port 4479. Goal is optional — omit it to open an empty Drydock ready for live voice tweaks.",
     parameters: {
       type: "OBJECT",
       properties: {
-        goal: { type: "STRING", description: "What to improve or change in Mission Control." },
+        goal: { type: "STRING", description: "Optional initial tweak or goal for Mission Control." },
         slug: { type: "STRING", description: "Optional short lowercase hyphenated slug." },
       },
-      required: ["goal"],
     },
   },
   {
