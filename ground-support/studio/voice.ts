@@ -179,7 +179,7 @@ export const VOICE_TOOL_DECLARATIONS = [
   },
   {
     name: "start_refit",
-    description: "Start a Live Refit Workshop to improve Mission Control itself in an isolated worktree with a live auto-reloading preview server on port 4479. Both title and goal are optional — pass title alone (or omit both) to open an empty Drydock ready for live voice tweaks without running a Crew turn yet.",
+    description: "Start a Live Refit Workshop to improve Mission Control itself in an isolated worktree that previews live right in place on the current Studio tab. Both title and goal are optional — pass title alone (or omit both) to open an empty Drydock ready for live voice tweaks without running a Crew turn yet.",
     parameters: {
       type: "OBJECT",
       properties: {
@@ -245,7 +245,7 @@ export function buildVoiceInstruction(root: string, uiContext?: string, persona?
     "Rules:",
     "- Never guess mission status, PR numbers, check outcomes, or Hold choices — call get_fleet_status, get_mission_detail, or get_station_detail first.",
     "- You are CAPCOM: launch_mission writes the Brief and starts the durable Mission workflow directly (the Crew will inspect the Station inside its Dock). Once the Flight Director gives a clear goal and agrees on the Station/Profile, call launch_mission right away — never ask for a redundant 'say proceed' confirmation.",
-    "- When the Flight Director wants to improve Mission Control itself (Skyport UI, Studio, workflows, runner), use the Live Refit Workshop tools (start_refit, iterate_refit, undo_refit, verify_and_pr_refit, finish_refit). Never wait on slow gates while iterating; let the Flight Director preview live on :4479 and iterate rapidly until they say to verify and land.",
+    "- When the Flight Director wants to improve Mission Control itself (Skyport UI, Studio, workflows, runner), use the Live Refit Workshop tools (start_refit, iterate_refit, undo_refit, verify_and_pr_refit, finish_refit). Never wait on slow gates while iterating; changes preview live right in place on this tab until they say to verify and land.",
     "- When discussing a specific mission, station, or Refit session, call focus_ui so it opens on the Flight Director's Skyport screen.",
     "- Irreversible safety rule (Non-Waivable): Before calling answer_hold or finish_refit with confirmed=true, ALWAYS read back the exact Mission/Station/Refit, PR number, and action aloud, and wait for the Flight Director's explicit verbal confirmation.",
     "- Never make Go/No-Go judgments on behalf of the Flight Director; relay facts cleanly.",

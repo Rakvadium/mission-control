@@ -9,7 +9,7 @@ const failed = (what) => (error) => ({ ok: false, conflict: false, error: `${wha
 
 const state = { deck: null, view: null };
 const ui = { details: {}, workflows: {}, checks: {}, threads: {}, drafts: {}, reasons: {}, signaling: {}, looks: {}, confirm: null, edit: null, refitBusy: false, refitErr: "" };
-const data = { stations: [], home: null, statuses: [], commissioning: [], launches: [], proposals: [], questions: [], refit: { preview: false, previewId: null, session: null, diff: null }, prefs: { rocketColors: [], rockets: {} }, loaded: false };
+const data = { stations: [], home: null, statuses: [], commissioning: [], launches: [], proposals: [], questions: [], refit: { preview: false, safeMode: false, session: null, diff: null }, prefs: { rocketColors: [], rockets: {} }, loaded: false };
 let map = null, mapActs = {}, demo = null;
 
 const DESIGNS = [
@@ -622,14 +622,14 @@ const live = {
 		refit() {
 			const s = data.refit.session, diff = data.refit.diff, busy = ui.refitBusy || s?.status === "working" || s?.status === "verifying";
 			if (!s) {
-				const a = head("Live Refit Workshop", "<b>Mission Control Drydock</b>") + `<p class="txt">Iterate rapidly on Mission Control itself in an isolated worktree with an auto-reloading preview on <code>:4479</code> and a warm Crew thread. Run checks and land when you're happy.</p>`;
-				const b = `<label class="fld"><b>Session name (optional)</b><input name="title" placeholder="e.g. Skyport UI polish" autocomplete="off"></label><label class="fld"><b>First tweak (optional)</b><textarea name="goal" rows="3" placeholder="Leave blank to open the live :4479 preview right away and talk through tweaks on CAPCOM Radio…"></textarea></label><p class="problem" data-error>${esc(ui.refitErr)}</p>`;
+				const a = head("Live Refit Workshop", "<b>Mission Control Drydock</b>") + `<p class="txt">Iterate rapidly on Mission Control itself in an isolated worktree — previews live right in place on this tab with a warm Crew thread. Run checks and land when you're happy.</p>`;
+				const b = `<label class="fld"><b>Session name (optional)</b><input name="title" placeholder="e.g. Skyport UI polish" autocomplete="off"></label><label class="fld"><b>First tweak (optional)</b><textarea name="goal" rows="3" placeholder="Leave blank to enter live Refit mode right away and talk through tweaks on CAPCOM Radio…"></textarea></label><p class="problem" data-error>${esc(ui.refitErr)}</p>`;
 				return `<form data-form="refit-start">${cards(a, b, `<button class="btn go"${busy ? " disabled" : ""}>Start Refit Drydock</button>`)}</form>`;
 			}
 			const tone = s.status === "failed" ? "bad" : s.status === "working" || s.status === "verifying" ? "now" : s.status === "pr-open" || s.status === "verified" ? "ok" : "hold";
-			const previewTag = data.refit.preview
-				? `<span class="pill hold"><i></i>Viewing live preview</span>`
-				: `<a class="link" href="${esc(s.previewUrl)}" target="_blank" rel="noreferrer">Open live preview (${esc(String(s.previewPort))}) ↗</a>`;
+			const previewTag = data.refit.safeMode
+				? `<span class="pill bad"><i></i>Safe mode (main)</span><a class="link" href="/?safe=0">Resume preview</a>`
+				: `<span class="pill hold"><i></i>Previewing in place</span><a class="link" href="/?safe=1">Safe mode (main)</a>`;
 			const prLink = s.prUrl ? `<a class="link" href="${esc(s.prUrl)}" target="_blank" rel="noreferrer">PR #${esc(s.prNumber)} ↗</a>` : "";
 			const a = head(`<span class="ttl">Refit · ${esc(s.id)}</span><span class="pill ${tone}"><i></i>${esc(s.status)}</span>`, `<code>${esc(s.branch)}</code><span>${esc(plural(s.turns, "turn"))}</span>${previewTag}${prLink}`) + `<p class="txt">${esc(s.goal)}</p>`;
 			const checks = s.lastCheck
@@ -841,7 +841,7 @@ const shell = {
 	get deck() { return state.deck; },
 	get view() { return state.view; },
 	needs: () => state.deck.missions.filter(isHold).length + state.deck.extras().length,
-	navExtra: () => (state.deck === live ? `<button data-act="capcom">CAPCOM</button><button data-act="refit"${data.refit.preview ? ` class="refit-live"` : ""}>${data.refit.preview ? "REFIT LIVE" : data.refit.session ? "Refit ●" : "Refit"}</button>` : ""),
+	navExtra: () => (state.deck === live ? `<button data-act="capcom">CAPCOM</button><button data-act="refit"${data.refit.preview ? ` class="refit-live"` : ""}>${data.refit.preview ? "REFIT LIVE" : data.refit.safeMode && data.refit.session ? "Refit (safe)" : data.refit.session ? "Refit ●" : "Refit"}</button>` : ""),
 	overview: () => map?.overviewMap(),
 	arrived: changed,
 	act, open, close, toast, changed, paint,
@@ -1018,7 +1018,7 @@ async function submitRefitStart(form) {
 	const out = await sending(form, "Starting Drydock…", startRefit({ title, goal }));
 	if (!out) return;
 	await load(["refit"]);
-	toast(`Refit ready — live preview on ${out.session.previewUrl}`);
+	toast("Refit Drydock live in place");
 	paint(true);
 }
 
@@ -1225,10 +1225,11 @@ const get = async (path) => {
 	if (!res.ok) throw new Error(`${path}: ${body.error ?? `HTTP ${res.status}`}`);
 	return body;
 };
+let wasRefitPreview = false;
 const loaders = {
 	status: async () => { data.statuses = await get("/api/status"); },
 	commissioning: async () => { data.commissioning = await get("/api/commissioning"); },
-	refit: async () => { const out = await getRefit(); if (out.ok) data.refit = out; },
+	refit: async () => { const out = await getRefit(); if (out.ok) { data.refit = out; if (out.preview) wasRefitPreview = true; } },
 	stations: async () => { data.stations = await get("/api/stations"); },
 	home: async () => { data.home = await get("/api/home"); },
 	launches: async () => { data.launches = await get("/api/launches"); },
@@ -1306,12 +1307,25 @@ const queue = (parts) => {
 events.addEventListener("status", () => queue(["status", "commissioning", "refit", "proposals", "questions"]));
 events.addEventListener("change", () => queue(["stations", "home"]));
 let reloadTimer;
-events.addEventListener("reload", () => {
-	if (!data.refit.preview) return;
+events.addEventListener("reload", (e) => {
+	if (!data.refit.preview && !wasRefitPreview) return;
+	let file = "";
+	try { file = JSON.parse(e.data || "{}").file || ""; } catch {}
 	clearTimeout(reloadTimer);
 	reloadTimer = setTimeout(() => {
+		if (/\.css$/i.test(file) && data.refit.preview) {
+			document.querySelectorAll('link[rel="stylesheet"]').forEach((link) => {
+				const u = new URL(link.href, location.href);
+				if (u.origin === location.origin && (!file || u.pathname.endsWith(`/${file}`))) {
+					u.searchParams.set("v", String(Date.now()));
+					link.href = u.toString();
+				}
+			});
+			toast(`Updated ${file}`);
+			return;
+		}
 		if (!document.activeElement?.matches?.("input, textarea")) location.reload();
-	}, 280);
+	}, 240);
 });
 window.addEventListener("skyport:voice-refresh", () => load(["status", "commissioning", "refit", "stations", "launches", "questions"]));
 window.addEventListener("skyport:voice-ui", (evt) => {

@@ -1,6 +1,5 @@
-import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { basename, join } from "node:path";
 import { git } from "../runner/git.ts";
 import { runCheck } from "../runner/run-check.ts";
 import { ItemError } from "./items.ts";
@@ -16,9 +15,6 @@ export type RefitSession = {
   readonly branch: string;
   readonly baseSha: string;
   readonly worktreePath: string;
-  readonly previewPort: number;
-  readonly previewUrl: string;
-  readonly previewPid?: number | undefined;
   readonly crewThreadId?: string | undefined;
   readonly status: RefitStatus;
   readonly detail: string;
@@ -45,7 +41,6 @@ export type RefitContext = {
   readonly docksRoot: string;
   readonly flightRecordsRoot: string;
   readonly env: Readonly<Record<string, string>>;
-  readonly previewPort?: number | undefined;
 };
 
 const PROVIDERS: Readonly<Record<string, string>> = {
@@ -56,7 +51,6 @@ const PROVIDERS: Readonly<Record<string, string>> = {
   cursor: "cursor",
   muse: "muse",
 };
-const DEFAULT_PREVIEW_PORT = 4479;
 const MAX_PATCH_CHARS = 48 * 1024;
 const CMD_TIMEOUT_MS = 180_000;
 const CREW_TIMEOUT_MS = 25 * 60 * 1000;
@@ -162,34 +156,6 @@ function unlinkNodeModules(worktreePath: string): void {
   }
 }
 
-function stopPid(pid: number | undefined): void {
-  if (!pid || !Number.isInteger(pid) || pid <= 0) return;
-  try {
-    process.kill(pid);
-  } catch {
-  }
-}
-
-function spawnPreviewServer(mainRoot: string, worktreePath: string, port: number, refitId: string, env: Readonly<Record<string, string>>): number | undefined {
-  const serverPath = join(worktreePath, "ground-support", "studio", "server.ts");
-  if (!existsSync(serverPath)) return undefined;
-  const child = spawn(process.execPath, [serverPath], {
-    cwd: worktreePath,
-    detached: true,
-    stdio: "ignore",
-    env: {
-      ...env,
-      MC_STUDIO_PORT: String(port),
-      MC_STUDIO_HOST: env.MC_STUDIO_HOST ?? "0.0.0.0",
-      MC_REFIT_PREVIEW: "1",
-      MC_REFIT_ID: refitId,
-      MC_MAIN_ROOT: mainRoot,
-    },
-  });
-  child.unref();
-  return child.pid;
-}
-
 function parseThreadReply(raw: string): { threadId?: string | undefined; text: string } {
   const trimmed = raw.trim();
   try {
@@ -234,7 +200,7 @@ function followUpPrompt(instruction: string, uiContext?: string): string {
   ].join("\n");
 }
 
-function detectServerTsChanged(worktreePath: string, baseSha: string): boolean {
+export function detectServerTsChanged(worktreePath: string, baseSha: string): boolean {
   try {
     const diff = git(worktreePath, ["diff", "--name-only", baseSha]);
     const untracked = git(worktreePath, ["ls-files", "--others", "--exclude-standard"]);
@@ -286,17 +252,11 @@ function runCrewTurnBackground(
       return;
     }
     const parsed = parseThreadReply(res.stdout);
-    let nextPid = latest.previewPid;
-    if (detectServerTsChanged(latest.worktreePath, latest.baseSha)) {
-      stopPid(latest.previewPid);
-      nextPid = spawnPreviewServer(ctx.root, latest.worktreePath, latest.previewPort, latest.id, ctx.env);
-    }
     writeRefitSession(ctx.flightRecordsRoot, {
       ...latest,
       crewThreadId: parsed.threadId ?? latest.crewThreadId,
-      previewPid: nextPid,
       status: latest.prNumber ? "pr-open" : "ready",
-      detail: `Ready on preview :${latest.previewPort}`,
+      detail: "Ready — live preview active",
       turns: latest.turns + 1,
       lastReply: parsed.text.slice(0, 1200) || "Applied the requested changes.",
       lastError: undefined,
@@ -334,8 +294,6 @@ export async function startRefit(
     throw new Error(`t3 project add failed: ${proj.stderr || proj.stdout}`);
   }
 
-  const previewPort = ctx.previewPort ?? DEFAULT_PREVIEW_PORT;
-  const previewPid = spawnPreviewServer(ctx.root, worktreePath, previewPort, id, ctx.env);
   const now = new Date().toISOString();
   const session = writeRefitSession(ctx.flightRecordsRoot, {
     id,
@@ -343,11 +301,8 @@ export async function startRefit(
     branch,
     baseSha,
     worktreePath,
-    previewPort,
-    previewUrl: `http://localhost:${previewPort}`,
-    previewPid,
     status: goal ? "working" : "ready",
-    detail: goal ? "Crew applying initial Refit pass" : `Drydock ready on preview :${previewPort}`,
+    detail: goal ? "Crew applying initial Refit pass" : "Drydock live in place",
     startedAt: now,
     updatedAt: now,
     turns: 0,
@@ -586,7 +541,6 @@ export async function openRefitPr(ctx: RefitContext, input: Record<string, unkno
 }
 
 async function teardownWorktree(ctx: RefitContext, session: RefitSession): Promise<void> {
-  stopPid(session.previewPid);
   const cli = findT3(ctx.env);
   if (cli) await runCmd([cli, "project", "remove", "--force", session.worktreePath], ctx.root, ctx.env);
   unlinkNodeModules(session.worktreePath);
