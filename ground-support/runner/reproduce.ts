@@ -13,6 +13,7 @@ import {
   settleSuspects,
   type TestTarget,
   testFiles,
+  trackProgress,
   verdictOf,
 } from "./gate.ts";
 import { changedPaths, git, removeWorktree } from "./git.ts";
@@ -73,16 +74,21 @@ export async function reproduce(request: ReproduceRequest): Promise<ReproduceAtt
   }
 
   const overlay = [...new Set([...testFiles(dockPath, lock.baseSha, station.testPaths), ...testFiles(dockPath, head, station.testPaths)])];
-  const tree = buildTree(station, request.scratchRoot, `${request.missionId}-reproduce`, lock.baseSha, { dir: dockPath, sha: head }, overlay);
-  const run = probe(request.env);
+  const progress = trackProgress(request.recordsDir, "reproduce");
+  const run = probe(request.env, progress);
   try {
-    if (await run.setup(tree, station.setup)) {
-      await evaluate(run, tree, station, owning, target);
+    const tree = buildTree(station, request.scratchRoot, `${request.missionId}-reproduce`, lock.baseSha, { dir: dockPath, sha: head }, overlay);
+    try {
+      if (await run.setup(tree, station.setup)) {
+        await evaluate(run, tree, station, owning, target);
+      }
+    } finally {
+      removeWorktree(station.path, tree.checkout);
     }
+    await settleSuspects(run, station, request.scratchRoot, `${request.missionId}-reproduce-base`, lock.baseSha, request.env);
   } finally {
-    removeWorktree(station.path, tree.checkout);
+    progress.clear();
   }
-  await settleSuspects(run, station, request.scratchRoot, `${request.missionId}-reproduce-base`, lock.baseSha, request.env);
   const verdict = verdictOf(run);
   const record: ReproduceRecord = {
     ...target,

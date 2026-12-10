@@ -1,10 +1,10 @@
 export const PLAN_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["allowedFiles", "summary"],
+  required: ["allowedFiles", "stages", "summary", "questions"],
   properties: {
-    allowedFiles: { type: "array", items: { type: "string" }, minItems: 1 },
-    stages: { type: "integer", minimum: 1 },
+    allowedFiles: { type: "array", items: { type: "string" } },
+    stages: { type: ["integer", "null"] },
     summary: { type: "string" },
     questions: { type: "array", items: { type: "string" } },
   },
@@ -43,10 +43,10 @@ export const VERDICT_SCHEMA = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["summary"],
+        required: ["summary", "file"],
         properties: {
           summary: { type: "string" },
-          file: { type: "string" },
+          file: { type: ["string", "null"] },
         },
       },
     },
@@ -55,10 +55,10 @@ export const VERDICT_SCHEMA = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["summary"],
+        required: ["summary", "file"],
         properties: {
           summary: { type: "string" },
-          file: { type: "string" },
+          file: { type: ["string", "null"] },
         },
       },
     },

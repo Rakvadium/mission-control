@@ -39,6 +39,7 @@ export type MissionStatus = {
 export type StatusInput = {
   readonly missionId: string;
   readonly station: string;
+  readonly sim?: boolean | undefined;
   readonly recordsDir: string;
   readonly head: string | undefined;
   readonly docked: boolean;
@@ -95,7 +96,7 @@ export function missionStatus(input: StatusInput): MissionStatus {
   const last = attempts.at(-1);
   const lastHere = lock !== undefined && last?.scopeLockId === lock.id ? last : undefined;
   const land = readLandRecord(recordsDir);
-  const recovered = !input.docked && existsSync(join(recordsDir, "mission"));
+  const recovered = existsSync(join(recordsDir, "mission", "mission-report.md")) || (!input.docked && existsSync(join(recordsDir, "mission")));
   const passed = (gate: GateKind): boolean =>
     lock !== undefined && (gate === final ? head !== undefined && verifiedAt(recordsDir, gate, lock.id, head) !== undefined : gateDone(recordsDir, gate, lock));
   const cleared = new Set(profile.gates.filter((_, index) => profile.gates.slice(0, index + 1).every(passed)));
@@ -116,7 +117,7 @@ export function missionStatus(input: StatusInput): MissionStatus {
     : last?.verdict === "safe-mode" || safe !== undefined ? ["safe-mode", safe ?? last?.reasons[0] ?? "budgets spent"]
     : lastHere?.verdict === "hold" ? ["hold", lastHere.reasons[0] ?? "the runner is holding for you"]
     : open !== undefined ? [open, `${lastHere?.gate === open ? `last ${GATE_KINDS[open].title} ${lastHere.verdict}` : GATE_KINDS[open].waiting}${progress(open, lock)}`]
-    : input.pullRequest === undefined ? ["push", `${GATE_KINDS[final].title} accepted; push opens the PR`]
+    : input.pullRequest === undefined ? ["push", input.sim ? `${GATE_KINDS[final].title} accepted; recovering Sim` : `${GATE_KINDS[final].title} accepted; push opens the PR`]
     : !reviewRequired ? ["awaiting-go", "verified; waiting for Go"]
     : review === undefined ? ["review", "waiting for the Reviewer's verdict"]
     : review.verdict === "request-changes" ? (reviewRounds >= input.reviewLimit ? ["hold", `review round ${reviewRounds} still requests changes`] : [final, `review requested changes: ${review.blocking[0]?.summary ?? "see the stored review"}`])

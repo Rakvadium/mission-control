@@ -1,4 +1,4 @@
-import { CONFLICT, createItem, deleteItem, KIND_HINTS, KIND_NAMES as ITEM_NAMES, readFile, saveFile } from "/items.js";
+import { CONFLICT, createItem, deleteItem, events, KIND_HINTS, KIND_NAMES as ITEM_NAMES, readFile, saveFile } from "/items.js";
 
 const EDGE_COLORS = {
 	involves: "#5b9cf5",
@@ -607,14 +607,13 @@ importForm.addEventListener("submit", (evt) => {
 	else applyImport();
 });
 
-const events = new EventSource("/api/events");
 let refreshTimer;
 events.addEventListener("change", () => {
 	clearTimeout(refreshTimer);
 	refreshTimer = setTimeout(refresh, 100);
 });
-events.onopen = () => $("#live").classList.remove("offline");
-events.onerror = () => $("#live").classList.add("offline");
+events.addEventListener("open", () => $("#live").classList.remove("offline"));
+events.addEventListener("error", () => $("#live").classList.add("offline"));
 
 refresh().then(() => {
 	const id = decodeURIComponent(location.hash.slice(1));

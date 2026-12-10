@@ -1,3 +1,5 @@
+import { events } from "/items.js";
+
 const $ = (sel) => document.querySelector(sel);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -353,7 +355,6 @@ document.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click
 	stopReplay();
 	if (flight.log) drawLog();
 }));
-const events = new EventSource("/api/events");
 events.addEventListener("status", () => loadLog());
 events.addEventListener("change", () => loadPlan());
 loadPlan().then(loadLog);

@@ -15,7 +15,7 @@ export type ThreadView =
 export type Launcher = { readonly root: string; readonly env: Readonly<Record<string, string>>; readonly file: string };
 
 export const MISSING_CLI = "T3's command-line tool wasn't found; open T3 Code once, or set T3CODE_CLI_PATH";
-const PROVIDERS: Readonly<Record<string, string>> = { "claude-code": "claudeAgent", codex: "codex", antigravity: "antigravity", "grok-build": "grok", cursor: "cursor", muse: "muse" };
+const PROVIDERS: Readonly<Record<string, string>> = { "claude-code": "claudeAgent", codex: "codex", antigravity: "antigravity", "grok-build": "cursor", cursor: "cursor", muse: "muse" };
 const TIMEOUT_MS = 60_000;
 const TITLE_WORDS = 6;
 const TITLE_CHARS = 60;
@@ -40,12 +40,16 @@ export function findT3(env: Readonly<Record<string, string>>): string | undefine
 }
 
 export function capcomFlags(root: string): string[] {
-  const roster = JSON.parse(readFileSync(join(root, "ground-support", "crew-roster.json"), "utf8")) as { capcom?: { harness?: unknown; model?: unknown } };
+  const roster = JSON.parse(readFileSync(join(root, "ground-support", "crew-roster.json"), "utf8")) as { capcom?: { harness?: unknown; model?: unknown; options?: Record<string, string> } };
   const harness = String(roster.capcom?.harness ?? "");
   const provider = PROVIDERS[harness];
   if (provider === undefined) throw new ItemError(`the Crew Roster gives CAPCOM a harness T3 doesn't know: ${harness || "none"}`);
   if (typeof roster.capcom?.model !== "string" || roster.capcom.model === "") throw new ItemError("the Crew Roster gives CAPCOM no model");
-  return ["--provider", provider, "--model", roster.capcom.model];
+  const flags = ["--provider", provider, "--model", roster.capcom.model];
+  for (const [key, value] of Object.entries(roster.capcom?.options ?? {})) {
+    flags.push("--option", `${key}=${value}`);
+  }
+  return flags;
 }
 
 export type LaunchOptions = {

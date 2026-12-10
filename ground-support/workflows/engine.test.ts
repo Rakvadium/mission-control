@@ -4,6 +4,7 @@ import type { PinnedStation, Profile } from "../runner/catalog.ts";
 import { DEFAULT_HOLDS } from "../runner/policy.ts";
 import type { MissionStatus, Stage } from "../runner/status.ts";
 import { type AskAnswer, buildDockArgs, buildReviewRequest, type DockedInfo, type McResult, missionProgram, type MissionOutcome, type MissionPayload, type WorkflowOp } from "./engine.ts";
+import { COMMIT_SCHEMA, PLAN_SCHEMA, REPRODUCE_SCHEMA, VERDICT_SCHEMA } from "./schemas.ts";
 
 function makeDocked(over: {
   profile?: Partial<Profile>;
@@ -79,7 +80,7 @@ function runProgram(
 ): { outcome: MissionOutcome; ops: WorkflowOp[] } {
   const ops: WorkflowOp[] = [];
   const statuses = [...handlers.statuses];
-  const gen = missionProgram(payload, "/mc");
+  const gen = missionProgram(payload, "/mc", "/records");
   let value: unknown = undefined;
   while (true) {
     const step = gen.next(value);
@@ -263,7 +264,188 @@ test("buildDockArgs and buildReviewRequest format exact runner arguments and rev
     buildDockArgs({ missionId: "m-1", station: "site", briefPath: "/b.md", profile: "quick-fix", preLaunch: "never", land: "auto-if-low-risk", capcomThreadId: "t-cap" }, "run-9"),
     ["dock", "site", "m-1", "--brief", "/b.md", "--profile", "quick-fix", "--pre-launch", "never", "--land", "auto-if-low-risk", "--workflow", "run-9", "--capcom-thread", "t-cap"],
   );
-  const req = buildReviewRequest({ missionControl: "/mc", missionId: "m-1", sha: "abc", dockPath: "/dock", baseSha: "def", allowedFiles: ["app/**"], evidencePath: "/ev.json" });
+  const req = buildReviewRequest({ missionControl: "/mc", missionId: "m-1", sha: "abc", dockPath: "/dock", baseSha: "def", allowedFiles: ["app/**"], evidencePath: "/records/m-1/evidence" });
   assert.match(req, /^Read \/mc\/modules\/roles\/reviewer\.md before anything else\./);
+  assert.match(req, /SHA:\s+abc \(return this exact 40-character SHA/);
   assert.match(req, /Diff:\s+git -C \/dock diff def abc/);
+  assert.match(req, /Fix evidence:\s+\/records\/m-1\/evidence/);
+});
+
+test("Request changes at Land Hold runs the closing gate on Crew even when status is awaiting-go, and links the PR", () => {
+  const crewPrompts: string[] = [];
+  const landAsks: Extract<WorkflowOp, { readonly op: "ask" }>[] = [];
+  let landAskCount = 0;
+  const docked = makeDocked({
+    profile: { name: "quick-fix", gates: ["verify"], plan: false, review: "none", holds: { preLaunch: "never", land: "always", lowRisk: { maxFiles: 3, maxLines: 40 } } },
+  });
+  const { outcome, ops } = runProgram(
+    { missionId: "m-1", station: "site", briefPath: "/brief.md", profile: "quick-fix", allowedFiles: ["app/a.ts"] },
+    {
+      docked,
+      statuses: ["verify", "push", "push", "awaiting-go", "awaiting-go", "push", "push", "awaiting-go"],
+      sendThread: (threadId, prompt) => {
+        crewPrompts.push(prompt);
+        return { threadId, output: { summary: "updated" }, text: "" };
+      },
+      ask: (op) => {
+        landAsks.push(op);
+        landAskCount += 1;
+        return landAskCount === 1 ? { choice: "Request changes", reason: "rename the label" } : { choice: "Go" };
+      },
+    },
+  );
+
+  assert.equal(outcome.outcome, "landed");
+  assert.equal(crewPrompts.length, 2);
+  assert.match(crewPrompts[1] ?? "", /rename the label/);
+  assert.equal(ops.filter((o) => o.op === "mc" && o.argv[0] === "submit").length, 2);
+  assert.deepEqual(landAsks[0]?.links, [{ label: "PR #7", url: "https://github.com/owner/site/pull/7" }]);
+});
+
+test("Review round 2 disagreement offers only Request changes or Abort and reworks Crew even when status is hold", () => {
+  const crewPrompts: string[] = [];
+  let reviewCalls = 0;
+  let reviewHoldOp: Extract<WorkflowOp, { readonly op: "ask" }> | undefined;
+  const { outcome, ops } = runProgram(
+    { missionId: "m-1", station: "site", briefPath: "/brief.md", profile: "bug-fix" },
+    {
+      docked: makeDocked({ profile: { holds: { preLaunch: "never", land: "always", lowRisk: { maxFiles: 3, maxLines: 40 } } } }),
+      statuses: ["reproduce", "fix", "push", "push", "hold", "hold", "push", "push", "awaiting-go"],
+      startThread: (role) => {
+        if (role === "reviewer") {
+          reviewCalls += 1;
+          return {
+            threadId: `t-rev-${reviewCalls}`,
+            output: reviewCalls === 1
+              ? { sha: "a".repeat(40), verdict: "request-changes", blocking: [{ summary: "edge case", file: "app/a.ts" }], nonBlocking: [] }
+              : { sha: "a".repeat(40), verdict: "approve", blocking: [], nonBlocking: [] },
+            text: "",
+          };
+        }
+        return { threadId: "t-crew", output: { allowedFiles: ["app/**"], summary: "plan" }, text: "" };
+      },
+      sendThread: (threadId, prompt) => {
+        crewPrompts.push(prompt);
+        return prompt.includes("reproduction/predicate")
+          ? { threadId, output: { check: "unit", file: "tests/a.test.ts", name: "repro", summary: "repro" }, text: "" }
+          : { threadId, output: { summary: "fixed" }, text: "" };
+      },
+      mc: (argv) => (argv[0] === "review" && reviewCalls === 1 ? { exitCode: 4, stdout: "disagreement" } : { exitCode: 0, stdout: "ok" }),
+      ask: (op) => {
+        if (op.name.startsWith("review-hold")) {
+          reviewHoldOp = op;
+          return { choice: "Request changes", reason: "handle null too" };
+        }
+        return { choice: "Go" };
+      },
+    },
+  );
+
+  assert.equal(outcome.outcome, "landed");
+  assert.ok(reviewHoldOp);
+  assert.deepEqual(reviewHoldOp.choices, [{ value: "Request changes", requireReason: true }, "Abort"]);
+  assert.ok(crewPrompts.some((p) => p.includes("handle null too")));
+  assert.ok(ops.some((o) => o.op === "start-thread" && o.role === "reviewer" && o.prompt.includes("/records/m-1/evidence")));
+});
+
+test("land --go refusal re-prompts Land Hold instead of discarding the Dock and PR", () => {
+  let landGoCalls = 0;
+  const asks: string[] = [];
+  const docked = makeDocked({
+    profile: { name: "quick-fix", gates: ["verify"], plan: false, review: "none", holds: { preLaunch: "never", land: "always", lowRisk: { maxFiles: 3, maxLines: 40 } } },
+  });
+  const { outcome, ops } = runProgram(
+    { missionId: "m-1", station: "site", briefPath: "/brief.md", profile: "quick-fix", allowedFiles: ["app/a.ts"] },
+    {
+      docked,
+      statuses: ["verify", "push", "push", "awaiting-go"],
+      mc: (argv) => {
+        if (argv[0] === "land" && argv.includes("--go")) {
+          landGoCalls += 1;
+          return landGoCalls === 1 ? { exitCode: 1, stdout: "land refused:\n  - required status check is pending" } : { exitCode: 0, stdout: "landed" };
+        }
+        return { exitCode: 0, stdout: "ok" };
+      },
+      ask: (op) => {
+        asks.push(`${op.name}: ${op.title}`);
+        return { choice: "Go" };
+      },
+    },
+  );
+
+  assert.equal(outcome.outcome, "landed");
+  assert.equal(landGoCalls, 2);
+  assert.equal(asks.length, 2);
+  assert.match(asks[1] ?? "", /required status check is pending/);
+  assert.equal(ops.some((o) => o.op === "mc" && o.argv.join(" ") === "recover m-1 discard"), false);
+});
+
+test("transient push failure and malformed review errors escalate to retryable Holds instead of aborting", () => {
+  let pushCalls = 0;
+  let reviewCalls = 0;
+  const asks: string[] = [];
+  const { outcome } = runProgram(
+    { missionId: "m-1", station: "site", briefPath: "/brief.md", profile: "bug-fix" },
+    {
+      docked: makeDocked({ profile: { holds: { preLaunch: "never", land: "always", lowRisk: { maxFiles: 3, maxLines: 40 } } } }),
+      statuses: ["reproduce", "fix", "push", "push", "awaiting-go"],
+      startThread: (role) => {
+        if (role === "reviewer") {
+          reviewCalls += 1;
+          return {
+            threadId: `t-rev-${reviewCalls}`,
+            output: { sha: reviewCalls === 1 ? "short" : "a".repeat(40), verdict: "approve", blocking: [], nonBlocking: [] },
+            text: "",
+          };
+        }
+        return { threadId: "t-crew", output: { allowedFiles: ["app/**"], summary: "plan" }, text: "" };
+      },
+      sendThread: (threadId, prompt) =>
+        prompt.includes("reproduction/predicate")
+          ? { threadId, output: { check: "unit", file: "tests/a.test.ts", name: "repro", summary: "repro" }, text: "" }
+          : { threadId, output: { summary: "fixed" }, text: "" },
+      mc: (argv) => {
+        if (argv[0] === "push") {
+          pushCalls += 1;
+          return pushCalls === 1 ? { exitCode: 1, stdout: "fatal: unable to access origin" } : { exitCode: 0, stdout: "pushed" };
+        }
+        if (argv[0] === "review") {
+          return reviewCalls === 1 ? { exitCode: 1, stdout: 'error: the verdict\'s "sha" must be a full commit SHA' } : { exitCode: 0, stdout: "Review approve" };
+        }
+        return { exitCode: 0, stdout: "ok" };
+      },
+      ask: (op) => {
+        asks.push(op.name);
+        if (op.name.startsWith("push-hold")) return { choice: "Retry" };
+        if (op.name.startsWith("review-error")) return { choice: "Retry Review" };
+        return { choice: "Go" };
+      },
+    },
+  );
+
+  assert.equal(outcome.outcome, "landed");
+  assert.deepEqual(asks, ["push-hold-1", "review-error-1", "land-hold-1"]);
+});
+
+test("workflow structured output schemas obey strict JSON Schema rules (every property required)", () => {
+  const checkStrict = (schema: Record<string, unknown>, path: string): void => {
+    if (schema.type === "object" && typeof schema.properties === "object" && schema.properties !== null) {
+      assert.equal(schema.additionalProperties, false, `${path} must forbid additionalProperties`);
+      const keys = Object.keys(schema.properties as Record<string, unknown>).sort();
+      const req = [...((schema.required as readonly string[] | undefined) ?? [])].sort();
+      assert.deepEqual(req, keys, `${path} must list every property in required`);
+      for (const [k, v] of Object.entries(schema.properties as Record<string, Record<string, unknown>>)) {
+        checkStrict(v, `${path}.${k}`);
+      }
+    }
+    if (schema.type === "array" && typeof schema.items === "object" && schema.items !== null) {
+      assert.equal("minItems" in schema, false, `${path} should avoid minItems for strict schema portability`);
+      checkStrict(schema.items as Record<string, unknown>, `${path}[]`);
+    }
+    assert.equal("minimum" in schema, false, `${path} should avoid minimum for strict schema portability`);
+  };
+  checkStrict(PLAN_SCHEMA, "PLAN_SCHEMA");
+  checkStrict(REPRODUCE_SCHEMA, "REPRODUCE_SCHEMA");
+  checkStrict(COMMIT_SCHEMA, "COMMIT_SCHEMA");
+  checkStrict(VERDICT_SCHEMA, "VERDICT_SCHEMA");
 });

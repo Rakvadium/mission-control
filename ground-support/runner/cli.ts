@@ -665,6 +665,7 @@ export function collectStatuses(context: Context, missionId?: string): MissionSt
       return missionStatus({
         missionId: id,
         station: state.station,
+        sim: state.pinnedStation?.sim === true,
         recordsDir: recordsDir(context, id),
         head,
         docked,

@@ -6,6 +6,8 @@ import { type Check, type CheckResult, runCheck } from "./run-check.ts";
 
 export type Step = Omit<Check, "cwd" | "env">;
 
+export type VerifyStepObserver = { readonly begin: (name: string) => void; readonly end: (name: string, ok: boolean) => void };
+
 export type VerifyRequest = {
   readonly missionId: string;
   readonly scopeLockId: number;
@@ -18,6 +20,7 @@ export type VerifyRequest = {
   readonly env: Readonly<Record<string, string>>;
   readonly scratchRoot: string;
   readonly evidenceRoot: string;
+  readonly onStep?: VerifyStepObserver;
 };
 
 export type StepRecord = {
@@ -64,7 +67,9 @@ async function runSteps(request: VerifyRequest, checkout: string, startedAt: str
   const steps: StepRecord[] = [];
   for (const [phase, list] of [["setup", request.setup], ["check", request.checks]] as const) {
     for (const step of list) {
+      request.onStep?.begin(step.name);
       const result = await runCheck({ ...step, cwd: checkout, env: request.env });
+      request.onStep?.end(step.name, result.outcome === "passed");
       const head = git(checkout, ["rev-parse", "HEAD"]);
       const paths = changedPaths(checkout);
       const changed = head !== request.sha || paths.length > 0;

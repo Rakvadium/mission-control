@@ -16,6 +16,7 @@ import {
   settleSuspects,
   type Tree,
   testFiles,
+  trackProgress,
   verdictOf,
 } from "./gate.ts";
 import { changedPaths, git, removeWorktree } from "./git.ts";
@@ -80,7 +81,8 @@ export async function fix(request: FixRequest): Promise<FixAttempt> {
     return refuse([`check ${reproduced.check} doesn't exist or declares no cases command`]);
   }
 
-  const run = probe(request.env);
+  const progress = trackProgress(request.recordsDir, "fix");
+  const run = probe(request.env, progress);
   const inTree = async (tree: Tree, body: (tree: Tree) => Promise<void>): Promise<void> => {
     try {
       if (await run.setup(tree, station.setup)) {
@@ -91,71 +93,77 @@ export async function fix(request: FixRequest): Promise<FixAttempt> {
     }
   };
 
-  const allTests = [...new Set([...testFiles(dockPath, lock.baseSha, station.testPaths), ...testFiles(dockPath, head, station.testPaths)])];
-  await inTree(
-    buildTree(station, request.scratchRoot, `${request.missionId}-fix-base`, lock.baseSha, { dir: dockPath, sha: head }, allTests),
-    async (tree) => {
-      await run.testCase(tree, owning, "only", reproduced, "failed", "the test must still run and fail on the base code with HEAD's test files");
-    },
-  );
-
-  const testsChanged = reproduced.testPaths.length > 0 && diffPaths(dockPath, reproduced.commit, head, reproduced.testPaths).length > 0;
-  if (testsChanged && verdictOf(run) !== "refused") {
+  let evidencePath: string | undefined;
+  let testsChanged = false;
+  try {
+    const allTests = [...new Set([...testFiles(dockPath, lock.baseSha, station.testPaths), ...testFiles(dockPath, head, station.testPaths)])];
     await inTree(
-      buildTree(station, request.scratchRoot, `${request.missionId}-fix-original`, head, { dir: dockPath, sha: reproduced.commit }, reproduced.testPaths),
+      buildTree(station, request.scratchRoot, `${request.missionId}-fix-base`, lock.baseSha, { dir: dockPath, sha: head }, allTests),
       async (tree) => {
-        await run.testCase(
-          tree,
-          owning,
-          "only",
-          reproduced,
-          "passed",
-          "the test files changed since Reproduce, so the original test must pass on the fixed code",
-          "hold",
-        );
+        await run.testCase(tree, owning, "only", reproduced, "failed", "the test must still run and fail on the base code with HEAD's test files");
       },
     );
-  }
 
-  let evidencePath: string | undefined;
-  if (verdictOf(run) === "accepted") {
-    const verifyHead = () => verify({
-      missionId: request.missionId,
-      scopeLockId: lock.id,
-      briefDigest: lock.briefDigest,
-      stationPath: station.path,
-      sha: head,
-      baseSha: lock.baseSha,
-      setup: station.setup,
-      checks: station.checks,
-      env: request.env,
-      scratchRoot: request.scratchRoot,
-      evidenceRoot: request.evidenceRoot,
-    });
-    const tampered = (outcome: Awaited<ReturnType<typeof verifyHead>>) => outcome.evidence.steps.some((step) => step.checkoutChanged !== undefined);
-    let outcome = await verifyHead();
-    run.steps.push({ name: "full Verify at HEAD", outcome: outcome.evidence.verdict, expected: "passed" });
-    if (outcome.evidence.verdict !== "passed" && !tampered(outcome)) {
-      outcome = await verifyHead();
-      run.steps.push({ name: "full Verify at HEAD (rerun)", outcome: outcome.evidence.verdict, expected: "passed" });
-      if (outcome.evidence.verdict === "passed") {
-        run.flakes.push("full Verify at HEAD");
-      }
+    testsChanged = reproduced.testPaths.length > 0 && diffPaths(dockPath, reproduced.commit, head, reproduced.testPaths).length > 0;
+    if (testsChanged && verdictOf(run) !== "refused") {
+      await inTree(
+        buildTree(station, request.scratchRoot, `${request.missionId}-fix-original`, head, { dir: dockPath, sha: reproduced.commit }, reproduced.testPaths),
+        async (tree) => {
+          await run.testCase(
+            tree,
+            owning,
+            "only",
+            reproduced,
+            "passed",
+            "the test files changed since Reproduce, so the original test must pass on the fixed code",
+            "hold",
+          );
+        },
+      );
     }
-    evidencePath = outcome.evidencePath;
-    if (outcome.evidence.verdict !== "passed") {
-      const failedSetup = outcome.evidence.steps.some((step) => step.phase === "setup" && step.result.outcome !== "passed");
-      const stalled = outcome.evidence.steps.some((step) => step.result.outcome === "timed-out" || step.result.outcome === "not-started");
-      const failing = new Set(outcome.evidence.steps.filter((step) => step.result.outcome === "failed").map((step) => step.result.name));
-      if (tampered(outcome)) {
-        run.refusals.push(`a check changed the checkout during the full Verify at HEAD; evidence: ${outcome.evidencePath}`);
-      } else if (failedSetup || stalled) {
-        run.infrastructure.push(`the full Verify at HEAD hit a setup error or timeout; evidence: ${outcome.evidencePath}`);
-      } else {
-        run.suspects.push(...station.checks.filter((check) => failing.has(check.name)));
+
+    if (verdictOf(run) === "accepted") {
+      const verifyHead = () => verify({
+        missionId: request.missionId,
+        scopeLockId: lock.id,
+        briefDigest: lock.briefDigest,
+        stationPath: station.path,
+        sha: head,
+        baseSha: lock.baseSha,
+        setup: station.setup,
+        checks: station.checks,
+        env: request.env,
+        scratchRoot: request.scratchRoot,
+        evidenceRoot: request.evidenceRoot,
+        onStep: progress,
+      });
+      const tampered = (outcome: Awaited<ReturnType<typeof verifyHead>>) => outcome.evidence.steps.some((step) => step.checkoutChanged !== undefined);
+      let outcome = await verifyHead();
+      run.steps.push({ name: "full Verify at HEAD", outcome: outcome.evidence.verdict, expected: "passed" });
+      if (outcome.evidence.verdict !== "passed" && !tampered(outcome)) {
+        outcome = await verifyHead();
+        run.steps.push({ name: "full Verify at HEAD (rerun)", outcome: outcome.evidence.verdict, expected: "passed" });
+        if (outcome.evidence.verdict === "passed") {
+          run.flakes.push("full Verify at HEAD");
+        }
       }
+      evidencePath = outcome.evidencePath;
+      if (outcome.evidence.verdict !== "passed") {
+        const failedSetup = outcome.evidence.steps.some((step) => step.phase === "setup" && step.result.outcome !== "passed");
+        const stalled = outcome.evidence.steps.some((step) => step.result.outcome === "timed-out" || step.result.outcome === "not-started");
+        const failing = new Set(outcome.evidence.steps.filter((step) => step.result.outcome === "failed").map((step) => step.result.name));
+        if (tampered(outcome)) {
+          run.refusals.push(`a check changed the checkout during the full Verify at HEAD; evidence: ${outcome.evidencePath}`);
+        } else if (failedSetup || stalled) {
+          run.infrastructure.push(`the full Verify at HEAD hit a setup error or timeout; evidence: ${outcome.evidencePath}`);
+        } else {
+          run.suspects.push(...station.checks.filter((check) => failing.has(check.name)));
+        }
+      }
+      await settleSuspects(run, station, request.scratchRoot, `${request.missionId}-fix-base`, lock.baseSha, request.env, `; evidence: ${evidencePath}`);
     }
-    await settleSuspects(run, station, request.scratchRoot, `${request.missionId}-fix-base`, lock.baseSha, request.env, `; evidence: ${evidencePath}`);
+  } finally {
+    progress.clear();
   }
 
   const verdict = verdictOf(run);

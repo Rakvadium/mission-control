@@ -328,7 +328,7 @@ const LOOK = {"hold":"#ffa800","rim":0.2,"rimColor":"#c9d0ff","glow":0.42,"sunAt
 let L = { spots: new Map(), labels: new Map(), reach: 12 }, sectors = [];
 const HUD = () => ({ l: 26, r: 26, t: 84, b: 104 });
 function freeRect() {
-	const e = $(host.reading ? "#sky-reader" : "#sky-sheet");
+	const e = $("#sky-sheet");
 	return { l: 0, t: 84, b: 100, r: VW - e.offsetLeft };
 }
 
@@ -641,7 +641,7 @@ function start(step) {
 		for (const m of flying()) if (m.flight && now - m.flight.t0 >= m.flight.dur) { const kind = m.flight.kind; m.flight = null; m.at = now; if (kind === "land") worlds[m.station].jump = now; host.arrived(m, kind); }
 		fleet.update(now, dt, cam);
 		for (const m of flying()) fleet.ships.get(m.id).body.material = dim < 1 && !isHold(m) ? dull : mat;
-		if (now > blockAt) { blockAt = now + 120; blocks = ["#sky-fleet", "#sky-compass", "#sky-nav", "#sky-demo", "#sky-brand", ...(host.view ? [host.reading ? "#sky-reader" : "#sky-sheet"] : [])].map(domBox).filter(Boolean); }
+		if (now > blockAt) { blockAt = now + 120; blocks = ["#sky-fleet", "#sky-compass", "#sky-nav", "#sky-demo", "#sky-brand", ...(host.view ? ["#sky-sheet"] : [])].map(domBox).filter(Boolean); }
 		Tags.block = blocks;
 		const p = HUD(), below = (o, r) => o.clone().addScaledVector(UPV, -r);
 		const ppu = VH / (cam.top - cam.bottom);

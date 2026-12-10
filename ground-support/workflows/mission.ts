@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { PinnedStation, Profile } from "../runner/catalog.ts";
@@ -79,8 +79,10 @@ async function runCommand(command: string, args: readonly string[], input?: stri
   return { exitCode: 1, stdout: result.reason };
 }
 
+const NODE_BIN = /t3\s*code|electron/i.test(process.execPath) ? "node" : process.execPath;
+
 function runMc(argv: readonly string[]): Promise<McResult> {
-  return runCommand(process.execPath, [MC_TS, ...argv]);
+  return runCommand(NODE_BIN, [MC_TS, ...argv]);
 }
 
 function roleFlags(role: string): string[] {
@@ -100,19 +102,79 @@ function roleFlags(role: string): string[] {
   return flags;
 }
 
-function withSchemaFile<T>(schema: Record<string, unknown> | undefined, fn: (flag: string[]) => Promise<T>): Promise<T> {
+async function withSchemaFile<T>(schema: Record<string, unknown> | undefined, fn: (flag: string[]) => Promise<T>): Promise<T> {
   if (!schema) return fn([]);
   const dir = join(tmpdir(), "mc-workflow-schemas");
   mkdirSync(dir, { recursive: true });
   const file = join(dir, `schema-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}.json`);
   writeFileSync(file, JSON.stringify(schema));
-  return fn(["--output-schema", file]);
+  try {
+    return await fn(["--output-schema", file]);
+  } finally {
+    try {
+      unlinkSync(file);
+    } catch {
+    }
+  }
+}
+
+function parseJsonLoose(raw: string): unknown {
+  const trimmed = raw.trim();
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    const start = trimmed.indexOf("{");
+    const end = trimmed.lastIndexOf("}");
+    if (start !== -1 && end > start) {
+      return JSON.parse(trimmed.slice(start, end + 1));
+    }
+    throw new Error(`could not parse JSON output: ${trimmed.slice(0, 200)}`);
+  }
+}
+
+function extractOutputFromText<T>(text: string): T | undefined {
+  const trimmed = text.trim();
+  if (!trimmed) return undefined;
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed)?.[1]?.trim();
+  const candidate = fenced ?? (trimmed.startsWith("{") && trimmed.endsWith("}") ? trimmed : undefined);
+  if (!candidate) return undefined;
+  try {
+    return JSON.parse(candidate) as T;
+  } catch {
+    return undefined;
+  }
 }
 
 function parseThreadOutput<T>(raw: string): ThreadTurnResult<T> {
-  const parsed = JSON.parse(raw) as { threadId?: string; thread?: { threadId?: string }; id?: string; output?: T; text?: string; reply?: string };
+  const parsed = parseJsonLoose(raw) as { threadId?: string; thread?: { threadId?: string }; id?: string; output?: T; text?: string; reply?: string };
   const threadId = parsed.threadId ?? parsed.thread?.threadId ?? parsed.id ?? "";
-  return { threadId, output: parsed.output, text: parsed.text ?? parsed.reply ?? "" };
+  const text = parsed.text ?? parsed.reply ?? "";
+  const output = parsed.output !== undefined ? parsed.output : extractOutputFromText<T>(text);
+  return { threadId, output, text };
+}
+
+async function findCurrentRunId(t3: string, missionId: string, station: string): Promise<string | undefined> {
+  try {
+    const res = await runCommand(t3, ["workflow", "list", "--json"], undefined, 15_000);
+    if (res.exitCode !== 0 || !res.stdout) return undefined;
+    const runs = JSON.parse(res.stdout) as { runId?: string; workflow?: string; title?: string; status?: string }[];
+    const expectedTitle = `Mission ${missionId} (${station})`;
+    const match = runs.find((r) => r.workflow === "mission" && r.status === "running" && r.title === expectedTitle);
+    return typeof match?.runId === "string" && match.runId !== "" ? match.runId : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function normalizeVerdict(verdict: ReviewVerdict): ReviewVerdict {
+  const clean = (items: ReviewVerdict["blocking"]) =>
+    (items ?? []).map((item) => (typeof item.file === "string" && item.file.trim() !== "" ? { summary: item.summary, file: item.file } : { summary: item.summary }));
+  return {
+    sha: verdict.sha,
+    verdict: verdict.verdict,
+    blocking: clean(verdict.blocking),
+    nonBlocking: clean(verdict.nonBlocking),
+  };
 }
 
 async function assembleReport(missionId: string, dockPath: string, outcome: string, detail: string): Promise<void> {
@@ -139,7 +201,8 @@ async function executeOp(op: Exclude<WorkflowOp, { readonly op: "title" | "ask" 
   const t3 = findT3();
   switch (op.op) {
     case "dock": {
-      const res = await runMc(buildDockArgs(op.payload));
+      const runId = await findCurrentRunId(t3, op.payload.missionId, op.payload.station);
+      const res = await runMc(buildDockArgs(op.payload, runId));
       if (res.exitCode !== 0) throw new Error(`mc dock failed: ${res.stdout}`);
       const state = JSON.parse(readFileSync(join(RECORDS_ROOT, op.payload.missionId, "state.json"), "utf8")) as {
         dock: Dock;
@@ -183,7 +246,7 @@ async function executeOp(op: Exclude<WorkflowOp, { readonly op: "title" | "ask" 
     case "write-verdict": {
       const path = join(RECORDS_ROOT, op.missionId, `review-verdict-${op.round}.json`);
       mkdirSync(join(RECORDS_ROOT, op.missionId), { recursive: true });
-      writeFileSync(path, `${JSON.stringify(op.verdict as ReviewVerdict, null, 2)}\n`);
+      writeFileSync(path, `${JSON.stringify(normalizeVerdict(op.verdict as ReviewVerdict), null, 2)}\n`);
       return path;
     }
     case "write-report":
@@ -218,7 +281,7 @@ export default T3.workflow(
       capcomThreadId: typeof raw.capcomThreadId === "string" ? raw.capcomThreadId : undefined,
       allowedFiles: Array.isArray(raw.allowedFiles) ? raw.allowedFiles.map(String) : undefined,
     };
-    const program = missionProgram(payload, HOME);
+    const program = missionProgram(payload, HOME, RECORDS_ROOT);
     let stepResult: unknown = undefined;
     while (true) {
       const next = program.next(stepResult);
