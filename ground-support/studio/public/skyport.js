@@ -667,6 +667,18 @@ function changed() {
 }
 const liveChanged = () => { if (state.deck === live) changed(); };
 
+function emitContext() {
+	const v = state.view;
+	const summary = !v
+		? `Skyport map overview (${state.deck?.name ?? "live"} mode)`
+		: v.type === "mission"
+			? `Mission card ${v.id} (tab ${v.tab ?? "default"})`
+			: v.type === "station"
+				? `Station card ${v.id} (pane ${v.pane ?? "default"})`
+				: `Skyport panel ${v.type}${v.id ? ` (${v.id})` : ""}`;
+	window.dispatchEvent(new CustomEvent("skyport:context", { detail: summary }));
+}
+
 function open(v) {
 	if (!canLeave()) return false;
 	ui.edit = null;
@@ -679,6 +691,7 @@ function open(v) {
 	$("#sky-toast").classList.remove("on");
 	sheet.querySelector("h1")?.focus({ preventScroll: true });
 	state.deck.opened(v);
+	emitContext();
 	return true;
 }
 
@@ -689,6 +702,7 @@ function close() {
 	paint();
 	paintFleet();
 	map?.calm();
+	emitContext();
 	return true;
 }
 
@@ -1188,6 +1202,15 @@ const queue = (parts) => {
 };
 events.addEventListener("status", () => queue(["status", "commissioning", "proposals", "questions"]));
 events.addEventListener("change", () => queue(["stations", "home"]));
+window.addEventListener("skyport:voice-refresh", () => load(["status", "commissioning", "stations", "launches", "questions"]));
+window.addEventListener("skyport:voice-ui", (evt) => {
+	const d = evt.detail ?? {};
+	if (d.type === "close") return close();
+	if (d.type === "home") return open({ type: "home" });
+	if (d.type === "capcom") return open({ type: "capcom" });
+	if (d.type === "mission" && d.id && statusOf(d.id)) return open({ type: "mission", id: d.id, ...(d.tab ? { tab: d.tab } : {}) });
+	if (d.type === "station" && d.id && entryOf(d.id)) return open({ type: "station", id: d.id, ...(d.pane ? { pane: d.pane } : {}) });
+});
 
 state.deck = live;
 sheet.inert = true;

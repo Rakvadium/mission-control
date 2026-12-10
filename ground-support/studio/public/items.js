@@ -46,3 +46,6 @@ export const setProposalState = (id, state) => call("/api/proposals", sendJson("
 export const listQuestions = () => call("/api/workflows/questions");
 export const showWorkflow = (id) => call(`/api/workflows/run?id=${encodeURIComponent(id)}`);
 export const signalWorkflow = (fields) => call("/api/workflows/signal", sendJson("POST", fields));
+export const voiceStatus = () => call("/api/voice/status");
+export const createVoiceSession = (fields) => call("/api/voice/session", sendJson("POST", fields));
+export const runVoiceTool = (name, args) => call("/api/voice/tool", sendJson("POST", { name, args }));
