@@ -262,7 +262,7 @@ export async function generateVoiceSample(
     throw new ItemError("GEMINI_API_KEY is not configured; set GEMINI_API_KEY or save your key to ~/.mission-control/gemini.key");
   }
   const payload = JSON.stringify({
-    contents: [{ parts: [{ text: "Say clearly in a calm Flight Control cadence: This is CAPCOM speaking, flight loop loud and clear." }] }],
+    contents: [{ parts: [{ text: "This is CAPCOM speaking. Flight loop loud and clear." }] }],
     generationConfig: {
       responseModalities: ["AUDIO"],
       speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } },
