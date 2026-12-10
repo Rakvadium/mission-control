@@ -13,6 +13,7 @@ import { launchCommissioning, launchMission, type Launcher, launchUpkeep, messag
 import { readPrefs, ROCKET_COLORS, setProposalState, setRocketColor } from "./prefs.ts";
 import { proposalBacklog } from "./proposals.ts";
 import { commissioningStates, homeInventory, missionDetail, stationCatalog } from "./skyport.ts";
+import { createVoiceSession, executeVoiceTool, generateVoiceSample, voiceStatus } from "./voice.ts";
 import { answerWorkflowHold, listWorkflowQuestions, showWorkflowRun } from "./workflows.ts";
 
 const root = resolve(import.meta.dirname, "..", "..");
@@ -36,6 +37,7 @@ const staticFiles: Record<string, [string, string]> = {
   "/flight.js": ["flight.js", "text/javascript"],
   "/flight.css": ["flight.css", "text/css"],
   "/prototypes.js": ["prototypes.js", "text/javascript"],
+  "/voice.js": ["voice.js", "text/javascript"],
 };
 const prototypesDir = join(import.meta.dirname, "public", "prototypes");
 const PROTO_MIME: Record<string, string> = {
@@ -171,6 +173,16 @@ async function route(req: IncomingMessage, res: ServerResponse, url: URL): Promi
   if (req.method === "GET" && url.pathname === "/api/workflows/questions") return send(res, 200, { questions: await listWorkflowQuestions(root, commandEnv()) });
   if (req.method === "GET" && url.pathname === "/api/workflows/run") return send(res, 200, await showWorkflowRun(root, commandEnv(), url.searchParams.get("id")));
   if (req.method === "POST" && url.pathname === "/api/workflows/signal") return send(res, 200, await answerWorkflowHold(root, commandEnv(), await readJson(req)));
+
+  if (req.method === "GET" && url.pathname === "/api/voice/status") return send(res, 200, voiceStatus(commandEnv()));
+  if (req.method === "POST" && url.pathname === "/api/voice/session") return send(res, 200, await createVoiceSession(root, commandEnv(), await readJson(req)));
+  if (req.method === "POST" && url.pathname === "/api/voice/sample") return send(res, 200, await generateVoiceSample(commandEnv(), await readJson(req)));
+  if (req.method === "POST" && url.pathname === "/api/voice/tool") {
+    const body = await readJson(req);
+    const name = String(body.name ?? "").trim();
+    const args = body.args && typeof body.args === "object" ? (body.args as Record<string, unknown>) : {};
+    return send(res, 200, { result: await executeVoiceTool(homeContext(), launcher(), name, args) });
+  }
 
   if (req.method === "GET" && url.pathname === "/api/events") {
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });

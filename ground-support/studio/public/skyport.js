@@ -387,11 +387,25 @@ function kitHtml(kit) {
 	return `<div class="stack"><section><ul class="checks"><li>Harness<span>${esc(kit.harness)}</span></li><li>Profile<span>${esc(kit.profile)}</span></li><li>Procedure<span>${esc(kit.procedure)}</span></li></ul></section>${group("Flight Rules", kit.flightRules)}${group("Principles", kit.principles)}${kit.roles?.length ? group("Roles", kit.roles) : ""}${group("Station skills", kit.stationSkills)}</div>`;
 }
 
+function holdAlertHtml(q) {
+	const t = String(q?.request?.title ?? "").trim();
+	if (!t || (!t.includes("\n") && !/(refused|failed|safe mode|blocked|policy|disagree|error)/i.test(t))) return "";
+	return `<p class="hold-alert">${esc(t)}</p>`;
+}
+
 function missionBody(view, s, q) {
 	const docs = sortedDocs(view.id), diff = ui.details[view.id]?.diff;
 	const hasReview = docs.some((d) => d.id === "review-verdict");
-	const tabs = [...docs.map((d) => [`doc:${d.id}`, d.title]), ...(diff && !hasReview ? [["diff", "Changes"]] : []), ["steps", "Progress"], ["log", "Mission Log"], ["kit", "Kit Manifest"]];
-	if (!tabs.some(([k]) => k === view.tab)) view.tab = q && docs.length ? tabs[0][0] : q && diff ? "diff" : "steps";
+	const landFirst = Boolean(diff && !hasReview && (q?.request.kind === "land" || ["awaiting-go", "landed", "recovered"].includes(s.stage)));
+	const tabs = [
+		...(landFirst ? [["diff", "Changes"]] : []),
+		...docs.map((d) => [`doc:${d.id}`, d.title]),
+		...(diff && !hasReview && !landFirst ? [["diff", "Changes"]] : []),
+		["steps", "Progress"],
+		["log", "Mission Log"],
+		["kit", "Kit Manifest"],
+	];
+	if (!tabs.some(([k]) => k === view.tab)) view.tab = landFirst ? "diff" : q && docs.length ? tabs[0][0] : q && diff ? "diff" : "steps";
 	const doc = docs.find((d) => `doc:${d.id}` === view.tab);
 	const body = doc
 		? doc.id === "review-verdict" ? `${verdictHtml(doc)}${diffHtml(diff)}` : markdown(doc.content)
@@ -559,7 +573,7 @@ const live = {
 			const s = statusOf(v.id);
 			if (!s) return "";
 			const q = questionsFor(v.id)[0], color = colorOf(v.id), { tabs, body } = missionBody(v, s, q);
-			const a = head(`<span class="ttl">${esc(v.id)}</span>${statusHtml(s, q)}`, `<span class="dot" style="background:${esc(color)}"></span><b>${esc(s.profile)}</b>${entryOf(s.station) ? `<button type="button" class="link" data-act="station" data-id="${esc(s.station)}">${esc(s.station)}</button>` : ""}${prHtml(s, q)}`, stepper(v.id)) + `${s.stage === "unreadable" ? "" : rail(s)}${checksHtml(v.id)}${tabsHtml(tabs, v.tab, "tab")}`;
+			const a = head(`<span class="ttl">${esc(v.id)}</span>${statusHtml(s, q)}`, `<span class="dot" style="background:${esc(color)}"></span><b>${esc(s.profile)}</b>${entryOf(s.station) ? `<button type="button" class="link" data-act="station" data-id="${esc(s.station)}">${esc(s.station)}</button>` : ""}${prHtml(s, q)}`, stepper(v.id)) + `${s.stage === "unreadable" ? "" : rail(s)}${checksHtml(v.id)}${holdAlertHtml(q)}${tabsHtml(tabs, v.tab, "tab")}`;
 			const waiting = s.needsYou && !q ? `<p class="hint2">No workflow is asking, so answer through CAPCOM.</p><button type="button" class="btn primary" data-act="capcom">Open CAPCOM</button>` : "";
 			return cards(a, body, q ? holdButtons(q, v) : waiting);
 		},
@@ -667,6 +681,18 @@ function changed() {
 }
 const liveChanged = () => { if (state.deck === live) changed(); };
 
+function emitContext() {
+	const v = state.view;
+	const summary = !v
+		? `Skyport map overview (${state.deck?.name ?? "live"} mode)`
+		: v.type === "mission"
+			? `Mission card ${v.id} (tab ${v.tab ?? "default"})`
+			: v.type === "station"
+				? `Station card ${v.id} (pane ${v.pane ?? "default"})`
+				: `Skyport panel ${v.type}${v.id ? ` (${v.id})` : ""}`;
+	window.dispatchEvent(new CustomEvent("skyport:context", { detail: summary }));
+}
+
 function open(v) {
 	if (!canLeave()) return false;
 	ui.edit = null;
@@ -679,6 +705,7 @@ function open(v) {
 	$("#sky-toast").classList.remove("on");
 	sheet.querySelector("h1")?.focus({ preventScroll: true });
 	state.deck.opened(v);
+	emitContext();
 	return true;
 }
 
@@ -689,6 +716,7 @@ function close() {
 	paint();
 	paintFleet();
 	map?.calm();
+	emitContext();
 	return true;
 }
 
@@ -1188,6 +1216,15 @@ const queue = (parts) => {
 };
 events.addEventListener("status", () => queue(["status", "commissioning", "proposals", "questions"]));
 events.addEventListener("change", () => queue(["stations", "home"]));
+window.addEventListener("skyport:voice-refresh", () => load(["status", "commissioning", "stations", "launches", "questions"]));
+window.addEventListener("skyport:voice-ui", (evt) => {
+	const d = evt.detail ?? {};
+	if (d.type === "close") return close();
+	if (d.type === "home") return open({ type: "home" });
+	if (d.type === "capcom") return open({ type: "capcom" });
+	if (d.type === "mission" && d.id && statusOf(d.id)) return open({ type: "mission", id: d.id, ...(d.tab ? { tab: d.tab } : {}) });
+	if (d.type === "station" && d.id && entryOf(d.id)) return open({ type: "station", id: d.id, ...(d.pane ? { pane: d.pane } : {}) });
+});
 
 state.deck = live;
 sheet.inert = true;
