@@ -1,5 +1,6 @@
+import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync, watch } from "node:fs";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join, relative, resolve } from "node:path";
 import { collectStatuses } from "../runner/cli.ts";
@@ -12,11 +13,14 @@ import { ConflictError, createItem, deleteItem, ItemError, readItemFile, saveIte
 import { launchCommissioning, launchMission, type Launcher, launchUpkeep, messageCapcom, readLaunches, showThread } from "./launch.ts";
 import { readPrefs, ROCKET_COLORS, setProposalState, setRocketColor } from "./prefs.ts";
 import { proposalBacklog } from "./proposals.ts";
+import { detectServerTsChanged, discardRefit, iterateRefit, landRefit, openRefitPr, readRefitSession, type RefitContext, refitDiff, startRefit, undoRefit, verifyRefit } from "./refit.ts";
 import { commissioningStates, homeInventory, missionDetail, stationCatalog } from "./skyport.ts";
 import { createVoiceSession, executeVoiceTool, generateVoiceSample, voiceStatus } from "./voice.ts";
 import { answerWorkflowHold, listWorkflowQuestions, showWorkflowRun } from "./workflows.ts";
 
 const root = resolve(import.meta.dirname, "..", "..");
+const mainRoot = process.env.MC_MAIN_ROOT ? resolve(process.env.MC_MAIN_ROOT) : root;
+const isInternalRefit = process.env.MC_REFIT_INTERNAL === "1";
 const trashDir = join(import.meta.dirname, ".trash");
 const backupDir = join(import.meta.dirname, "backups");
 const launchesFile = join(import.meta.dirname, "launches.json");
@@ -32,7 +36,6 @@ const staticFiles: Record<string, [string, string]> = {
   "/skyport.js": ["skyport.js", "text/javascript"],
   "/skyport-core.js": ["skyport-core.js", "text/javascript"],
   "/skyport-map.js": ["skyport-map.js", "text/javascript"],
-  "/skyport-demo.js": ["skyport-demo.js", "text/javascript"],
   "/skyport.css": ["skyport.css", "text/css"],
   "/flight.js": ["flight.js", "text/javascript"],
   "/flight.css": ["flight.css", "text/css"],
@@ -88,21 +91,160 @@ data: ${JSON.stringify({ file })}
 `);
   }, 150));
 };
-const watched: [string, boolean, (file: string) => boolean, string][] = [
-  ...EDITABLE_DIRS.map((dir): [string, boolean, (file: string) => boolean, string] => [join(root, dir), true, () => true, "change"]),
-  [root, false, (file) => file === "AGENTS.md", "change"],
-  [join(root, "ground-support"), false, (file) => file === "crew-roster.json", "change"],
-  [join(root, "ground-support", "runner"), false, (file) => file.endsWith(".ts") && !file.endsWith(".test.ts"), "change"],
-  [homeContext().flightRecordsRoot, true, () => true, "status"],
-];
+const watched: [string, boolean, (file: string) => boolean, string][] = isInternalRefit
+  ? []
+  : [
+      ...EDITABLE_DIRS.map((dir): [string, boolean, (file: string) => boolean, string] => [join(root, dir), true, () => true, "change"]),
+      [root, false, (file) => file === "AGENTS.md", "change"],
+      [join(root, "ground-support"), false, (file) => file === "crew-roster.json", "change"],
+      [join(root, "ground-support", "runner"), false, (file) => file.endsWith(".ts") && !file.endsWith(".test.ts"), "change"],
+      [homeContext().flightRecordsRoot, true, () => true, "status"],
+    ];
 for (const [dir, recursive, wanted, event] of watched) {
   if (!existsSync(dir)) continue;
   const watcher = watch(dir, { recursive }, (_event, filename) => {
     if (filename && !wanted(filename)) return;
+    if (event === "status") syncRefitRuntime();
     notify(event, filename ?? "");
   });
   watcher.on("error", () => watcher.close());
 }
+
+type RefitBackend = { key: string; proc: ChildProcess; port: number | null; ready: Promise<number | null> };
+let refitWatcher: { dir: string; close: () => void } | null = null;
+let refitBackend: RefitBackend | null = null;
+
+function stopRefitBackend(): void {
+  if (!refitBackend) return;
+  try {
+    refitBackend.proc.kill();
+  } catch {
+  }
+  refitBackend = null;
+}
+
+function stopRefitRuntime(): void {
+  if (refitWatcher) {
+    refitWatcher.close();
+    refitWatcher = null;
+  }
+  stopRefitBackend();
+}
+
+function startRefitBackend(worktreePath: string, key: string): void {
+  stopRefitBackend();
+  const serverPath = join(worktreePath, "ground-support", "studio", "server.ts");
+  if (!existsSync(serverPath)) return;
+  const proc = spawn(process.execPath, [serverPath], {
+    cwd: worktreePath,
+    stdio: ["ignore", "pipe", "ignore"],
+    env: {
+      ...commandEnv(),
+      MC_STUDIO_PORT: "0",
+      MC_STUDIO_HOST: "127.0.0.1",
+      MC_REFIT_INTERNAL: "1",
+      MC_MAIN_ROOT: mainRoot,
+    },
+  });
+  let resolved = false;
+  const ready = new Promise<number | null>((resolvePort) => {
+    const finish = (p: number | null): void => {
+      if (resolved) return;
+      resolved = true;
+      if (refitBackend?.proc === proc) refitBackend.port = p;
+      resolvePort(p);
+    };
+    const timer = setTimeout(() => finish(null), 10_000);
+    let buf = "";
+    proc.stdout?.on("data", (chunk: Buffer) => {
+      buf += chunk.toString("utf8");
+      const m = /http:\/\/(?:localhost|127\.0\.0\.1):(\d+)/.exec(buf);
+      if (m) {
+        clearTimeout(timer);
+        finish(Number(m[1]));
+      }
+    });
+    proc.on("exit", () => {
+      clearTimeout(timer);
+      if (refitBackend?.proc === proc) refitBackend = null;
+      finish(null);
+    });
+  });
+  refitBackend = { key, proc, port: null, ready };
+}
+
+function syncRefitRuntime(): void {
+  if (isInternalRefit) return;
+  const session = readRefitSession(homeContext().flightRecordsRoot);
+  const wt = session && existsSync(session.worktreePath) ? session.worktreePath : null;
+  const pubDir = wt ? join(wt, "ground-support", "studio", "public") : null;
+  if (refitWatcher && refitWatcher.dir !== pubDir) {
+    refitWatcher.close();
+    refitWatcher = null;
+  }
+  if (pubDir && !refitWatcher && existsSync(pubDir)) {
+    const w = watch(pubDir, { recursive: false }, (_event, filename) => {
+      if (filename && !/\.(html|css|js|svg)$/i.test(filename)) return;
+      notify("reload", filename ?? "");
+    });
+    w.on("error", () => {
+      w.close();
+      if (refitWatcher?.dir === pubDir) refitWatcher = null;
+    });
+    refitWatcher = { dir: pubDir, close: () => w.close() };
+  }
+  if (!session || !wt) {
+    stopRefitBackend();
+    return;
+  }
+  if (session.status === "working" || session.status === "verifying") return;
+  if (!detectServerTsChanged(wt, session.baseSha)) {
+    stopRefitBackend();
+    return;
+  }
+  const key = `${wt}:${session.turns}:${session.updatedAt}`;
+  if (refitBackend?.key !== key) startRefitBackend(wt, key);
+}
+
+const isSafeMode = (req: IncomingMessage): boolean => /(?:^|;\s*)mc_refit_safe=1(?:;|$)/.test(req.headers.cookie ?? "");
+
+function activeRefitWorktree(req: IncomingMessage): string | null {
+  if (isInternalRefit || isSafeMode(req)) return null;
+  const session = readRefitSession(homeContext().flightRecordsRoot);
+  return session && existsSync(session.worktreePath) ? session.worktreePath : null;
+}
+
+async function proxyToRefitBackend(req: IncomingMessage, res: ServerResponse): Promise<boolean> {
+  if (!refitBackend) return false;
+  const targetPort = refitBackend.port ?? (await refitBackend.ready);
+  if (!targetPort) {
+    send(res, 502, { error: "Refit backend failed to start — click Undo or open /?safe=1" });
+    return true;
+  }
+  const body = req.method === "GET" || req.method === "HEAD" ? undefined : await readBuffer(req);
+  await new Promise<void>((done) => {
+    const headers: Record<string, string | string[] | undefined> = { ...req.headers, host: `127.0.0.1:${targetPort}` };
+    if (body !== undefined) headers["content-length"] = String(body.length);
+    const upstream = httpRequest(
+      { hostname: "127.0.0.1", port: targetPort, path: req.url ?? "/", method: req.method, headers },
+      (upRes) => {
+        res.writeHead(upRes.statusCode ?? 502, upRes.headers);
+        upRes.pipe(res);
+        upRes.on("end", done);
+      },
+    );
+    upstream.on("error", () => {
+      if (!res.headersSent) send(res, 502, { error: "Refit backend unreachable — click Undo or open /?safe=1" });
+      done();
+    });
+    if (body !== undefined) upstream.write(body);
+    upstream.end();
+  });
+  return true;
+}
+
+process.on("exit", stopRefitRuntime);
+syncRefitRuntime();
 
 function send(res: ServerResponse, status: number, body: unknown, type = "application/json"): void {
   res.writeHead(status, { "content-type": type, "cache-control": "no-store" });
@@ -137,13 +279,52 @@ const listBackups = (): { name: string; bytes: number }[] =>
 
 const commandEnv = (): Record<string, string> => Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined));
 
-const launcher = (): Launcher => ({ root, env: commandEnv(), file: launchesFile });
+const launcher = (): Launcher => ({ root: mainRoot, env: commandEnv(), file: launchesFile });
+const refitContext = (): RefitContext => {
+  const ctx = homeContext();
+  return { root: mainRoot, docksRoot: ctx.docksRoot, flightRecordsRoot: ctx.flightRecordsRoot, env: commandEnv() };
+};
 
 const describeStaged = (staged: Staged): Record<string, unknown> => ({ token: stash(staged), source: staged.source, scope: staged.scope, plan: planImport(root, staged) });
 
 async function route(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
+  if (!isInternalRefit && req.method === "GET" && url.pathname === "/" && url.searchParams.has("safe")) {
+    const on = url.searchParams.get("safe") === "1";
+    res.writeHead(302, {
+      location: "/",
+      "set-cookie": on ? "mc_refit_safe=1; Path=/" : "mc_refit_safe=; Path=/; Max-Age=0",
+      "cache-control": "no-store",
+    });
+    res.end();
+    return;
+  }
+
+  const refitWt = activeRefitWorktree(req);
   const file = staticFiles[url.pathname];
-  if (req.method === "GET" && file) return send(res, 200, readFileSync(join(import.meta.dirname, "public", file[0])), file[1]);
+  if (req.method === "GET" && file) {
+    const candidate = refitWt ? join(refitWt, "ground-support", "studio", "public", file[0]) : null;
+    const target = candidate && existsSync(candidate) ? candidate : join(import.meta.dirname, "public", file[0]);
+    return send(res, 200, readFileSync(target), file[1]);
+  }
+  if (req.method === "GET" && refitWt && /^\/[A-Za-z0-9._-]+$/.test(url.pathname)) {
+    const ext = url.pathname.slice(url.pathname.lastIndexOf(".")).toLowerCase();
+    const mime = PROTO_MIME[ext];
+    const extra = mime ? join(refitWt, "ground-support", "studio", "public", url.pathname.slice(1)) : null;
+    if (extra && existsSync(extra)) return send(res, 200, readFileSync(extra), mime!);
+  }
+
+  if (
+    !isInternalRefit &&
+    refitWt &&
+    refitBackend &&
+    url.pathname.startsWith("/api/") &&
+    url.pathname !== "/api/refit" &&
+    !url.pathname.startsWith("/api/refit/") &&
+    !url.pathname.startsWith("/api/voice/") &&
+    url.pathname !== "/api/events"
+  ) {
+    if (await proxyToRefitBackend(req, res)) return;
+  }
 
   if (req.method === "GET" && url.pathname === "/api/prototypes") return send(res, 200, { models: listPrototypes() });
   if (req.method === "GET" && url.pathname.startsWith("/prototypes/")) {
@@ -175,13 +356,55 @@ async function route(req: IncomingMessage, res: ServerResponse, url: URL): Promi
   if (req.method === "POST" && url.pathname === "/api/workflows/signal") return send(res, 200, await answerWorkflowHold(root, commandEnv(), await readJson(req)));
 
   if (req.method === "GET" && url.pathname === "/api/voice/status") return send(res, 200, voiceStatus(commandEnv()));
-  if (req.method === "POST" && url.pathname === "/api/voice/session") return send(res, 200, await createVoiceSession(root, commandEnv(), await readJson(req)));
+  if (req.method === "POST" && url.pathname === "/api/voice/session") return send(res, 200, await createVoiceSession(mainRoot, commandEnv(), await readJson(req)));
   if (req.method === "POST" && url.pathname === "/api/voice/sample") return send(res, 200, await generateVoiceSample(commandEnv(), await readJson(req)));
   if (req.method === "POST" && url.pathname === "/api/voice/tool") {
     const body = await readJson(req);
     const name = String(body.name ?? "").trim();
     const args = body.args && typeof body.args === "object" ? (body.args as Record<string, unknown>) : {};
-    return send(res, 200, { result: await executeVoiceTool(homeContext(), launcher(), name, args) });
+    if (name === "finish_refit" && args.confirmed === true) stopRefitRuntime();
+    const result = await executeVoiceTool(homeContext(), launcher(), refitContext(), name, args);
+    if (name === "start_refit" || name === "iterate_refit" || name === "undo_refit") syncRefitRuntime();
+    if (name === "undo_refit" || (name === "finish_refit" && args.confirmed === true)) notify("reload", "index.html");
+    return send(res, 200, { result });
+  }
+
+  if (req.method === "GET" && url.pathname === "/api/refit") {
+    const records = homeContext().flightRecordsRoot;
+    const session = readRefitSession(records);
+    const safeMode = isSafeMode(req);
+    const preview = Boolean(session && existsSync(session.worktreePath) && !safeMode);
+    return send(res, 200, { preview, safeMode, session, diff: refitDiff(records) });
+  }
+  if (req.method === "POST" && url.pathname === "/api/refit/start") {
+    const session = await startRefit(refitContext(), await readJson(req));
+    syncRefitRuntime();
+    return send(res, 201, { session });
+  }
+  if (req.method === "POST" && url.pathname === "/api/refit/iterate") {
+    const session = iterateRefit(refitContext(), await readJson(req));
+    syncRefitRuntime();
+    return send(res, 200, { session });
+  }
+  if (req.method === "POST" && url.pathname === "/api/refit/undo") {
+    const session = undoRefit(refitContext());
+    syncRefitRuntime();
+    notify("reload", "index.html");
+    return send(res, 200, { session });
+  }
+  if (req.method === "POST" && url.pathname === "/api/refit/verify") return send(res, 200, await verifyRefit(refitContext()));
+  if (req.method === "POST" && url.pathname === "/api/refit/pr") return send(res, 200, { session: await openRefitPr(refitContext(), await readJson(req)) });
+  if (req.method === "POST" && url.pathname === "/api/refit/land") {
+    stopRefitRuntime();
+    const out = await landRefit(refitContext());
+    notify("reload", "index.html");
+    return send(res, 200, out);
+  }
+  if (req.method === "POST" && url.pathname === "/api/refit/discard") {
+    stopRefitRuntime();
+    const out = await discardRefit(refitContext());
+    notify("reload", "index.html");
+    return send(res, 200, out);
   }
 
   if (req.method === "GET" && url.pathname === "/api/events") {

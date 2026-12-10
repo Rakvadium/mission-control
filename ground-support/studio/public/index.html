@@ -13,7 +13,6 @@
 </head>
 <body>
 	<header>
-		<strong class="brand">Mission Control <span>Studio</span></strong>
 		<nav class="tabs" role="tablist" aria-label="View">
 			<button role="tab" data-tab="skyport" aria-selected="true">Skyport</button>
 			<button role="tab" data-tab="prototypes" aria-selected="false" hidden>Prototypes</button>
@@ -28,14 +27,15 @@
 			<button id="import-open">Import</button>
 			<span class="legend" id="legend"></span>
 		</span>
+		<button id="refit-open">Refit</button>
 		<span id="live" title="Watching Mission Control for changes">● live</span>
 	</header>
 	<section id="skyport">
 		<canvas id="sky-gl"></canvas>
 		<div id="sky-tags"></div>
 		<p id="sky-fault" hidden></p>
-		<div id="sky-top"><button id="sky-brand" data-act="home">Mission Control</button><nav id="sky-nav" aria-label="Places"></nav><div id="sky-demo"></div><div id="sky-radio-wrap"><button id="sky-radio" type="button" aria-pressed="false">CAPCOM Radio</button><button id="sky-radio-cfg" type="button" aria-pressed="false" title="CAPCOM Radio settings" aria-label="CAPCOM Radio settings">⚙</button></div></div>
 		<nav id="sky-fleet" aria-label="Missions"></nav>
+		<form id="sky-chat"><input name="text" required aria-label="Message CAPCOM" placeholder="Message CAPCOM…" autocomplete="off"><button class="btn primary">Send</button><button id="sky-radio" type="button" aria-pressed="false">CAPCOM Radio</button><button id="sky-radio-cfg" type="button" aria-pressed="false" title="CAPCOM Radio settings" aria-label="CAPCOM Radio settings">⚙</button></form>
 		<aside id="sky-compass" aria-label="Compass"></aside>
 		<section id="sky-sheet" aria-label="Details"></section>
 		<div id="sky-voice" hidden></div>

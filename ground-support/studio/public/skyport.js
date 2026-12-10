@@ -1,4 +1,4 @@
-import { attachStation, checkStation, commissionStation, CONFLICT, createItem, deleteItem, events, KIND_HINTS, KIND_NAMES, launchCommissioning, launchMission, launchUpkeep, listQuestions, listRepos, messageCapcom, readFile, saveFile, setProposalState, setRocketColor, showThread, showWorkflow, signalWorkflow } from "/items.js";
+import { attachStation, checkStation, commissionStation, CONFLICT, createItem, deleteItem, discardRefit, events, getRefit, iterateRefit, KIND_HINTS, KIND_NAMES, landRefit, launchCommissioning, launchMission, launchUpkeep, listQuestions, listRepos, messageCapcom, openRefitPr, readFile, saveFile, setProposalState, setRocketColor, showThread, showWorkflow, signalWorkflow, startRefit, undoRefit, verifyRefit } from "/items.js";
 import { cards, esc, fly, hash, head, plural, sectorsOf, shipIcon } from "/skyport-core.js";
 
 const $ = (q) => document.querySelector(q);
@@ -8,9 +8,9 @@ const isHold = (m) => m.hold && !m.flight;
 const failed = (what) => (error) => ({ ok: false, conflict: false, error: `${what}: ${error.message}` });
 
 const state = { deck: null, view: null };
-const ui = { details: {}, workflows: {}, checks: {}, threads: {}, drafts: {}, reasons: {}, signaling: {}, looks: {}, confirm: null, edit: null };
-const data = { stations: [], home: null, statuses: [], commissioning: [], launches: [], proposals: [], questions: [], prefs: { rocketColors: [], rockets: {} }, loaded: false };
-let map = null, mapActs = {}, demo = null;
+const ui = { details: {}, workflows: {}, checks: {}, threads: {}, drafts: {}, reasons: {}, signaling: {}, looks: {}, confirm: null, edit: null, refitBusy: false, refitErr: "" };
+const data = { stations: [], home: null, statuses: [], commissioning: [], launches: [], proposals: [], questions: [], refit: { preview: false, safeMode: false, session: null, diff: null }, prefs: { rocketColors: [], rockets: {} }, loaded: false };
+let map = null, mapActs = {};
 
 const DESIGNS = [
 	{ pal: ["#b5fbe4", "#3fc8a8", "#0d4f4c"], style: "continents" },
@@ -175,17 +175,16 @@ function syncMissions() {
 		const held = m.hold;
 		if (prev && (prev.p !== p || prev.landed !== landed)) {
 			const kind = fly(m, p, landed);
-			if (kind === "launch") liveToast(`${m.id} is lifting off`, m.id, "Follow");
-			if (kind === "land") liveToast(`${m.id} is landing`, m.id, "Follow");
+			if (kind === "launch") toast(`${m.id} is lifting off`, m.id, "Follow");
+			if (kind === "land") toast(`${m.id} is landing`, m.id, "Follow");
 		}
 		const wf = wfLive(s);
 		Object.assign(m, { color: colorOf(m.id), label: labelOf(s), ask: askOf(s, q), hold: !landed && (s.needsYou || Boolean(q)), stalled: s.stage === "hold" || s.stage === "safe-mode" || Boolean(wf?.bad) });
 		rockets.set(m.id, m);
-		if (data.loaded && m.hold && !held) liveToast(`${m.id} needs you`, m.id);
+		if (data.loaded && m.hold && !held) toast(`${m.id} needs you`, m.id);
 	}
 	for (const id of rockets.keys()) if (!seen.has(id)) rockets.delete(id);
 }
-const liveToast = (...args) => { if (state.deck === live) toast(...args); };
 
 function lookOf(entry) {
 	const h = hash(entry.name), chosen = entry.skyport ?? {};
@@ -539,14 +538,10 @@ function threadHtml(launch) {
 }
 
 const live = {
-	name: "live",
 	stations: [],
 	missions: [],
 	world: worldOf,
 	about: (s) => entryOf(s.id)?.description ?? "",
-	controls: () => "",
-	start() {},
-	stop() {},
 	extras() {
 		const commHolds = data.questions
 			.filter((q) => stationForHold(q))
@@ -615,16 +610,56 @@ const live = {
 		},
 		attach: () => `<form data-form="attach">${cards(head("Attach a Station", "<b>New Station</b>") + `<p class="txt">Adds a Catalog entry and runs the Commissioning checks. If the path doesn't exist yet, the repository is cloned there first.</p>`, `<label class="fld"><b>From GitHub</b><select name="repo" disabled><option value="">Loading your repositories…</option></select></label><p class="hint2" data-repo></p><label class="fld"><b>Name</b><input name="stationName" required pattern="[a-z0-9]+(-[a-z0-9]+)*" placeholder="docs-site" autocomplete="off"></label><label class="fld"><b>Local path</b><input name="path" required placeholder="C:\\Users\\you\\Programming\\docs-site" autocomplete="off"></label><label class="fld"><b>GitHub repository</b><input name="repository" required pattern="[A-Za-z0-9][\\w.\\-]*/[\\w.\\-]+" placeholder="owner/name" autocomplete="off"></label><p class="problem" data-error></p>`, `<button class="btn go">Attach</button>`)}</form>`,
 		new(v) {
-			const [label, hint] = KIND_HINTS[v.kind], name = KIND_NAMES[v.kind];
-			return `<form data-form="new">${cards(head(`New ${esc(name)}`, "<b>Mission Control</b>") + `<p class="hint2">${esc(hint)}</p>`, `<label class="fld"><b>Name${v.kind === "principle" ? ", after principle-" : ""}</b><input name="itemName" required pattern="[a-z0-9]+(-[a-z0-9]+)*" placeholder="no-secrets" autocomplete="off"></label><label class="fld"><b>Title</b><input name="title" placeholder="Defaults to the name" autocomplete="off"></label><label class="fld"><b>${esc(label)}</b><textarea name="description" rows="4" required></textarea></label>${v.kind === "rule" ? `<div class="ticks"><label><input type="checkbox" name="nonWaivable" checked> Non-Waivable</label></div><label class="fld"><b>Enforced by</b><textarea name="enforcedBy" rows="2" required placeholder="The runner's gate, a harness permission…"></textarea></label>` : ""}<p class="problem" data-error></p>`, `<button class="btn go">Create</button>`)}</form>`;
+			const [label, hint, sample] = KIND_HINTS[v.kind], name = KIND_NAMES[v.kind];
+			return `<form data-form="new">${cards(head(`New ${esc(name)}`, "<b>Mission Control</b>") + `<p class="hint2">${esc(hint)}</p>`, `<label class="fld"><b>Name${v.kind === "principle" ? ", after principle-" : ""}</b><input name="itemName" required pattern="[a-z0-9]+(-[a-z0-9]+)*" placeholder="no-secrets" autocomplete="off"></label><label class="fld"><b>Title</b><input name="title" placeholder="Defaults to the name" autocomplete="off"></label><label class="fld"><b>${esc(label)}</b><textarea name="description" rows="4" required placeholder="${esc(sample)}"></textarea></label>${v.kind === "rule" ? `<div class="ticks"><label><input type="checkbox" name="nonWaivable" checked> Non-Waivable</label></div><label class="fld"><b>Enforced by</b><textarea name="enforcedBy" rows="2" required placeholder="The runner's gate, a harness permission…"></textarea></label>` : ""}<p class="problem" data-error></p>`, `<button class="btn go">Create</button>`)}</form>`;
 		},
 		capcom: () => cards(head("CAPCOM", `<b>${esc(plural(data.launches.length, "launch"))}</b>`), data.launches.length ? `<ul class="props">${data.launches.slice(0, 8).map(threadHtml).join("")}</ul>` : `<p class="txt">Nothing has been launched from here yet.</p>`, `<button type="button" class="btn primary" data-act="open-launch">Launch a Mission</button>`),
+		refit() {
+			const s = data.refit.session, diff = data.refit.diff, busy = ui.refitBusy || s?.status === "working" || s?.status === "verifying";
+			if (!s) {
+				const a = head("Live Refit Workshop", "<b>Mission Control Drydock</b>") + `<p class="txt">Iterate rapidly on Mission Control itself in an isolated worktree — previews live right in place on this tab with a warm Crew thread. Run checks and land when you're happy.</p>`;
+				const b = `<label class="fld"><b>Session name (optional)</b><input name="title" placeholder="e.g. Skyport UI polish" autocomplete="off"></label><label class="fld"><b>First tweak (optional)</b><textarea name="goal" rows="3" placeholder="Leave blank to enter live Refit mode right away and talk through tweaks on CAPCOM Radio…"></textarea></label><p class="problem" data-error>${esc(ui.refitErr)}</p>`;
+				return `<form data-form="refit-start">${cards(a, b, `<button class="btn go"${busy ? " disabled" : ""}>Start Refit Drydock</button>`)}</form>`;
+			}
+			const tone = s.status === "failed" ? "bad" : s.status === "working" || s.status === "verifying" ? "now" : s.status === "pr-open" || s.status === "verified" ? "ok" : "hold";
+			const previewTag = data.refit.safeMode
+				? `<span class="pill bad"><i></i>Safe mode (main)</span><a class="link" href="/?safe=0">Resume preview</a>`
+				: `<span class="pill hold"><i></i>Previewing in place</span><a class="link" href="/?safe=1">Safe mode (main)</a>`;
+			const prLink = s.prUrl ? `<a class="link" href="${esc(s.prUrl)}" target="_blank" rel="noreferrer">PR #${esc(s.prNumber)} ↗</a>` : "";
+			const a = head(`<span class="ttl">Refit · ${esc(s.id)}</span><span class="pill ${tone}"><i></i>${esc(s.status)}</span>`, `<code>${esc(s.branch)}</code><span>${esc(plural(s.turns, "turn"))}</span>${previewTag}${prLink}`) + `<p class="txt">${esc(s.goal)}</p>`;
+			const checks = s.lastCheck
+				? `<section><h3>Checks · ${esc(s.lastCheck.summary)}</h3><ul class="wf-mini">${s.lastCheck.steps.map((st) => `<li class="${st.ok ? "done" : "bad"}"><b>${esc(st.name)}</b><span>${esc(st.detail)}</span></li>`).join("")}</ul></section>`
+				: "";
+			const tweaks = s.tweaks?.length
+				? `<section><h3>Tweaks (${esc(String(s.tweaks.length))})</h3><ul class="wf-mini">${s.tweaks.map((t, i) => `<li class="done"><b>#${i + 1}</b><span>${esc(t)}</span></li>`).join("")}</ul></section>`
+				: "";
+			const reply = s.lastReply ? `<section><h3>Crew latest</h3><p class="said">${esc(s.lastReply)}</p></section>` : "";
+			const tweakForm = `<form class="msg" data-form="refit-iterate"><input name="instruction" value="${esc(ui.drafts.refit ?? "")}" data-draft="refit" aria-label="Next tweak" placeholder="Describe your next tweak (or talk on CAPCOM Radio)…" autocomplete="off"${busy ? " disabled" : ""}><button class="btn primary"${busy ? " disabled" : ""}>Send</button><button type="button" class="btn ghost" data-act="refit-undo"${busy ? " disabled" : ""}>Undo</button></form>`;
+			const prTitleField = !s.prNumber
+				? `<label class="fld"><b>PR title (optional)</b><input name="prTitle" value="${esc(ui.drafts.refitTitle ?? "")}" data-draft="refitTitle" placeholder="${esc(s.goal)}" autocomplete="off"${busy ? " disabled" : ""}></label>`
+				: "";
+			const err = s.lastError || ui.refitErr ? `<p class="problem">${esc(s.lastError || ui.refitErr)}</p>` : "";
+			const b = `<div class="stack">${tweakForm}${err}${reply}${tweaks}${checks}${diff && (diff.commits.length || diff.files.length) ? diffHtml(diff) : `<p class="hint2">${busy ? "Crew is editing the Refit worktree…" : "No file changes yet."}</p>`}${prTitleField}</div>`;
+			const foot = `<button type="button" class="btn ghost" data-act="refit-verify"${busy ? " disabled" : ""}>Run checks</button>${s.prNumber ? `<button type="button" class="btn go" data-act="refit-land"${busy ? " disabled" : ""}>Land Refit (PR #${esc(s.prNumber)})</button>` : `<button type="button" class="btn primary" data-act="refit-pr"${busy ? " disabled" : ""}>Verify &amp; open PR</button>`}<button type="button" class="btn no" data-act="refit-discard"${busy ? " disabled" : ""}>Discard</button>`;
+			return cards(a, b, foot);
+		},
 	},
 	acts: {
 		pane: (id) => { state.view.pane = id; paint(true); },
 		closed: () => { state.view.closed = !state.view.closed; paint(); },
 		hold: (id) => open({ type: "hold", id }),
 		capcom: () => open({ type: "capcom" }),
+		refit: () => open({ type: "refit" }),
+		"refit-undo": () => runRefitAction(() => undoRefit(), "Undid last Refit change"),
+		"refit-verify": () => runRefitAction(() => verifyRefit(), "Refit checks finished"),
+		"refit-pr": () => runRefitAction(async () => {
+			const title = (ui.drafts.refitTitle ?? "").trim();
+			const out = await openRefitPr(title ? { title } : {});
+			if (out.ok) ui.drafts.refitTitle = "";
+			return out;
+		}, "Opened Refit PR"),
+		"refit-land": () => runRefitAction(() => landRefit(), "Refit landed on main"),
+		"refit-discard": () => runRefitAction(() => discardRefit(), "Discarded Refit Drydock"),
 		attach: () => { if (open({ type: "attach" })) fillRepos(sheet.querySelector("form")); },
 		new: (kind) => open({ type: "new", kind }),
 		"open-launch": (id) => { if (open({ type: "launch", id: entryOf(id)?.commissioned ? id : data.stations.find((s) => s.commissioned)?.name })) sheet.querySelector("textarea")?.focus({ preventScroll: true }); },
@@ -644,7 +679,7 @@ const live = {
 		"hold-note": (key, el) => { state.view.note = key ? { key, choice: el.dataset.choice } : null; paint(true); sheet.querySelector("[data-reason]")?.focus(); },
 		"design-undo": (id) => { delete ui.looks[id]; map?.sync(); paint(true); },
 	},
-	forms: { launch: submitLaunch, attach: submitAttach, new: submitNew, capcom: (f) => sendToCapcom(f.dataset.thread, f.elements.text.value), design: saveDesign },
+	forms: { launch: submitLaunch, attach: submitAttach, new: submitNew, capcom: (f) => sendToCapcom(f.dataset.thread, f.elements.text.value), design: saveDesign, "refit-start": submitRefitStart, "refit-iterate": submitRefitIterate },
 };
 
 const editDirty = () => Boolean(ui.edit) && ui.edit.draft !== ui.edit.original;
@@ -679,12 +714,11 @@ function changed() {
 	map?.sync();
 	if (state.view && !typing()) paint();
 }
-const liveChanged = () => { if (state.deck === live) changed(); };
 
 function emitContext() {
 	const v = state.view;
 	const summary = !v
-		? `Skyport map overview (${state.deck?.name ?? "live"} mode)`
+		? `Skyport map overview`
 		: v.type === "mission"
 			? `Mission card ${v.id} (tab ${v.tab ?? "default"})`
 			: v.type === "station"
@@ -737,49 +771,35 @@ function indexHtml() {
 		const w = d.world(s), here = d.missions.filter((m) => m.station === s.id && !m.landed), n = here.filter(isHold).length;
 		return `<button class="st-row${n ? " hold" : ""}${w.site ? " site" : ""}" data-act="station" data-id="${esc(s.id)}" data-find="${esc(`${s.id} ${d.about(s)}`.toLowerCase())}"><i style="--a:${w.look[0]};--b:${w.look[1]}"></i><b>${esc(s.id)}</b><span>${n ? plural(n, "Hold") : here.length ? `${here.length} flying` : w.site ? "Not commissioned" : s.sim ? "Sim" : ""}</span></button>`;
 	};
-	return cards(head("All Stations", `<b>${plural(d.stations.length, "Station")}</b>`) + `<input class="find" type="search" data-find-box aria-label="Find a Station" placeholder="Find a Station">`, `<div class="index">${groups.map((y) => `<section style="--sys:${y.color}"><h3>${esc(y.name)}</h3>${y.list.map(line).join("")}</section>`).join("")}</div>`, d === live ? `<button class="btn primary" data-act="attach">Attach a Station</button>` : "");
+	return cards(head("All Stations", `<b>${plural(d.stations.length, "Station")}</b>`) + `<input class="find" type="search" data-find-box aria-label="Find a Station" placeholder="Find a Station">`, `<div class="index">${groups.map((y) => `<section style="--sys:${y.color}"><h3>${esc(y.name)}</h3>${y.list.map(line).join("")}</section>`).join("")}</div>`, `<button class="btn primary" data-act="attach">Attach a Station</button>`);
 }
 
 function paintFleet() {
 	const d = state.deck, held = d.missions.filter(isHold), extras = d.extras(), rest = d.missions.filter((m) => !isHold(m));
 	const chip = (m, c) => `<button class="${c}${state.view?.id === m.id ? " on" : ""}" data-act="mission" data-id="${esc(m.id)}">${shipIcon(m.color)}<span><b>${esc(m.id)}</b><small>${esc(c === "f-hold" ? m.ask : m.flight ? { launch: "Lifting off", land: "Landing" }[m.flight.kind] ?? "Moving up" : m.label)}</small></span></button>`;
 	const extra = (x) => `<button class="f-hold${state.view?.id === x.id ? " on" : ""}" data-act="${x.act}" data-id="${esc(x.id)}"${x.pane ? ` data-pane="${esc(x.pane)}"` : ""} title="${esc(x.sub)}"><span><b>${esc(x.title)}</b><small>${esc(x.sub)}</small></span></button>`;
-	const commChips = d === live
-		? data.commissioning
-			.filter((c) => commActive(c) && !commissionHoldFor(c.station) && !entryOf(c.station)?.commissioned)
-			.map((c) => {
-				const wf = c.runId ? ui.workflows[c.runId] : null;
-				const running = wf?.steps?.findLast((x) => /run|start/i.test(x.status));
-				const age = running ? elapsed(running.startedAt) : elapsed(c.updatedAt);
-				const sub = running ? `${stepLabel(running.name)}${age ? ` · ${age}` : ""}` : c.detail;
-				return `<button class="f-ship f-capcom${state.view?.type === "station" && state.view?.id === c.station ? " on" : ""}" data-act="station" data-id="${esc(c.station)}" data-pane="commissioning" title="${esc(c.detail)}"><i class="pulse"></i><span><b>Commission · ${esc(c.station)}</b><small>${esc(sub)}</small></span></button>`;
-			})
-			.join("")
+	const commChips = data.commissioning
+		.filter((c) => commActive(c) && !commissionHoldFor(c.station) && !entryOf(c.station)?.commissioned)
+		.map((c) => {
+			const wf = c.runId ? ui.workflows[c.runId] : null;
+			const running = wf?.steps?.findLast((x) => /run|start/i.test(x.status));
+			const age = running ? elapsed(running.startedAt) : elapsed(c.updatedAt);
+			const sub = running ? `${stepLabel(running.name)}${age ? ` · ${age}` : ""}` : c.detail;
+			return `<button class="f-ship f-capcom${state.view?.type === "station" && state.view?.id === c.station ? " on" : ""}" data-act="station" data-id="${esc(c.station)}" data-pane="commissioning" title="${esc(c.detail)}"><i class="pulse"></i><span><b>Commission · ${esc(c.station)}</b><small>${esc(sub)}</small></span></button>`;
+		})
+		.join("");
+const refitChip = data.refit.session
+		? `<button class="f-ship f-capcom f-refit${state.view?.type === "refit" ? " on" : ""}" data-act="refit" title="${esc(data.refit.session.goal)}"><i class="pulse"></i><span><b>Refit · ${esc(data.refit.session.id)}</b><small>${esc(data.refit.session.detail)}</small></span></button>`
 		: "";
-	const intake = d === live ? pendingLaunches().map((l) => `<button class="f-ship f-capcom${state.view?.type === "capcom" ? " on" : ""}" data-act="capcom" title="${esc(l.title)}"><i class="pulse"></i><span><b>CAPCOM · ${esc(l.station)}</b><small>${esc(ui.threads[l.threadId]?.view?.status === "running" ? `Briefing · ${elapsed(l.at)}` : `Starting · ${elapsed(l.at)}`)}</small></span></button>`).join("") : "";
-	$("#sky-fleet").innerHTML = `<div class="f-holds">${held.length + extras.length ? held.map((m) => chip(m, "f-hold")).join("") + extras.map(extra).join("") : "<p>Nothing needs you</p>"}</div><div class="f-rest">${commChips}${intake}${rest.map((m) => chip(m, "f-ship")).join("")}</div><div class="f-do"><button class="btn quiet" data-act="index">All Stations</button><button class="btn primary" data-act="open-launch">Launch a Mission</button></div>`;
-}
-
-function paintModes() {
-	const pill = (id, label) => `<button data-act="mode" data-id="${id}" aria-pressed="${state.deck.name === id}">${label}</button>`;
-	$("#sky-demo").innerHTML = `${state.deck.controls()}<span class="mode" role="group" aria-label="Data source">${pill("live", "Live")}${pill("demo", "Demo (20 worlds)")}</span>`;
-}
-
-async function setMode(name) {
-	if (name === state.deck.name || (state.view && !close())) return;
-	if (name === "demo") demo ??= (await import("/skyport-demo.js")).createDemo(shell);
-	state.deck.stop();
-	state.deck = name === "demo" ? demo : live;
-	state.deck.start();
-	$("#sky-toast").classList.remove("on");
-	paintModes();
-	changed();
-	map?.overviewMap();
+	const intake = pendingLaunches().map((l) => `<button class="f-ship f-capcom${state.view?.type === "capcom" ? " on" : ""}" data-act="capcom" title="${esc(l.title)}"><i class="pulse"></i><span><b>CAPCOM · ${esc(l.station)}</b><small>${esc(ui.threads[l.threadId]?.view?.status === "running" ? `Briefing · ${elapsed(l.at)}` : `Starting · ${elapsed(l.at)}`)}</small></span></button>`).join("");
+	const refitTab = $("#refit-open");
+	refitTab.textContent = data.refit.preview ? "Refit Live" : data.refit.safeMode && data.refit.session ? "Refit (safe)" : data.refit.session ? "Refit ●" : "Refit";
+	refitTab.classList.toggle("live", data.refit.preview);
+	$("#sky-fleet").innerHTML = `<div class="f-holds">${held.length + extras.length ? held.map((m) => chip(m, "f-hold")).join("") + extras.map(extra).join("") : "<p>Nothing needs you</p>"}</div><div class="f-rest">${refitChip}${commChips}${intake}${rest.map((m) => chip(m, "f-ship")).join("")}</div><div class="f-do"><button class="btn quiet" data-act="index">All Stations</button><button class="btn primary" data-act="open-launch">Launch a Mission</button></div>`;
 }
 
 const shellActs = {
 	close,
-	mode: setMode,
 	mission: (id) => open({ type: "mission", id }),
 	home: () => open({ type: "home" }),
 	index: () => { if (open({ type: "index" })) sheet.querySelector("[data-find-box]").focus({ preventScroll: true }); },
@@ -797,8 +817,6 @@ const act = (name, id, el) => (state.deck.acts[name] ?? shellActs[name] ?? mapAc
 const shell = {
 	get deck() { return state.deck; },
 	get view() { return state.view; },
-	needs: () => state.deck.missions.filter(isHold).length + state.deck.extras().length,
-	navExtra: () => (state.deck === live ? `<button data-act="capcom">CAPCOM</button>` : ""),
 	overview: () => map?.overviewMap(),
 	arrived: changed,
 	act, open, close, toast, changed, paint,
@@ -860,7 +878,7 @@ async function decide(id, next) {
 	const out = await decisions;
 	if (!out.ok) return toast(out.error, null, null, "stop");
 	data.proposals = data.proposals.map((p) => (p.id === id ? { ...p, state: next } : p));
-	liveChanged();
+	changed();
 }
 
 async function upkeep(id) {
@@ -968,6 +986,51 @@ async function submitLaunch(form) {
 	refreshThread(out.threadId);
 }
 
+async function submitRefitStart(form) {
+	const title = form.elements.title.value.trim();
+	const goal = form.elements.goal.value.trim();
+	ui.refitErr = "";
+	const out = await sending(form, "Starting Drydock…", startRefit({ title, goal }));
+	if (!out) return;
+	await load(["refit"]);
+	toast("Refit Drydock live in place");
+	paint(true);
+}
+
+async function submitRefitIterate(form) {
+	const instruction = form.elements.instruction.value.trim();
+	if (!instruction || ui.refitBusy) return;
+	ui.refitBusy = true;
+	ui.refitErr = "";
+	paint(true);
+	const out = await iterateRefit({ instruction }).catch(failed("Couldn't send Refit tweak"));
+	ui.refitBusy = false;
+	if (!out.ok) ui.refitErr = out.error;
+	else {
+		ui.drafts.refit = "";
+		toast("Sent tweak to Refit Crew");
+	}
+	await load(["refit"]);
+	paint(true);
+}
+
+async function runRefitAction(call, okMsg) {
+	if (ui.refitBusy) return;
+	ui.refitBusy = true;
+	ui.refitErr = "";
+	paint(true);
+	const out = await call().catch(failed("Refit action failed"));
+	ui.refitBusy = false;
+	if (!out.ok) {
+		ui.refitErr = out.error;
+		toast(out.error, null, null, "stop");
+	} else {
+		toast(okMsg);
+	}
+	await load(["refit"]);
+	paint(true);
+}
+
 async function submitNew(form) {
 	const f = form.elements, kind = state.view.kind;
 	const out = await sending(form, "Creating…", createItem({ kind, name: f.itemName.value, title: f.title.value, description: f.description.value, nonWaivable: f.nonWaivable?.checked === true, enforcedBy: f.enforcedBy?.value ?? "" }));
@@ -982,7 +1045,7 @@ async function refreshThread(id) {
 	paint();
 	const out = await showThread(id).catch(failed("Couldn't read the thread"));
 	ui.threads[id] = { ...ui.threads[id], loading: false, ...(out.ok ? { view: out } : { error: out.error }) };
-	if (state.deck === live && state.view?.type === "capcom") paint();
+	if (state.view?.type === "capcom") paint();
 }
 
 async function sendToCapcom(id, text) {
@@ -992,38 +1055,38 @@ async function sendToCapcom(id, text) {
 	ui.threads[id] = { ...ui.threads[id], sending: false, error: out.ok ? null : out.error };
 	if (out.ok) {
 		ui.drafts[id] = "";
-		liveToast("Sent to CAPCOM");
+		toast("Sent to CAPCOM");
 	}
-	if (state.deck === live && state.view?.type === "capcom") paint(true);
+	if (state.view?.type === "capcom") paint(true);
 }
 
 async function recheck(id) {
 	ui.checks[id] = { ...ui.checks[id], running: true, error: null, refusal: null };
-	liveChanged();
+	changed();
 	const out = await checkStation(id).catch(failed("Couldn't run the checks"));
 	ui.checks[id] = out.ok ? { list: out.checklist } : { list: ui.checks[id].list, error: out.error };
-	liveChanged();
+	changed();
 }
 
 async function commission(id) {
 	ui.checks[id] = { ...ui.checks[id], running: true, error: null, refusal: null };
-	liveChanged();
+	changed();
 	const out = await commissionStation(id).catch(failed("Couldn't commission"));
 	if (out.ok) {
 		ui.checks[id] = { list: out.checklist };
-		liveToast(`${id} is commissioned`);
+		toast(`${id} is commissioned`);
 		return load(["stations"]);
 	}
 	ui.checks[id] = out.checklist ? { list: out.checklist, refusal: out.error } : { list: ui.checks[id].list, error: out.error };
-	liveChanged();
+	changed();
 }
 
 async function commissionWithCapcom(id) {
 	ui.checks[id] = { ...ui.checks[id], running: true, error: null, refusal: null };
-	liveChanged();
+	changed();
 	const out = await launchCommissioning(id).catch(failed("Couldn't launch"));
 	ui.checks[id] = out.ok ? { list: out.checklist } : { list: ui.checks[id].list, error: out.error };
-	if (out.ok) liveToast(`Commissioning workflow started for ${id}`);
+	if (out.ok) toast(`Commissioning workflow started for ${id}`);
 	await load(["commissioning", "questions"]);
 }
 
@@ -1090,16 +1153,16 @@ async function answerHold(key, choice) {
 	delete ui.signaling[key];
 	if (!out.ok) {
 		toast(out.error, null, null, "stop");
-		if (state.deck === live && state.view) paint(true);
+		if (state.view) paint(true);
 		return;
 	}
 	delete ui.reasons[key];
-	if (state.deck === live && [key, statusForHold(q)?.missionId].includes(state.view?.id)) close();
-	else if (state.deck === live && state.view?.type === "station" && state.view.id === stationForHold(q)) {
+	if ([key, statusForHold(q)?.missionId].includes(state.view?.id)) close();
+	else if (state.view?.type === "station" && state.view.id === stationForHold(q)) {
 		state.view.note = null;
 		paint(true);
 	}
-	liveToast(`Sent "${choice}"`);
+	toast(`Sent "${choice}"`);
 	load(["questions", "status", "commissioning", "stations"]);
 }
 
@@ -1110,26 +1173,26 @@ async function fetchDetail(id) {
 
 async function loadMission(id) {
 	await fetchDetail(id).catch(() => {});
-	liveChanged();
+	changed();
 	const runId = statusOf(id)?.workflowRunId;
 	if (!runId) return;
 	const wf = await showWorkflow(runId).catch(failed("Couldn't read the workflow"));
 	ui.workflows[runId] = wf.ok ? wf : { error: wf.error };
-	liveChanged();
+	changed();
 }
 
 async function prefetchHolds() {
 	const ids = [...new Set(data.questions.map((q) => statusForHold(q)?.missionId).filter(Boolean))];
 	if (!ids.length) return;
 	await Promise.all(ids.map((id) => fetchDetail(id).catch(() => {})));
-	liveChanged();
+	changed();
 }
 
 function refresh() {
 	live.stations = data.stations.map((st) => ({ id: st.name, system: st.system, sim: st.sim }));
 	syncMissions();
 	live.missions = [...rockets.values()];
-	liveChanged();
+	changed();
 }
 
 const get = async (path) => {
@@ -1137,9 +1200,11 @@ const get = async (path) => {
 	if (!res.ok) throw new Error(`${path}: ${body.error ?? `HTTP ${res.status}`}`);
 	return body;
 };
+let wasRefitPreview = false;
 const loaders = {
 	status: async () => { data.statuses = await get("/api/status"); },
 	commissioning: async () => { data.commissioning = await get("/api/commissioning"); },
+	refit: async () => { const out = await getRefit(); if (out.ok) { data.refit = out; if (out.preview) wasRefitPreview = true; } },
 	stations: async () => { data.stations = await get("/api/stations"); },
 	home: async () => { data.home = await get("/api/home"); },
 	launches: async () => { data.launches = await get("/api/launches"); },
@@ -1156,11 +1221,11 @@ async function syncWorkflows() {
 	for (const c of data.commissioning) {
 		if (c.runId && commActive(c)) ids.add(c.runId);
 	}
-	if (state.deck === live && state.view?.type === "mission") {
+	if (state.view?.type === "mission") {
 		const openRunId = statusOf(state.view.id)?.workflowRunId;
 		if (openRunId) ids.add(openRunId);
 	}
-	if (state.deck === live && state.view?.type === "station") {
+	if (state.view?.type === "station") {
 		const commRunId = commOf(state.view.id)?.runId;
 		if (commRunId) ids.add(commRunId);
 	}
@@ -1180,7 +1245,7 @@ async function syncWorkflows() {
 async function load(parts) {
 	const results = await Promise.allSettled(parts.map((p) => loaders[p]()));
 	const broken = results.find((r) => r.status === "rejected");
-	if (broken) liveToast(`Couldn't load the factory's state. ${broken.reason.message}`, null, null, "stop");
+	if (broken) toast(`Couldn't load the factory's state. ${broken.reason.message}`, null, null, "stop");
 	refresh();
 	if (parts.includes("status") && parts.includes("stations")) data.loaded = true;
 	if (parts.includes("questions") || parts.includes("status")) prefetchHolds();
@@ -1188,7 +1253,7 @@ async function load(parts) {
 		const wfDirty = await syncWorkflows();
 		if (wfDirty) refresh();
 	}
-	if (parts.includes("status") && state.deck === live && state.view?.type === "mission") loadMission(state.view.id);
+	if (parts.includes("status") && state.view?.type === "mission") loadMission(state.view.id);
 }
 
 function showTab(tab) {
@@ -1206,6 +1271,7 @@ function openDocs(id) {
 }
 
 document.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
+$("#refit-open").addEventListener("click", () => { showTab("skyport"); open({ type: "refit" }); });
 showTab(location.hash.length > 1 ? "docs" : "skyport");
 
 let pending = new Set(), timer;
@@ -1214,23 +1280,44 @@ const queue = (parts) => {
 	clearTimeout(timer);
 	timer = setTimeout(() => { const next = [...pending]; pending = new Set(); load(next); }, 100);
 };
-events.addEventListener("status", () => queue(["status", "commissioning", "proposals", "questions"]));
+events.addEventListener("status", () => queue(["status", "commissioning", "refit", "proposals", "questions"]));
 events.addEventListener("change", () => queue(["stations", "home"]));
-window.addEventListener("skyport:voice-refresh", () => load(["status", "commissioning", "stations", "launches", "questions"]));
+let reloadTimer;
+events.addEventListener("reload", (e) => {
+	if (!data.refit.preview && !wasRefitPreview) return;
+	let file = "";
+	try { file = JSON.parse(e.data || "{}").file || ""; } catch {}
+	clearTimeout(reloadTimer);
+	reloadTimer = setTimeout(() => {
+		if (/\.css$/i.test(file) && data.refit.preview) {
+			document.querySelectorAll('link[rel="stylesheet"]').forEach((link) => {
+				const u = new URL(link.href, location.href);
+				if (u.origin === location.origin && (!file || u.pathname.endsWith(`/${file}`))) {
+					u.searchParams.set("v", String(Date.now()));
+					link.href = u.toString();
+				}
+			});
+			toast(`Updated ${file}`);
+			return;
+		}
+		if (!document.activeElement?.matches?.("input, textarea")) location.reload();
+	}, 240);
+});
+window.addEventListener("skyport:voice-refresh", () => load(["status", "commissioning", "refit", "stations", "launches", "questions"]));
 window.addEventListener("skyport:voice-ui", (evt) => {
 	const d = evt.detail ?? {};
 	if (d.type === "close") return close();
 	if (d.type === "home") return open({ type: "home" });
 	if (d.type === "capcom") return open({ type: "capcom" });
+	if (d.type === "refit") return open({ type: "refit" });
 	if (d.type === "mission" && d.id && statusOf(d.id)) return open({ type: "mission", id: d.id, ...(d.tab ? { tab: d.tab } : {}) });
 	if (d.type === "station" && d.id && entryOf(d.id)) return open({ type: "station", id: d.id, ...(d.pane ? { pane: d.pane } : {}) });
 });
 
 state.deck = live;
 sheet.inert = true;
-paintModes();
 paintFleet();
-await load(["status", "commissioning", "stations", "home", "launches", "proposals", "questions", "prefs"]);
+await load(["status", "commissioning", "refit", "stations", "home", "launches", "proposals", "questions", "prefs"]);
 try {
 	map = await import("/skyport-map.js");
 	mapActs = map.startMap(shell);
@@ -1242,7 +1329,7 @@ try {
 
 async function syncLaunches() {
 	const watch = new Set(pendingLaunches().map((l) => l.threadId));
-	if (state.deck === live && state.view?.type === "capcom") {
+	if (state.view?.type === "capcom") {
 		data.launches.slice(0, 2).forEach((l) => watch.add(l.threadId));
 	}
 	if (!watch.size) return false;
@@ -1261,8 +1348,9 @@ async function syncLaunches() {
 setInterval(async () => {
 	if (document.hidden) return;
 	let dirty = false;
+	const hasRefit = Boolean(data.refit.session);
 	const hasComm = data.commissioning.some(commActive) || data.questions.some((q) => q.request.kind === "commission");
-	const hasActive = data.statuses.some((s) => s.stage !== "recovered" && s.stage !== "unreadable") || pendingLaunches().length > 0 || hasComm;
+	const hasActive = data.statuses.some((s) => s.stage !== "recovered" && s.stage !== "unreadable") || pendingLaunches().length > 0 || hasComm || hasRefit;
 	if (hasActive) {
 		const prev = JSON.stringify(data.statuses);
 		await loaders.status().catch(() => {});
@@ -1273,6 +1361,11 @@ setInterval(async () => {
 			dirty = true;
 			await loaders.stations().catch(() => {});
 		}
+		if (hasRefit || state.view?.type === "refit") {
+			const prevRefit = JSON.stringify(data.refit);
+			await loaders.refit().catch(() => {});
+			if (JSON.stringify(data.refit) !== prevRefit) dirty = true;
+		}
 	}
 	const out = await listQuestions().catch(() => null);
 	if (out?.ok && JSON.stringify(out.questions) !== JSON.stringify(data.questions)) {
@@ -1282,7 +1375,7 @@ setInterval(async () => {
 	}
 	if (await syncWorkflows()) dirty = true;
 	if (await syncLaunches()) dirty = true;
-	if (state.deck === live && state.view?.type === "mission" && hasActive) {
+	if (state.view?.type === "mission" && hasActive) {
 		await fetchDetail(state.view.id).catch(() => {});
 		dirty = true;
 	}

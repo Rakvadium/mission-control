@@ -89,6 +89,7 @@ const state = {
 	speaking: false,
 	level: 0,
 	toolNote: "",
+	outbox: "",
 	userLine: "",
 	capcomLine: "",
 	error: "",
@@ -247,10 +248,13 @@ async function handleToolCalls(calls) {
 			} else {
 				const out = await runVoiceTool(fc.name, fc.args ?? {});
 				const result = out.ok ? out.result : { error: out.error || "Tool failed" };
-				if (out.ok && ["launch_mission", "start_commissioning", "answer_hold"].includes(fc.name) && !result?.needsConfirmation) {
+				if (out.ok && ["launch_mission", "start_commissioning", "answer_hold", "start_refit", "iterate_refit", "undo_refit", "verify_and_pr_refit", "finish_refit"].includes(fc.name) && !result?.needsConfirmation) {
 					window.dispatchEvent(new Event("skyport:voice-refresh"));
 					if (fc.name === "launch_mission" && result?.missionId && state.prefs.autoFocus) {
 						setTimeout(() => window.dispatchEvent(new CustomEvent("skyport:voice-ui", { detail: { type: "mission", id: result.missionId } })), 900);
+					}
+					if (["start_refit", "iterate_refit", "verify_and_pr_refit"].includes(fc.name) && state.prefs.autoFocus) {
+						setTimeout(() => window.dispatchEvent(new CustomEvent("skyport:voice-ui", { detail: { type: "refit" } })), 300);
 					}
 				}
 				responses.push({ id: fc.id, name: fc.name, response: { result } });
@@ -280,6 +284,8 @@ async function onSocketMessage(evt) {
 	if (msg.setupComplete) {
 		state.phase = "live";
 		state.error = "";
+		if (state.outbox) sendText(state.outbox);
+		state.outbox = "";
 		renderHud();
 		return;
 	}
@@ -384,6 +390,9 @@ function teardown(err = "") {
 	state.level = 0;
 	state.toolNote = "";
 	state.error = err;
+	const box = document.querySelector("#sky-chat input");
+	if (state.outbox && !box.value) box.value = state.outbox;
+	state.outbox = "";
 	renderHud();
 }
 
@@ -396,16 +405,48 @@ function buildVadConfig() {
 	return { automaticActivityDetection: vad };
 }
 
-async function startVoice() {
-	if (state.phase !== "idle") return teardown();
-	if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
-		state.error = "Browser mic access requires http://localhost:4478 (or HTTPS).";
-		renderHud();
-		return;
-	}
+async function openMic() {
+	if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) throw new Error("Browser mic access requires http://localhost:4478 (or HTTPS).");
+	state.stream = await navigator.mediaDevices.getUserMedia({
+		audio: {
+			channelCount: 1,
+			echoCancellation: state.prefs.echoCancellation,
+			noiseSuppression: state.prefs.noiseSuppression,
+			autoGainControl: state.prefs.autoGainControl,
+			...(state.prefs.deviceId ? { deviceId: { ideal: state.prefs.deviceId } } : {}),
+		},
+	});
+	refreshMics();
+	const capCtx = new AudioContext();
+	state.capCtx = capCtx;
+	await capCtx.resume();
+	const blob = new Blob([WORKLET_CODE], { type: "application/javascript" });
+	state.workletUrl = URL.createObjectURL(blob);
+	await capCtx.audioWorklet.addModule(state.workletUrl);
+	const srcNode = capCtx.createMediaStreamSource(state.stream);
+	const proc = new AudioWorkletNode(capCtx, "pcm-capture");
+	const sink = capCtx.createGain();
+	sink.gain.value = 0;
+	srcNode.connect(proc);
+	proc.connect(sink);
+	sink.connect(capCtx.destination);
+	proc.port.onmessage = (e) => {
+		state.level = state.muted ? 0 : Math.min(1, (e.data.rms ?? 0) * 6);
+		const meter = hud()?.querySelector(".v-meter i");
+		if (meter) meter.style.transform = `scaleX(${(0.08 + state.level * 0.92).toFixed(2)})`;
+		if (state.muted || state.phase !== "live" || state.ws?.readyState !== WebSocket.OPEN) return;
+		state.ws.send(JSON.stringify({
+			realtimeInput: {
+				audio: { mimeType: "audio/pcm;rate=16000", data: toBase64(e.data.pcm) },
+			},
+		}));
+	};
+}
+
+async function startVoice(mic = true) {
 	state.phase = "connecting";
 	state.error = "";
-	state.userLine = "";
+	state.userLine = state.outbox;
 	state.capcomLine = "";
 	renderHud();
 	try {
@@ -417,16 +458,7 @@ async function startVoice() {
 		state.playCtx = playCtx;
 		state.gainNode = gainNode;
 
-		const audioConstraints = {
-			channelCount: 1,
-			echoCancellation: state.prefs.echoCancellation,
-			noiseSuppression: state.prefs.noiseSuppression,
-			autoGainControl: state.prefs.autoGainControl,
-			...(state.prefs.deviceId ? { deviceId: { ideal: state.prefs.deviceId } } : {}),
-		};
-		const stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
-		state.stream = stream;
-		refreshMics();
+		if (mic) await openMic();
 
 		const session = await createVoiceSession({
 			voice: state.prefs.voice,
@@ -438,34 +470,8 @@ async function startVoice() {
 		if (Array.isArray(session.voices)) state.voices = session.voices;
 		if (Array.isArray(session.models)) state.models = session.models;
 
-		const capCtx = new AudioContext();
-		await capCtx.resume();
-		state.capCtx = capCtx;
-		const blob = new Blob([WORKLET_CODE], { type: "application/javascript" });
-		state.workletUrl = URL.createObjectURL(blob);
-		await capCtx.audioWorklet.addModule(state.workletUrl);
-		const srcNode = capCtx.createMediaStreamSource(stream);
-		const proc = new AudioWorkletNode(capCtx, "pcm-capture");
-		const sink = capCtx.createGain();
-		sink.gain.value = 0;
-		srcNode.connect(proc);
-		proc.connect(sink);
-		sink.connect(capCtx.destination);
-
 		const ws = new WebSocket(session.wsUrl);
 		state.ws = ws;
-
-		proc.port.onmessage = (e) => {
-			state.level = state.muted ? 0 : Math.min(1, (e.data.rms ?? 0) * 6);
-			const meter = hud()?.querySelector(".v-meter i");
-			if (meter) meter.style.transform = `scaleX(${(0.08 + state.level * 0.92).toFixed(2)})`;
-			if (state.muted || state.phase !== "live" || ws.readyState !== WebSocket.OPEN) return;
-			ws.send(JSON.stringify({
-				realtimeInput: {
-					audio: { mimeType: "audio/pcm;rate=16000", data: toBase64(e.data.pcm) },
-				},
-			}));
-		};
 
 		ws.onopen = () => {
 			ws.send(JSON.stringify({
@@ -493,8 +499,35 @@ async function startVoice() {
 	}
 }
 
+function toggleRadio() {
+	if (state.phase === "idle") return startVoice();
+	if (state.phase !== "live" || state.stream) return teardown();
+	btn().disabled = true;
+	openMic()
+		.then(renderHud, (error) => teardown(error.message || "Couldn't open the microphone"))
+		.finally(() => (btn().disabled = false));
+}
+
+function sendText(text) {
+	state.ws.send(JSON.stringify({
+		clientContent: { turns: [{ role: "user", parts: [{ text }] }], turnComplete: true },
+	}));
+}
+
+function sendChat(text) {
+	stopPlayback();
+	state.userLine = text;
+	state.capcomLine = "";
+	if (state.phase === "live" && state.ws?.readyState === WebSocket.OPEN) sendText(text);
+	else {
+		state.outbox = [state.outbox, text].filter(Boolean).join("\n");
+		if (state.phase === "idle") return startVoice(false);
+	}
+	renderHud();
+}
+
 function toggleMute() {
-	if (state.phase !== "live") return;
+	if (state.phase !== "live" || !state.stream) return;
 	state.muted = !state.muted;
 	if (state.muted) state.level = 0;
 	renderHud();
@@ -507,8 +540,9 @@ function updatePref(patch, restartIfLive = false) {
 	renderPanel();
 	renderHud();
 	if (restartIfLive && state.phase === "live") {
+		const mic = Boolean(state.stream);
 		teardown();
-		startVoice();
+		startVoice(mic);
 	}
 }
 
@@ -522,10 +556,11 @@ function toggleSettings(force) {
 function renderHud() {
 	const b = btn();
 	if (b) {
-		b.classList.toggle("on", state.phase === "live" || state.phase === "connecting");
-		b.setAttribute("aria-pressed", String(state.phase === "live" || state.phase === "connecting"));
+		const on = Boolean(state.stream);
+		b.classList.toggle("on", on);
+		b.setAttribute("aria-pressed", String(on));
 		b.title = state.configured ? "CAPCOM Voice Loop (Gemini Live)" : "CAPCOM Voice Loop (set GEMINI_API_KEY)";
-		b.textContent = state.phase === "connecting" ? "Radio…" : state.phase === "live" ? (state.muted ? "Radio (Muted)" : "Radio Live") : "CAPCOM Radio";
+		b.textContent = state.phase === "connecting" ? "Radio…" : on ? (state.muted ? "Radio (Muted)" : "Radio Live") : "CAPCOM Radio";
 	}
 	const c = cfgBtn();
 	if (c) c.setAttribute("aria-pressed", String(state.settingsOpen));
@@ -540,7 +575,7 @@ function renderHud() {
 		: state.toolNote
 			? `CAPCOM · ${state.toolNote}`
 			: state.phase === "connecting"
-				? "Connecting CAPCOM Radio…"
+				? "Connecting to CAPCOM…"
 				: state.speaking
 					? "CAPCOM speaking"
 					: state.muted
@@ -556,10 +591,9 @@ function renderHud() {
 	el.innerHTML = `<div class="v-bar">
 		<span class="v-dot"></span>
 		<b class="v-state">${esc(label)}</b>
-		${state.phase === "live" ? `<span class="v-meter" aria-hidden="true"><i></i></span>` : ""}
+		${state.stream ? `<span class="v-meter" aria-hidden="true"><i></i></span>` : ""}
 		<div class="v-acts">
-			${state.phase === "live" ? `<button type="button" data-v="mute" aria-pressed="${state.muted}">${state.muted ? "Unmute" : "Mute"}</button><button type="button" data-v="snap" title="Share current map snapshot">View</button>` : ""}
-			<button type="button" data-v="settings" title="Voice settings">Settings</button>
+			${state.phase === "live" && state.stream ? `<button type="button" data-v="mute" aria-pressed="${state.muted}">${state.muted ? "Unmute" : "Mute"}</button>` : ""}${state.phase === "live" ? `<button type="button" data-v="snap" title="Share current map snapshot">View</button>` : ""}
 			<button type="button" class="v-end" data-v="end">${state.phase === "idle" ? "Dismiss" : "End"}</button>
 		</div>
 	</div>${lines ? `<div class="v-caps">${lines}</div>` : ""}`;
@@ -626,13 +660,12 @@ function renderPanel() {
 }
 
 document.addEventListener("click", (e) => {
-	if (e.target.closest("#sky-radio")) return startVoice();
+	if (e.target.closest("#sky-radio")) return toggleRadio();
 	if (e.target.closest("#sky-radio-cfg")) return toggleSettings();
 	const act = e.target.closest("#sky-voice [data-v]");
 	if (act) {
 		if (act.dataset.v === "mute") toggleMute();
 		else if (act.dataset.v === "snap") sendCurrentView();
-		else if (act.dataset.v === "settings") toggleSettings();
 		else if (act.dataset.v === "end") teardown();
 		return;
 	}
@@ -640,13 +673,21 @@ document.addEventListener("click", (e) => {
 	if (e.target.closest("[data-vp-reset]")) return updatePref({ ...DEFAULT_PREFS }, true);
 	if (e.target.closest("[data-vp-go]")) {
 		toggleSettings(false);
-		if (state.phase === "live") teardown();
+		if (state.phase !== "idle") teardown();
 		return startVoice();
 	}
 	const pick = e.target.closest("[data-vp-pick]");
 	if (pick) return updatePref({ voice: pick.dataset.vpPick }, true);
 	const samp = e.target.closest("[data-vp-sample]");
 	if (samp) return previewVoice(samp.dataset.vpSample);
+});
+
+document.addEventListener("submit", (e) => {
+	if (!e.target.matches("#sky-chat")) return;
+	e.preventDefault();
+	const text = e.target.elements.text.value.trim();
+	e.target.reset();
+	if (text) sendChat(text);
 });
 
 document.addEventListener("input", (e) => {

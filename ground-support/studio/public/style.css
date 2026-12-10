@@ -41,8 +41,6 @@ header {
 	flex-wrap: wrap;
 }
 
-.brand { white-space: nowrap; letter-spacing: 0.02em; }
-.brand span { color: var(--command); font-weight: 500; }
 #search { flex: 0 1 320px; }
 header .legend { color: var(--muted); font-size: 12px; }
 #live { margin-left: auto; color: var(--station); white-space: nowrap; }

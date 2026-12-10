@@ -7,6 +7,7 @@ import { parseHarness } from "./kit.ts";
 
 export function homeContext(): Context {
   const home = resolve(import.meta.dirname, "..", "..");
+  const mainHome = process.env.MC_MAIN_ROOT ? resolve(process.env.MC_MAIN_ROOT) : home;
   const roster = JSON.parse(readFileSync(join(home, "ground-support", "crew-roster.json"), "utf8")) as {
     crew: { provider: string; harness: string };
     reviewer: { provider: string };
@@ -16,10 +17,10 @@ export function homeContext(): Context {
   );
   return {
     missionControl: home,
-    simKeys: resolve(home, "..", "sim-keys"),
+    simKeys: resolve(mainHome, "..", "sim-keys"),
     catalogDir: join(home, "stations"),
-    docksRoot: resolve(home, "..", "docks"),
-    flightRecordsRoot: resolve(home, "..", "flight-records"),
+    docksRoot: resolve(mainHome, "..", "docks"),
+    flightRecordsRoot: resolve(mainHome, "..", "flight-records"),
     scratchRoot: join(tmpdir(), "mission-control-verify"),
     env: process.env,
     forge: (station) => ghForge(station.repository, station.path, env),

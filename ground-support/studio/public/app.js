@@ -374,6 +374,7 @@ function syncCreateForm() {
 	$("#name-prefix").textContent = kind === "principle" ? "principle-" : "";
 	$("#description-label").textContent = KIND_HINTS[kind][0];
 	$("#create-hint").textContent = KIND_HINTS[kind][1];
+	form.description.placeholder = KIND_HINTS[kind][2];
 }
 
 function openCreate() {
