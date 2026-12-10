@@ -297,16 +297,22 @@ export function slugMissionId(goal: string, flightRecordsRoot: string, given?: s
     if (!MISSION_ID.test(cleanGiven)) throw new ItemError("missionId must be lowercase letters, digits, and hyphens (at most 40 chars)");
     return cleanGiven;
   }
-  const words = goal
+  const tokens = goal
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .split("-")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .split(/\s+/)
     .filter(Boolean)
-    .slice(0, 5)
-    .join("-")
-    .slice(0, 34)
-    .replace(/-+$/, "");
+    .slice(0, 6);
+  let words = "";
+  for (const token of tokens) {
+    const next = words ? `${words}-${token}` : token;
+    if (next.length > 34) {
+      if (!words) words = token.slice(0, 34);
+      break;
+    }
+    words = next;
+  }
   const base = words && /^[a-z0-9]/.test(words) ? words : "mission";
   if (!existsSync(join(flightRecordsRoot, base))) return base;
   for (let i = 2; i < 100; i++) {

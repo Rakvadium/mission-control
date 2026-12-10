@@ -152,6 +152,7 @@ describe("studio voice", () => {
     assert.equal(slug1, "fix-filter-token-overflow-beneath");
     mkdirSync(join(records, slug1));
     assert.equal(slugMissionId("Fix filter token overflow beneath search bar", records), "fix-filter-token-overflow-beneath-2");
+    assert.equal(slugMissionId("Enable desktop scrolling for filter tokens beneath the search bar", records), "enable-desktop-scrolling-for");
     assert.match(formatVoiceBrief({ missionId: "m-1", station: "site", profile: "quick-fix", goal: "Fix X", doneWhen: "X works" }), /^Goal:\s+Fix X$/m);
   });
 });
