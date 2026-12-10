@@ -48,10 +48,47 @@ async function localProblem(path: string, env: Env): Promise<string | undefined>
   return inside.ok && inside.out === "true" ? undefined : `${path} is not a git working tree`;
 }
 
+export type CatalogCommand = { readonly name: string; readonly argv: readonly string[]; readonly timeoutMs: number };
+export type CatalogCheck = CatalogCommand & { readonly cases?: readonly string[] | null | undefined };
+export type CatalogUpdate = {
+  readonly env: readonly string[];
+  readonly testPaths: readonly string[];
+  readonly setup: readonly CatalogCommand[];
+  readonly checks: readonly CatalogCheck[];
+};
+
+const JSON_FENCE = /(```json\r?\n)([\s\S]*?)(\r?\n```)/;
+
+export function mergeCatalogUpdate(markdown: string, update: CatalogUpdate): string {
+  const match = JSON_FENCE.exec(markdown);
+  if (match === null) throw new ItemError("Catalog entry has no ```json block");
+  const eol = markdown.includes("\r\n") ? "\r\n" : "\n";
+  const current = JSON.parse(match[2]!) as Record<string, unknown>;
+  const checks = update.checks.map((c) => ({
+    name: c.name,
+    argv: [...c.argv],
+    timeoutMs: c.timeoutMs,
+    ...(Array.isArray(c.cases) && c.cases.length > 0 ? { cases: [...c.cases] } : {}),
+  }));
+  const setup = update.setup.map((s) => ({ name: s.name, argv: [...s.argv], timeoutMs: s.timeoutMs }));
+  const next: Record<string, unknown> = {
+    ...current,
+    env: [...update.env],
+    testPaths: [...update.testPaths],
+    setup,
+    checks,
+  };
+  const formatted = JSON.stringify(next, null, 2).replace(/\n/g, eol);
+  return `${markdown.slice(0, match.index)}${match[1]}${formatted}${match[3]}${markdown.slice(match.index + match[0].length)}`;
+}
+
 export async function inspectStation(root: string, name: string, env: Env): Promise<ChecklistItem[]> {
   if (!NAME.test(name) || !existsSync(join(root, "stations", `${name}.md`))) throw new ItemError(`the Station Catalog has no entry named ${name}`);
   const { path, repository, base } = entryFields(root, name);
   const problem = await localProblem(path, env);
+  if (problem === undefined) {
+    await run(["git", "fetch", "--quiet", "origin"], path, env, 15_000);
+  }
   const needsClone = problem === undefined ? undefined : `needs the local clone first: ${problem}`;
   const needsBase = base === "" ? "the Catalog entry names no baseBranch" : needsClone;
   return Promise.all([
@@ -60,7 +97,7 @@ export async function inspectStation(root: string, name: string, env: Env): Prom
     protectionCheck(repository, base, env),
     workflowCheck(path, base, needsBase, env),
     secretScanCheck(path, needsClone, env),
-    verifySkillCheck(path, name, needsClone),
+    verifySkillCheck(path, name, base, needsClone, env),
     catalogCheck(root, name),
   ]);
 }
@@ -160,7 +197,7 @@ async function secretScanCheck(path: string, blocked: string | undefined, env: E
   return problems.length ? item(false, problems.join("; ")) : item(true, `gitleaks ${gitleaks.out || "found"}, and .git/hooks/pre-push runs it`);
 }
 
-function verifySkillCheck(path: string, name: string, blocked: string | undefined): ChecklistItem {
+async function verifySkillCheck(path: string, name: string, base: string, blocked: string | undefined, env: Env): Promise<ChecklistItem> {
   const item = (ok: boolean, detail: string): ChecklistItem => ({
     id: "verify-skill",
     label: "A verify skill",
@@ -171,7 +208,13 @@ function verifySkillCheck(path: string, name: string, blocked: string | undefine
   if (blocked !== undefined) return item(false, blocked);
   const skills = join(path, ".agents", "skills");
   const found = existsSync(skills) ? readdirSync(skills).filter((dir) => dir.startsWith("verify-") && existsSync(join(skills, dir, "SKILL.md"))) : [];
-  return found.length ? item(true, `found ${found.map((dir) => `.agents/skills/${dir}/SKILL.md`).join(", ")}`) : item(false, "no .agents/skills/verify-*/SKILL.md in the Station");
+  if (found.length) return item(true, `found ${found.map((dir) => `.agents/skills/${dir}/SKILL.md`).join(", ")}`);
+  if (base !== "") {
+    const remote = await run(["git", "ls-tree", "-r", "--name-only", `refs/remotes/origin/${base}`, ".agents/skills/"], path, env);
+    const remoteFound = remote.ok ? remote.out.split(/\r?\n/).filter((file) => /^\.agents\/skills\/verify-[^/]+\/SKILL\.md$/.test(file)) : [];
+    if (remoteFound.length) return item(false, `origin/${base} has ${remoteFound.join(", ")}, but the local clone is behind; pull ${base}`);
+  }
+  return item(false, "no .agents/skills/verify-*/SKILL.md in the Station");
 }
 
 function catalogCheck(root: string, name: string): ChecklistItem {

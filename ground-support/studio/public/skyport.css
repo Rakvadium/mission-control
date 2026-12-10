@@ -319,6 +319,10 @@ header .tabs button[aria-selected="true"] { background: var(--line); color: #fff
 	.wf-mini li.bad { color: var(--bad); } .wf-mini li.bad::before { content: "✕"; color: var(--bad); }
 	.wf-mini b { font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.wf-mini span { font-family: var(--mono); font-size: 12px; flex: none; }
+	.comm-stack { margin: 14px 0 18px; }
+	.comm-report { margin-top: 14px; background: var(--code); border: 1.5px solid var(--line); border-radius: var(--r); padding: 10px 12px; }
+	.comm-report summary { cursor: pointer; font: 700 14px var(--body); color: var(--ink); }
+	.comm-report .md { margin-top: 12px; }
 	.f-capcom .pulse { width: 10px; height: 10px; border-radius: 50%; background: var(--act); flex: none; animation: beat .9s infinite alternate ease-in-out; }
 	.diff-view { margin-top: 18px; } .diff-view:first-child { margin-top: 0; }
 	.hd h1:has(.pill) { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; } .hd .ttl { min-width: 0; overflow-wrap: anywhere; }

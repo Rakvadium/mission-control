@@ -9,7 +9,7 @@ const failed = (what) => (error) => ({ ok: false, conflict: false, error: `${wha
 
 const state = { deck: null, view: null };
 const ui = { details: {}, workflows: {}, checks: {}, threads: {}, drafts: {}, reasons: {}, signaling: {}, looks: {}, confirm: null, edit: null };
-const data = { stations: [], home: null, statuses: [], launches: [], proposals: [], questions: [], prefs: { rocketColors: [], rockets: {} }, loaded: false };
+const data = { stations: [], home: null, statuses: [], commissioning: [], launches: [], proposals: [], questions: [], prefs: { rocketColors: [], rockets: {} }, loaded: false };
 let map = null, mapActs = {}, demo = null;
 
 const DESIGNS = [
@@ -52,7 +52,7 @@ function elapsed(at, end) {
 	if (!Number.isFinite(sec)) return "";
 	return sec < 60 ? `${sec}s` : `${Math.floor(sec / 60)}m ${sec % 60}s`;
 }
-const NOISE = /^(status-|save-verdict|attach-crew)/;
+const NOISE = /^(status-|save-verdict|attach-crew|state-)/;
 
 function stepLabel(name) {
 	if (name === "dock") return "Docking worktree";
@@ -70,6 +70,7 @@ function stepLabel(name) {
 	if (name.startsWith("crew-verify")) return "Crew implementing change";
 	if (name.startsWith("submit-verify")) return "Runner verifying checks";
 	if (name.startsWith("push-hold")) return "Push Hold";
+	if (name.startsWith("push-pr")) return "Pushing & opening PR";
 	if (name.startsWith("push")) return "Pushing & opening PR";
 	if (name.startsWith("reviewer")) return "Reviewer inspecting diff";
 	if (name.startsWith("record-review") || name.startsWith("save-verdict")) return "Recording review";
@@ -78,6 +79,15 @@ function stepLabel(name) {
 	if (name.startsWith("land-hold")) return "Land Hold";
 	if (name.startsWith("report-") || name.startsWith("remove-project") || name.startsWith("recover")) return "Archiving & recovering";
 	if (name.startsWith("status-")) return "Checking status";
+	if (name === "inspect-initial") return "Checking Station";
+	if (name === "prepare-worktree") return "Preparing upkeep worktree";
+	if (name === "add-upkeep-project") return "Registering upkeep project";
+	if (name.startsWith("crew-commission")) return "Crew building tooling";
+	if (name.startsWith("commission-push-hold")) return "Push Hold";
+	if (name.startsWith("commission-hold")) return "Commissioning Hold";
+	if (name.startsWith("finish-commissioning")) return "Merging & commissioning";
+	if (name === "direct-commission") return "Marking commissioned";
+	if (name.startsWith("remove-upkeep-project") || name.startsWith("cleanup-")) return "Cleaning up worktree";
 	return name;
 }
 
@@ -139,7 +149,13 @@ function progressOf(s) {
 }
 
 const holdKey = (q) => `${q.runId}:${q.name}`;
-const statusForHold = (q) => data.statuses.find((s) => s.workflowRunId && q.runId === s.workflowRunId) ?? data.statuses.filter((s) => q.request.title.includes(s.missionId)).sort((a, b) => b.missionId.length - a.missionId.length)[0];
+const commOf = (station) => data.commissioning.find((c) => c.station === station);
+const commActive = (c) => Boolean(c && !["commissioned", "aborted", "blocked"].includes(c.phase));
+const stationForHold = (q) => q.request.kind === "commission"
+	? data.commissioning.find((c) => c.runId && c.runId === q.runId)?.station ?? data.stations.filter((s) => q.request.title.includes(s.name)).sort((a, b) => b.name.length - a.name.length)[0]?.name
+	: undefined;
+const commissionHoldFor = (station) => data.questions.find((q) => stationForHold(q) === station);
+const statusForHold = (q) => q.request.kind === "commission" ? undefined : data.statuses.find((s) => s.workflowRunId && q.runId === s.workflowRunId) ?? data.statuses.filter((s) => q.request.title.includes(s.missionId)).sort((a, b) => b.missionId.length - a.missionId.length)[0];
 const questionsFor = (id) => data.questions.filter((q) => statusForHold(q)?.missionId === id);
 
 function askOf(s, q) {
@@ -201,7 +217,7 @@ function worldOf(s) {
 		r: 2.1 + Math.min(0.4, landed.length * 0.05),
 		site: !entry.commissioned,
 		prog: entry.commissioned ? 1 : list?.length ? (0.9 * list.filter((c) => c.ok).length) / list.length : 0.15,
-		busy: Boolean(ui.checks[s.id]?.running),
+		busy: Boolean(ui.checks[s.id]?.running || (!entry.commissioned && commActive(commOf(s.id)))),
 		sim: entry.sim,
 		flags: Math.min(3, landed.filter((x) => !rockets.has(x.missionId)).length),
 		seed: hash(s.id) % 40,
@@ -423,12 +439,52 @@ function editCard() {
 	return `<div class="card a">${a}</div><div class="card b edit">${b}</div><div class="card c end"><button type="button" class="btn ghost" data-act="edit-cancel">Cancel</button><button type="button" class="btn go" data-act="edit-save">Save</button></div>`;
 }
 
+function commWorkflowPanel(st) {
+	const comm = commOf(st.name), q = commissionHoldFor(st.name);
+	if (!comm && !q) return "";
+	if (st.commissioned && !q && !commActive(comm)) return "";
+	const wf = comm?.runId ? ui.workflows[comm.runId] : null;
+	const steps = (wf?.steps ?? []).filter((x) => !NOISE.test(x.name));
+	const running = steps.findLast((x) => /run|start/i.test(x.status));
+	const age = running ? elapsed(running.startedAt) : comm?.updatedAt && commActive(comm) ? elapsed(comm.updatedAt) : "";
+	const tone = q ? "hold" : comm?.phase === "blocked" || comm?.phase === "aborted" || /fail|error|cancel/i.test(String(wf?.run?.status ?? "")) ? "bad" : comm?.phase === "commissioned" ? "ok" : "now";
+	const headline = q
+		? q.request.title
+		: running
+			? `${stepLabel(running.name)}${age ? ` · ${age}` : ""}`
+			: comm?.detail || "Commissioning workflow running";
+	const prLink = comm?.prUrl
+		? `<a class="link" href="${esc(comm.prUrl)}" target="_blank" rel="noreferrer">PR #${esc(comm.prNumber)} ↗</a>`
+		: q ? linksOf(q) : "";
+	const miniSteps = steps.length && !q
+		? `<ul class="wf-mini">${steps.slice(-5).map((x) => {
+			const now = /run|wait|start/i.test(x.status), time = elapsed(x.startedAt, now ? undefined : x.endedAt);
+			const cls = /complete|succe|done/i.test(x.status) ? "done" : /fail|error|cancel/i.test(x.status) ? "bad" : now ? "now" : "";
+			return `<li class="${cls}"><b>${esc(stepLabel(x.name))}</b><span>${esc(time || x.status)}</span></li>`;
+		}).join("")}</ul>`
+		: "";
+	const commits = comm?.commits?.length
+		? `<section><h3>Upkeep commits (${comm.commits.length})</h3><ul class="feed two-col">${comm.commits.map((c) => `<li><b><code>${esc(c.sha)}</code></b><span>${esc(c.subject)}</span></li>`).join("")}</ul></section>`
+		: "";
+	const catalog = comm?.catalog
+		? `<section><h3>Catalog updates</h3>${fact("Checks", comm.catalog.checks.length ? comm.catalog.checks.map((x) => `<code>${esc(x.name)}${x.cases?.length ? "*" : ""}</code>`).join(" ") : "None")}${fact("Test paths", mini(comm.catalog.testPaths))}${fact("Setup", mini(comm.catalog.setup.map((x) => x.name)))}${fact("Env", mini(comm.catalog.env))}<p class="hint2">Your existing Station settings and planet design are preserved automatically.</p></section>`
+		: "";
+	const protection = comm?.requiredChecks?.length || comm?.baseBranch
+		? `<section><h3>Branch protection on <code>${esc(comm.baseBranch ?? "base")}</code></h3><p class="hint2">Requires pull requests (0 approvals), includes administrators${comm.requiredChecks?.length ? `, and requires checks: ${comm.requiredChecks.map((x) => `<code>${esc(x)}</code>`).join(", ")}` : ""}.</p></section>`
+		: "";
+	const report = comm?.reportMarkdown
+		? `<details class="comm-report"><summary>Crew report &amp; proof</summary>${markdown(comm.reportMarkdown)}</details>`
+		: "";
+	return `<div class="wf-live ${tone}"><div class="wf-head"><i></i><b>${esc(headline)}</b>${prLink}</div>${comm?.error ? `<p class="problem">${esc(comm.error)}</p>` : ""}${comm?.summary ? `<p class="hint2">${esc(comm.summary)}</p>` : ""}${miniSteps}</div>${commits || catalog || protection || report ? `<div class="stack comm-stack">${commits}${catalog}${protection}${report}</div>` : ""}`;
+}
+
 function commissioningHtml(st) {
-	const c = ui.checks[st.name] ?? {}, off = c.running ? " disabled" : "";
-	return `<p class="txt">${st.commissioned ? `Commissioned${st.commissionedOn ? ` on ${esc(st.commissionedOn)}` : ""}. Rechecking changes nothing.` : "Every check runs against the clone and GitHub. Commission only works when all of them pass."}</p>
+	const c = ui.checks[st.name] ?? {}, comm = commOf(st.name), q = commissionHoldFor(st.name), active = commActive(comm) || Boolean(q), off = c.running ? " disabled" : "";
+	const list = c.list ?? comm?.checklist;
+	return `${commWorkflowPanel(st)}<p class="txt">${st.commissioned ? `Commissioned${st.commissionedOn ? ` on ${esc(st.commissionedOn)}` : ""}. Rechecking changes nothing.` : "Every check runs against the clone and GitHub. Commission only works when all of them pass."}</p>
 		${c.running ? `<p class="hint2">Running the checks…</p>` : ""}${c.error ? `<p class="problem">${esc(c.error)}</p>` : ""}${c.refusal ? `<p class="problem">Commission refused. ${esc(c.refusal)}</p>` : ""}
-		${c.list ? `<ul class="checklist full">${c.list.map((x) => `<li class="${x.ok ? "ok" : "no"}"><b>${esc(x.label)}</b><span>${esc(x.detail)}${x.ok ? "" : `<em>Fix: ${esc(x.fix)}</em>`}</span></li>`).join("")}</ul>` : ""}
-		<div class="sm"><button type="button" data-act="recheck" data-id="${esc(st.name)}"${off}>${c.list ? "Recheck" : "Run the checks"}</button>${st.commissioned ? "" : `<button type="button" class="primary" data-act="commission" data-id="${esc(st.name)}"${off}>Commission</button>`}${st.commissioned || st.sim ? "" : `<button type="button" data-act="capcom-commission" data-id="${esc(st.name)}"${off}>Commission with CAPCOM</button>`}</div>`;
+		${list ? `<ul class="checklist full">${list.map((x) => `<li class="${x.ok ? "ok" : "no"}"><b>${esc(x.label)}</b><span>${esc(x.detail)}${x.ok ? "" : `<em>Fix: ${esc(x.fix)}</em>`}</span></li>`).join("")}</ul>` : ""}
+		<div class="sm"><button type="button" data-act="recheck" data-id="${esc(st.name)}"${off}>${list ? "Recheck" : "Run the checks"}</button>${st.commissioned ? "" : `<button type="button" class="primary" data-act="commission" data-id="${esc(st.name)}"${off}>Commission</button>`}${st.commissioned || st.sim ? "" : `<button type="button" data-act="capcom-commission" data-id="${esc(st.name)}"${off || (active ? " disabled" : "")}>${active ? "Commissioning in progress" : "Commission with workflow"}</button>`}</div>`;
 }
 
 function designHtml(st) {
@@ -478,9 +534,18 @@ const live = {
 	start() {},
 	stop() {},
 	extras() {
-		const loose = data.questions.filter((q) => !rockets.get(statusForHold(q)?.missionId)?.hold).map((q) => ({ act: "hold", id: holdKey(q), title: q.request.kind ?? "Hold", sub: q.request.title }));
+		const commHolds = data.questions
+			.filter((q) => stationForHold(q))
+			.map((q) => {
+				const st = stationForHold(q);
+				const comm = commOf(st);
+				return { act: "station", id: st, pane: "commissioning", title: st, sub: comm?.prNumber ? `Commission PR #${comm.prNumber}?` : "Commission Hold" };
+			});
+		const loose = data.questions
+			.filter((q) => !stationForHold(q) && !rockets.get(statusForHold(q)?.missionId)?.hold)
+			.map((q) => ({ act: "hold", id: holdKey(q), title: q.request.kind ?? "Hold", sub: q.request.title }));
 		const lost = data.statuses.filter((s) => s.needsYou && !rockets.has(s.missionId) && !questionsFor(s.missionId).length).map((s) => ({ act: "mission", id: s.missionId, title: s.missionId, sub: labelOf(s) }));
-		return [...loose, ...lost];
+		return [...commHolds, ...loose, ...lost];
 	},
 	opened(v) {
 		if (v.type === "mission") loadMission(v.id);
@@ -509,14 +574,18 @@ const live = {
 			const st = entryOf(v.id);
 			if (!st) return "";
 			const here = live.missions.filter((m) => m.station === st.name), past = data.statuses.filter((s) => s.station === st.name && !rockets.has(s.missionId)), props = data.proposals.filter((p) => p.kind === "station-module" && p.station === st.name), open = props.filter((p) => p.state === "open").length;
-			const tabs = [["overview", "Overview"], ["commissioning", st.commissioned ? "Checks" : "Commission"], ...(st.sim ? [] : [["design", "Design"]]), ["proposals", `Proposals${open ? ` ${open}` : ""}`]];
+			const commHold = commissionHoldFor(st.name);
+			const tabs = [["overview", "Overview"], ["commissioning", st.commissioned ? "Checks" : commHold ? "Commission ●" : "Commission"], ...(st.sim ? [] : [["design", "Design"]]), ["proposals", `Proposals${open ? ` ${open}` : ""}`]];
 			const tab = tabs.some(([k]) => k === v.pane) ? v.pane : st.commissioned ? "overview" : "commissioning";
 			const a = head(esc(st.name), `<b>${st.sim ? "Sim Station" : st.commissioned ? "Commissioned" : "Not commissioned"}</b>${st.system ? `<span>${esc(st.system)}</span>` : ""}<span>${esc(plural(landedAt(st.name).length, "mission"))} landed</span>`) + `<p class="txt">${mdInline(st.description)}</p>${st.problem ? `<p class="problem">The runner can't read this entry: ${esc(st.problem)}</p>` : ""}${tabsHtml(tabs, tab, "pane")}`;
 			const b = tab === "commissioning" ? commissioningHtml(st)
 				: tab === "design" ? designHtml(st)
 				: tab === "proposals" ? proposalsHtml(props, v)
 				: `${here.length ? here.map(missionRow).join("") : `<p class="txt">Nothing is flying here.</p>`}${past.map((s) => row("mission", s.missionId, s.missionId, labelOf(s))).join("")}${fact("Checks", st.checks.length ? st.checks.map((c) => `<code title="${esc(c.argv.join(" "))}">${esc(c.name)}${c.cases ? "*" : ""}</code>`).join(" ") + (st.checks.some((c) => c.cases) ? " <small>* runs one test</small>" : "") : "None")}${fact("Tests", mini(st.testPaths))}${fact("Setup", mini(st.setup))}${fact("Skills", mini(st.skills))}${fact("Env", mini(st.env))}`;
-			return cards(a, b, `${st.commissioned ? `<button type="button" class="btn primary" data-act="open-launch" data-id="${esc(st.name)}">Launch a Mission here</button>` : ""}<button type="button" class="btn ghost" data-act="edit" data-id="stations/${esc(st.name)}.md" data-label="${esc(st.name)}" data-kind="Station Catalog entry" data-station="${esc(st.name)}">Edit Catalog entry</button>`);
+			const foot = tab === "commissioning" && commHold
+				? `${holdButtons(commHold, v)}<button type="button" class="btn ghost" data-act="edit" data-id="stations/${esc(st.name)}.md" data-label="${esc(st.name)}" data-kind="Station Catalog entry" data-station="${esc(st.name)}">Edit Catalog entry</button>`
+				: `${st.commissioned ? `<button type="button" class="btn primary" data-act="open-launch" data-id="${esc(st.name)}">Launch a Mission here</button>` : ""}<button type="button" class="btn ghost" data-act="edit" data-id="stations/${esc(st.name)}.md" data-label="${esc(st.name)}" data-kind="Station Catalog entry" data-station="${esc(st.name)}">Edit Catalog entry</button>`;
+			return cards(a, b, foot);
 		},
 		home(v) {
 			const home = data.home;
@@ -646,9 +715,21 @@ function indexHtml() {
 function paintFleet() {
 	const d = state.deck, held = d.missions.filter(isHold), extras = d.extras(), rest = d.missions.filter((m) => !isHold(m));
 	const chip = (m, c) => `<button class="${c}${state.view?.id === m.id ? " on" : ""}" data-act="mission" data-id="${esc(m.id)}">${shipIcon(m.color)}<span><b>${esc(m.id)}</b><small>${esc(c === "f-hold" ? m.ask : m.flight ? { launch: "Lifting off", land: "Landing" }[m.flight.kind] ?? "Moving up" : m.label)}</small></span></button>`;
-	const extra = (x) => `<button class="f-hold${state.view?.id === x.id ? " on" : ""}" data-act="${x.act}" data-id="${esc(x.id)}" title="${esc(x.sub)}"><span><b>${esc(x.title)}</b><small>${esc(x.sub)}</small></span></button>`;
+	const extra = (x) => `<button class="f-hold${state.view?.id === x.id ? " on" : ""}" data-act="${x.act}" data-id="${esc(x.id)}"${x.pane ? ` data-pane="${esc(x.pane)}"` : ""} title="${esc(x.sub)}"><span><b>${esc(x.title)}</b><small>${esc(x.sub)}</small></span></button>`;
+	const commChips = d === live
+		? data.commissioning
+			.filter((c) => commActive(c) && !commissionHoldFor(c.station) && !entryOf(c.station)?.commissioned)
+			.map((c) => {
+				const wf = c.runId ? ui.workflows[c.runId] : null;
+				const running = wf?.steps?.findLast((x) => /run|start/i.test(x.status));
+				const age = running ? elapsed(running.startedAt) : elapsed(c.updatedAt);
+				const sub = running ? `${stepLabel(running.name)}${age ? ` · ${age}` : ""}` : c.detail;
+				return `<button class="f-ship f-capcom${state.view?.type === "station" && state.view?.id === c.station ? " on" : ""}" data-act="station" data-id="${esc(c.station)}" data-pane="commissioning" title="${esc(c.detail)}"><i class="pulse"></i><span><b>Commission · ${esc(c.station)}</b><small>${esc(sub)}</small></span></button>`;
+			})
+			.join("")
+		: "";
 	const intake = d === live ? pendingLaunches().map((l) => `<button class="f-ship f-capcom${state.view?.type === "capcom" ? " on" : ""}" data-act="capcom" title="${esc(l.title)}"><i class="pulse"></i><span><b>CAPCOM · ${esc(l.station)}</b><small>${esc(ui.threads[l.threadId]?.view?.status === "running" ? `Briefing · ${elapsed(l.at)}` : `Starting · ${elapsed(l.at)}`)}</small></span></button>`).join("") : "";
-	$("#sky-fleet").innerHTML = `<div class="f-holds">${held.length + extras.length ? held.map((m) => chip(m, "f-hold")).join("") + extras.map(extra).join("") : "<p>Nothing needs you</p>"}</div><div class="f-rest">${intake}${rest.map((m) => chip(m, "f-ship")).join("")}</div><div class="f-do"><button class="btn quiet" data-act="index">All Stations</button><button class="btn primary" data-act="open-launch">Launch a Mission</button></div>`;
+	$("#sky-fleet").innerHTML = `<div class="f-holds">${held.length + extras.length ? held.map((m) => chip(m, "f-hold")).join("") + extras.map(extra).join("") : "<p>Nothing needs you</p>"}</div><div class="f-rest">${commChips}${intake}${rest.map((m) => chip(m, "f-ship")).join("")}</div><div class="f-do"><button class="btn quiet" data-act="index">All Stations</button><button class="btn primary" data-act="open-launch">Launch a Mission</button></div>`;
 }
 
 function paintModes() {
@@ -674,8 +755,8 @@ const shellActs = {
 	mission: (id) => open({ type: "mission", id }),
 	home: () => open({ type: "home" }),
 	index: () => { if (open({ type: "index" })) sheet.querySelector("[data-find-box]").focus({ preventScroll: true }); },
-	station(id) {
-		if (state.view?.type !== "launch") return open({ type: "station", id });
+	station(id, el) {
+		if (state.view?.type !== "launch") return open({ type: "station", id, ...(el?.dataset?.pane ? { pane: el.dataset.pane } : {}) });
 		if (!state.deck.canLaunchTo(id)) return toast(`${id} isn't commissioned yet`);
 		state.view.id = id;
 		sheet.querySelector("[name=station]").value = id;
@@ -914,8 +995,8 @@ async function commissionWithCapcom(id) {
 	liveChanged();
 	const out = await launchCommissioning(id).catch(failed("Couldn't launch"));
 	ui.checks[id] = out.ok ? { list: out.checklist } : { list: ui.checks[id].list, error: out.error };
-	if (out.ok) liveToast("CAPCOM has it and will bring you a pull request");
-	await load(["launches"]);
+	if (out.ok) liveToast(`Commissioning workflow started for ${id}`);
+	await load(["commissioning", "questions"]);
 }
 
 async function openEditor(path, label, kind, station, back = { view: state.view }) {
@@ -986,8 +1067,12 @@ async function answerHold(key, choice) {
 	}
 	delete ui.reasons[key];
 	if (state.deck === live && [key, statusForHold(q)?.missionId].includes(state.view?.id)) close();
+	else if (state.deck === live && state.view?.type === "station" && state.view.id === stationForHold(q)) {
+		state.view.note = null;
+		paint(true);
+	}
 	liveToast(`Sent "${choice}"`);
-	load(["questions", "status"]);
+	load(["questions", "status", "commissioning", "stations"]);
 }
 
 async function fetchDetail(id) {
@@ -1026,6 +1111,7 @@ const get = async (path) => {
 };
 const loaders = {
 	status: async () => { data.statuses = await get("/api/status"); },
+	commissioning: async () => { data.commissioning = await get("/api/commissioning"); },
 	stations: async () => { data.stations = await get("/api/stations"); },
 	home: async () => { data.home = await get("/api/home"); },
 	launches: async () => { data.launches = await get("/api/launches"); },
@@ -1039,9 +1125,16 @@ async function syncWorkflows() {
 	for (const s of data.statuses) {
 		if (s.workflowRunId && s.stage !== "recovered" && s.stage !== "unreadable") ids.add(s.workflowRunId);
 	}
+	for (const c of data.commissioning) {
+		if (c.runId && commActive(c)) ids.add(c.runId);
+	}
 	if (state.deck === live && state.view?.type === "mission") {
 		const openRunId = statusOf(state.view.id)?.workflowRunId;
 		if (openRunId) ids.add(openRunId);
+	}
+	if (state.deck === live && state.view?.type === "station") {
+		const commRunId = commOf(state.view.id)?.runId;
+		if (commRunId) ids.add(commRunId);
 	}
 	if (!ids.size) return false;
 	let dirty = false;
@@ -1063,7 +1156,7 @@ async function load(parts) {
 	refresh();
 	if (parts.includes("status") && parts.includes("stations")) data.loaded = true;
 	if (parts.includes("questions") || parts.includes("status")) prefetchHolds();
-	if (parts.includes("status")) {
+	if (parts.includes("status") || parts.includes("commissioning")) {
 		const wfDirty = await syncWorkflows();
 		if (wfDirty) refresh();
 	}
@@ -1093,14 +1186,14 @@ const queue = (parts) => {
 	clearTimeout(timer);
 	timer = setTimeout(() => { const next = [...pending]; pending = new Set(); load(next); }, 100);
 };
-events.addEventListener("status", () => queue(["status", "proposals", "questions"]));
+events.addEventListener("status", () => queue(["status", "commissioning", "proposals", "questions"]));
 events.addEventListener("change", () => queue(["stations", "home"]));
 
 state.deck = live;
 sheet.inert = true;
 paintModes();
 paintFleet();
-await load(["status", "stations", "home", "launches", "proposals", "questions", "prefs"]);
+await load(["status", "commissioning", "stations", "home", "launches", "proposals", "questions", "prefs"]);
 try {
 	map = await import("/skyport-map.js");
 	mapActs = map.startMap(shell);
@@ -1131,11 +1224,18 @@ async function syncLaunches() {
 setInterval(async () => {
 	if (document.hidden) return;
 	let dirty = false;
-	const hasActive = data.statuses.some((s) => s.stage !== "recovered" && s.stage !== "unreadable") || pendingLaunches().length > 0;
+	const hasComm = data.commissioning.some(commActive) || data.questions.some((q) => q.request.kind === "commission");
+	const hasActive = data.statuses.some((s) => s.stage !== "recovered" && s.stage !== "unreadable") || pendingLaunches().length > 0 || hasComm;
 	if (hasActive) {
 		const prev = JSON.stringify(data.statuses);
 		await loaders.status().catch(() => {});
 		if (JSON.stringify(data.statuses) !== prev) dirty = true;
+		const prevComm = JSON.stringify(data.commissioning);
+		await loaders.commissioning().catch(() => {});
+		if (JSON.stringify(data.commissioning) !== prevComm) {
+			dirty = true;
+			await loaders.stations().catch(() => {});
+		}
 	}
 	const out = await listQuestions().catch(() => null);
 	if (out?.ok && JSON.stringify(out.questions) !== JSON.stringify(data.questions)) {

@@ -64,3 +64,55 @@ export const VERDICT_SCHEMA = {
     },
   },
 } as const;
+
+export const COMMISSION_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["summary", "catalog", "requiredChecks", "reportMarkdown"],
+  properties: {
+    summary: { type: "string" },
+    catalog: {
+      type: "object",
+      additionalProperties: false,
+      required: ["env", "testPaths", "setup", "checks"],
+      properties: {
+        env: { type: "array", items: { type: "string" } },
+        testPaths: { type: "array", items: { type: "string" } },
+        setup: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: false,
+            required: ["name", "argv", "timeoutMs"],
+            properties: {
+              name: { type: "string" },
+              argv: { type: "array", items: { type: "string" } },
+              timeoutMs: { type: "integer" },
+            },
+          },
+        },
+        checks: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: false,
+            required: ["name", "argv", "timeoutMs", "cases"],
+            properties: {
+              name: { type: "string" },
+              argv: { type: "array", items: { type: "string" } },
+              timeoutMs: { type: "integer" },
+              cases: {
+                anyOf: [
+                  { type: "array", items: { type: "string" } },
+                  { type: "null" },
+                ],
+              },
+            },
+          },
+        },
+      },
+    },
+    requiredChecks: { type: "array", items: { type: "string" } },
+    reportMarkdown: { type: "string" },
+  },
+} as const;

@@ -12,7 +12,7 @@ import { ConflictError, createItem, deleteItem, ItemError, readItemFile, saveIte
 import { launchCommissioning, launchMission, type Launcher, launchUpkeep, messageCapcom, readLaunches, showThread } from "./launch.ts";
 import { readPrefs, ROCKET_COLORS, setProposalState, setRocketColor } from "./prefs.ts";
 import { proposalBacklog } from "./proposals.ts";
-import { homeInventory, missionDetail, stationCatalog } from "./skyport.ts";
+import { commissioningStates, homeInventory, missionDetail, stationCatalog } from "./skyport.ts";
 import { answerWorkflowHold, listWorkflowQuestions, showWorkflowRun } from "./workflows.ts";
 
 const root = resolve(import.meta.dirname, "..", "..");
@@ -156,6 +156,7 @@ async function route(req: IncomingMessage, res: ServerResponse, url: URL): Promi
 
   if (req.method === "GET" && url.pathname === "/api/graph") return send(res, 200, buildGraph(root));
   if (req.method === "GET" && url.pathname === "/api/status") return send(res, 200, collectStatuses(homeContext()));
+  if (req.method === "GET" && url.pathname === "/api/commissioning") return send(res, 200, commissioningStates(homeContext().flightRecordsRoot));
   if (req.method === "GET" && url.pathname === "/api/stations") return send(res, 200, stationCatalog(homeContext().catalogDir));
   if (req.method === "GET" && url.pathname === "/api/home") return send(res, 200, homeInventory(buildGraph(root)));
   if (req.method === "GET" && url.pathname === "/api/mission") {

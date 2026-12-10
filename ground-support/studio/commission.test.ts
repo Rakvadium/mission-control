@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { test } from "node:test";
 import { fakeGh, makeStation, sh } from "../runner/test-station.ts";
-import { attachStation, type ChecklistItem, commissionStation, githubRepos, inspectStation, remoteRepository } from "./commission.ts";
+import { attachStation, type ChecklistItem, commissionStation, githubRepos, inspectStation, mergeCatalogUpdate, remoteRepository } from "./commission.ts";
 import { fixtureRepo } from "./fixture.ts";
 import { ItemError } from "./items.ts";
 
@@ -255,4 +255,51 @@ test("commission rewrites only the Commissioned line once every check passes, ke
   assert.ok(out.commissioned && out.on === "2026-11-28");
   assert.equal(readFileSync(file, "utf8"), before.replace("**Commissioned:** No.", "**Commissioned:** Yes, on 2026-11-28."));
   await assert.rejects(commissionStation(root, "site", env), /already commissioned/);
+});
+
+test("mergeCatalogUpdate updates runner fields while preserving repository, path, baseBranch, skyport design, and CRLF", () => {
+  const before = [
+    "# site",
+    "",
+    "Site notes.",
+    "",
+    "**Commissioned:** No.",
+    "",
+    "```json",
+    JSON.stringify({
+      repository: "owner/site",
+      path: "C:\\repos\\site",
+      baseBranch: "dev",
+      env: [],
+      testPaths: [],
+      setup: [],
+      checks: [],
+      skyport: { style: "swirl", palette: 5, ring: false, moon: false },
+    }, null, 2),
+    "```",
+    "",
+    "## Commissioning",
+    "",
+  ].join("\r\n");
+  const after = mergeCatalogUpdate(before, {
+    env: ["CHROME"],
+    testPaths: ["tests/**"],
+    setup: [{ name: "install", argv: ["bun", "install"], timeoutMs: 60000 }],
+    checks: [
+      { name: "lint", argv: ["bun", "run", "lint"], timeoutMs: 60000, cases: null },
+      { name: "unit", argv: ["bun", "test"], timeoutMs: 60000, cases: ["bun", "scripts/test-case.ts"] },
+    ],
+  });
+  assert.ok(after.includes("\r\n"));
+  const parsed = JSON.parse(/```json\r\n([\s\S]*?)\r\n```/.exec(after)![1]!) as Record<string, unknown>;
+  assert.equal(parsed.repository, "owner/site");
+  assert.equal(parsed.path, "C:\\repos\\site");
+  assert.equal(parsed.baseBranch, "dev");
+  assert.deepEqual(parsed.skyport, { style: "swirl", palette: 5, ring: false, moon: false });
+  assert.deepEqual(parsed.env, ["CHROME"]);
+  assert.deepEqual(parsed.testPaths, ["tests/**"]);
+  assert.deepEqual(parsed.checks, [
+    { name: "lint", argv: ["bun", "run", "lint"], timeoutMs: 60000 },
+    { name: "unit", argv: ["bun", "test"], timeoutMs: 60000, cases: ["bun", "scripts/test-case.ts"] },
+  ]);
 });

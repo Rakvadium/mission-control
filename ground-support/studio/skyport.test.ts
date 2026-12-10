@@ -8,7 +8,7 @@ import { readStation } from "../runner/catalog.ts";
 import { appendEntry } from "../runner/mission-log.ts";
 import { fixtureRepo } from "./fixture.ts";
 import { buildGraph } from "./graph.ts";
-import { homeInventory, missionDetail, stationCatalog } from "./skyport.ts";
+import { commissioningStates, homeInventory, missionDetail, stationCatalog } from "./skyport.ts";
 
 test("the Station Catalog reads each entry's description, Commissioning, checks and skills, and reports an entry the runner can't read", () => {
   const root = mkdtempSync(join(tmpdir(), "skyport-"));
@@ -136,4 +136,14 @@ test("a mission's detail reports a log that fails its chain, and finds nothing f
   assert.match(detail?.logProblem ?? "", /anchor records entry 2/);
   assert.equal(missionDetail(context, "m-2"), undefined);
   assert.equal(missionDetail(context, "../m-1"), undefined);
+});
+
+test("commissioningStates reads valid JSON records from _commissioning and skips malformed files", () => {
+  const root = mkdtempSync(join(tmpdir(), "skyport-comm-"));
+  assert.deepEqual(commissioningStates(root), []);
+  const dir = join(root, "_commissioning");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "site.json"), JSON.stringify({ station: "site", phase: "hold", detail: "PR #12 ready", prNumber: 12 }));
+  writeFileSync(join(dir, "bad.json"), "{broken");
+  assert.deepEqual(commissioningStates(root), [{ station: "site", phase: "hold", detail: "PR #12 ready", prNumber: 12 }]);
 });

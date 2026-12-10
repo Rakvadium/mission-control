@@ -6,6 +6,7 @@ import { type GateAttempt, type GateProgress, gateAttempts, readGateProgress } f
 import { git } from "../runner/git.ts";
 import { currentScopeLock } from "../runner/scope-lock.ts";
 import type { MissionStatus } from "../runner/status.ts";
+import type { CommissionStateRecord } from "../workflows/commission-engine.ts";
 import { firstParagraph, type Graph, ROSTER } from "./graph.ts";
 
 export type StationEntry = {
@@ -244,6 +245,22 @@ export function missionDetail(context: Context, missionId: string): MissionDetai
   } catch (error) {
     return { status, log: [], docs, attempts, ...(progress === undefined ? {} : { progress }), ...(diff === undefined ? {} : { diff }), logProblem: (error as Error).message };
   }
+}
+
+export function commissioningStates(flightRecordsRoot: string): CommissionStateRecord[] {
+  const dir = join(flightRecordsRoot, "_commissioning");
+  if (!existsSync(dir)) return [];
+  const out: CommissionStateRecord[] = [];
+  for (const file of readdirSync(dir).filter((name) => name.endsWith(".json")).sort()) {
+    try {
+      const parsed = JSON.parse(readFileSync(join(dir, file), "utf8")) as CommissionStateRecord;
+      if (parsed && typeof parsed.station === "string" && typeof parsed.phase === "string") {
+        out.push(parsed);
+      }
+    } catch {
+    }
+  }
+  return out;
 }
 
 function summarize(data: unknown): string {

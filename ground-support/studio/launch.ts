@@ -159,14 +159,25 @@ async function startCapcom(launcher: Launcher, station: string, request: string,
   return { threadId, title };
 }
 
-export async function launchCommissioning(launcher: Launcher, input: Record<string, unknown>): Promise<{ threadId: string; title: string; checklist: ChecklistItem[] }> {
+export async function launchCommissioning(
+  launcher: Launcher,
+  input: Record<string, unknown>,
+  at: Date = new Date(),
+): Promise<{ runId: string; station: string; checklist: ChecklistItem[] }> {
   const station = String(input.station ?? "").trim();
   const entry = catalogEntry(launcher, station);
   if (entry.sim) throw new ItemError(`${station} is a Sim Station; Station Upkeep never runs there`);
   if (entry.commissioned) throw new ItemError(`${station} is already commissioned`);
   const checklist = await inspectStation(launcher.root, station, launcher.env);
   if (checklist.every((check) => check.ok)) throw new ItemError(`every Commissioning check passes on ${station}; press Commission`);
-  return { ...(await startCapcom(launcher, station, commissioningRequest(station, checklist), undefined, new Date())), checklist };
+  const stamp = at.toISOString().replace(/\D/g, "").slice(0, 14);
+  const key = `commission-${station}-${stamp}`;
+  const out = await t3(launcher, ["workflow", "start", "commission", "--key", key, "--input", JSON.stringify({ station, slug: key }), "--json"]);
+  const json = parse(out);
+  const runId = [json?.runId, (json?.run as Record<string, unknown> | undefined)?.runId, json?.id].find((id) => typeof id === "string" && id !== "") as string | undefined
+    ?? /[0-9a-f]{16,}/i.exec(out)?.[0];
+  if (runId === undefined) throw new Error(`t3 workflow start printed no run id: ${out.slice(0, 200)}`);
+  return { runId, station, checklist };
 }
 
 export async function launchUpkeep(launcher: Launcher, proposals: readonly Proposal[], flightRecordsRoot: string, input: Record<string, unknown>): Promise<{ threadId: string; title: string }> {

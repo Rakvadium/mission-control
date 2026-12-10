@@ -45,7 +45,7 @@ function baseEnv(extra: Record<string, string>): Record<string, string> {
   return { ...keep, PATH: "", HOME: home, USERPROFILE: home, ...extra };
 }
 
-const CANNED = `if(a[1]==="start")process.stdout.write(JSON.stringify({threadId:${JSON.stringify(THREAD)},title:"x"}));if(a[1]==="show")process.stdout.write(${JSON.stringify(SHOW)});if(a[1]==="send")process.stdout.write("sent\\n");`;
+const CANNED = `if(a[0]==="workflow"&&a[1]==="start")process.stdout.write(JSON.stringify({runId:"run-commission-1234567890"}));else if(a[1]==="start")process.stdout.write(JSON.stringify({threadId:${JSON.stringify(THREAD)},title:"x"}));if(a[1]==="show")process.stdout.write(${JSON.stringify(SHOW)});if(a[1]==="send")process.stdout.write("sent\\n");`;
 
 function launcher(behavior = CANNED): Launcher & { calls: () => Call[] } {
   const root = fixtureRepo();
@@ -218,16 +218,27 @@ test("an ordinary launch refuses an uncommissioned Station, even with a Commissi
   assert.deepEqual(l.calls(), []);
 });
 
-test("Commission with CAPCOM runs the checks and launches CAPCOM with the ones that fail", async () => {
+test("Commission with CAPCOM runs the checks and starts the durable commission workflow", async () => {
   const l = launcher();
-  const out = await launchCommissioning(l, { station: "plain" });
-  assert.equal(out.threadId, THREAD);
-  assert.equal(out.title, "CAPCOM: Commission plain by Station Upkeep.");
+  const out = await launchCommissioning(l, { station: "plain" }, new Date("2026-12-09T10:11:12Z"));
+  assert.equal(out.runId, "run-commission-1234567890");
+  assert.equal(out.station, "plain");
   assert.ok(out.checklist.some((check) => !check.ok));
-  const input = l.calls()[0]!.input;
-  assert.equal(input, commissioningRequest("plain", out.checklist));
-  assert.match(input, /^Commission plain by Station Upkeep\.\n- Local clone with a matching origin: the Catalog entry names no local path\n/);
-  assert.deepEqual(readLaunches(l.file).map((launch) => [launch.station, launch.title]), [["plain", "CAPCOM: Commission plain by Station Upkeep."]]);
+  assert.deepEqual(l.calls(), [
+    {
+      argv: [
+        "workflow",
+        "start",
+        "commission",
+        "--key",
+        "commission-plain-20261209101112",
+        "--input",
+        JSON.stringify({ station: "plain", slug: "commission-plain-20261209101112" }),
+        "--json",
+      ],
+      input: "",
+    },
+  ]);
 });
 
 test("Commission with CAPCOM refuses a Sim Station, a commissioned Station and an unknown one, without calling T3", async () => {
