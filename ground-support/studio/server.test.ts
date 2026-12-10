@@ -16,8 +16,9 @@ test("the server serves every script and stylesheet the page and its modules loa
     const base = output.match(/http:\/\/localhost:\d+/)![0];
     const publicDir = join(import.meta.dirname, "public");
     const assets = new Set(["/"]);
-    for (const file of readdirSync(publicDir)) {
-      for (const [, path] of readFileSync(join(publicDir, file), "utf8").matchAll(/(?:src|href|from)\s*=?\s*"(\/[\w.-]+)"/g)) assets.add(path!);
+    for (const entry of readdirSync(publicDir, { withFileTypes: true })) {
+      if (!entry.isFile()) continue;
+      for (const [, path] of readFileSync(join(publicDir, entry.name), "utf8").matchAll(/(?:src|href|from|import)\s*[=(]?\s*"(\/[\w.-]+)"/g)) assets.add(path!);
     }
     for (const path of ["/api/stations/check", "/api/stations/attach", "/api/stations/commission", "/api/launch", "/api/launches/message"]) {
       const res = await fetch(base + path, { method: "POST", headers: { "content-type": "text/plain" }, body: JSON.stringify({ name: "caleb-mills-dev" }) });

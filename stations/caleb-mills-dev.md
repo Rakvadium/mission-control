@@ -25,7 +25,8 @@ The runner reads this block. Each check runs separately, with its own timeout, s
     { "name": "storybook-build", "argv": ["npm", "run", "build-storybook"], "timeoutMs": 600000 },
     { "name": "build", "argv": ["npm", "run", "build"], "timeoutMs": 600000 },
     { "name": "station-verification", "argv": ["npm", "run", "verify"], "timeoutMs": 900000 }
-  ]
+  ],
+  "skyport": { "style": "continents", "palette": 3, "ring": false, "moon": true }
 }
 ```
 

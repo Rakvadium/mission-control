@@ -29,10 +29,51 @@ const staticFiles: Record<string, [string, string]> = {
   "/items.js": ["items.js", "text/javascript"],
   "/style.css": ["style.css", "text/css"],
   "/skyport.js": ["skyport.js", "text/javascript"],
+  "/skyport-core.js": ["skyport-core.js", "text/javascript"],
+  "/skyport-map.js": ["skyport-map.js", "text/javascript"],
+  "/skyport-demo.js": ["skyport-demo.js", "text/javascript"],
   "/skyport.css": ["skyport.css", "text/css"],
   "/flight.js": ["flight.js", "text/javascript"],
   "/flight.css": ["flight.css", "text/css"],
+  "/prototypes.js": ["prototypes.js", "text/javascript"],
 };
+const prototypesDir = join(import.meta.dirname, "public", "prototypes");
+const PROTO_MIME: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+};
+
+function listPrototypes(): { slug: string; model: string; variants: { id: string; title: string; tagline: string; url: string }[] }[] {
+  if (!existsSync(prototypesDir)) return [];
+  const entries = readdirSync(prototypesDir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+  return entries.map((slug) => {
+    const dir = join(prototypesDir, slug);
+    let model = slug;
+    const meta = new Map<string, { title?: string; tagline?: string }>();
+    const manifestPath = join(dir, "manifest.json");
+    if (existsSync(manifestPath)) {
+      try {
+        const parsed = JSON.parse(readFileSync(manifestPath, "utf8")) as { model?: string; variants?: { id?: string; file?: string; title?: string; tagline?: string }[] };
+        if (typeof parsed.model === "string" && parsed.model.trim() !== "") model = parsed.model.trim();
+        for (const v of parsed.variants ?? []) {
+          const key = (v.file ?? (v.id ? `${v.id}.html` : "")).trim();
+          if (key) meta.set(key, { ...(typeof v.title === "string" ? { title: v.title } : {}), ...(typeof v.tagline === "string" ? { tagline: v.tagline } : {}) });
+        }
+      } catch {
+      }
+    }
+    const htmlFiles = readdirSync(dir).filter((f) => /^v[1-5]\.html$/i.test(f)).sort();
+    const variants = htmlFiles.map((file) => {
+      const id = file.replace(/\.html$/i, "");
+      const info = meta.get(file) ?? meta.get(id);
+      return { id, title: info?.title ?? `Variation ${id.slice(1)}`, tagline: info?.tagline ?? "", url: `/prototypes/${slug}/${file}` };
+    });
+    return { slug, model, variants };
+  });
+}
 
 const clients = new Set<ServerResponse>();
 const timers = new Map<string, NodeJS.Timeout>();
@@ -101,6 +142,17 @@ const describeStaged = (staged: Staged): Record<string, unknown> => ({ token: st
 async function route(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
   const file = staticFiles[url.pathname];
   if (req.method === "GET" && file) return send(res, 200, readFileSync(join(import.meta.dirname, "public", file[0])), file[1]);
+
+  if (req.method === "GET" && url.pathname === "/api/prototypes") return send(res, 200, { models: listPrototypes() });
+  if (req.method === "GET" && url.pathname.startsWith("/prototypes/")) {
+    const parts = url.pathname.slice("/prototypes/".length).split("/");
+    if (parts.length === 2 && /^[a-z0-9-]+$/.test(parts[0]!) && /^[A-Za-z0-9._-]+$/.test(parts[1]!)) {
+      const target = join(prototypesDir, parts[0]!, parts[1]!);
+      const ext = parts[1]!.slice(parts[1]!.lastIndexOf(".")).toLowerCase();
+      if (existsSync(target) && PROTO_MIME[ext]) return send(res, 200, readFileSync(target), PROTO_MIME[ext]!);
+    }
+    return send(res, 404, { error: "prototype not found" });
+  }
 
   if (req.method === "GET" && url.pathname === "/api/graph") return send(res, 200, buildGraph(root));
   if (req.method === "GET" && url.pathname === "/api/status") return send(res, 200, collectStatuses(homeContext()));
