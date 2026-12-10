@@ -14,6 +14,7 @@ import {
   settleSuspects,
   type StageAttempt,
   type StageRecord,
+  trackProgress,
   verdictOf,
 } from "./gate.ts";
 import { changedPaths, git, removeWorktree } from "./git.ts";
@@ -80,22 +81,27 @@ export async function stage(request: StageRequest): Promise<StageAttempt> {
     return refuse([`check ${reproduced.check} doesn't exist or declares no cases command`]);
   }
 
-  const tree = buildTree(station, request.scratchRoot, `${request.missionId}-stage`, head, { dir: dockPath, sha: head }, []);
-  const run = probe(request.env);
+  const progress = trackProgress(request.recordsDir, "stage");
+  const run = probe(request.env, progress);
   try {
-    if (await run.setup(tree, station.setup)) {
-      if (await run.testCase(tree, owning, "except", reproduced, "passed", `the rest of ${owning.name} must pass`)) {
-        for (const check of station.checks.filter((candidate) => candidate.name !== owning.name)) {
-          if (!(await run.check(tree, check))) {
-            break;
+    const tree = buildTree(station, request.scratchRoot, `${request.missionId}-stage`, head, { dir: dockPath, sha: head }, []);
+    try {
+      if (await run.setup(tree, station.setup)) {
+        if (await run.testCase(tree, owning, "except", reproduced, "passed", `the rest of ${owning.name} must pass`)) {
+          for (const check of station.checks.filter((candidate) => candidate.name !== owning.name)) {
+            if (!(await run.check(tree, check))) {
+              break;
+            }
           }
         }
       }
+    } finally {
+      removeWorktree(station.path, tree.checkout);
     }
+    await settleSuspects(run, station, request.scratchRoot, `${request.missionId}-stage-base`, lock.baseSha, request.env);
   } finally {
-    removeWorktree(station.path, tree.checkout);
+    progress.clear();
   }
-  await settleSuspects(run, station, request.scratchRoot, `${request.missionId}-stage-base`, lock.baseSha, request.env);
   const verdict = verdictOf(run);
   const record: StageRecord = { sha: head, stage: number, stages: planned };
   return recordAttempt(request.recordsDir, {

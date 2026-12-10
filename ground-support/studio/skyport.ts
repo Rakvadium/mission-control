@@ -2,6 +2,9 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { jsonBlock, readStation } from "../runner/catalog.ts";
 import { type Context, collectStatuses, readMissionLog } from "../runner/cli.ts";
+import { type GateAttempt, type GateProgress, gateAttempts, readGateProgress } from "../runner/gate.ts";
+import { git } from "../runner/git.ts";
+import { currentScopeLock } from "../runner/scope-lock.ts";
 import type { MissionStatus } from "../runner/status.ts";
 import { firstParagraph, type Graph, ROSTER } from "./graph.ts";
 
@@ -34,10 +37,29 @@ export type HomeInventory = {
 
 export type MissionDoc = { readonly id: string; readonly title: string; readonly content: string };
 
+export type MissionDiffFile = {
+  readonly path: string;
+  readonly additions: number;
+  readonly deletions: number;
+  readonly patch: string;
+};
+
+export type MissionDiff = {
+  readonly baseSha: string;
+  readonly headSha: string;
+  readonly repository?: string;
+  readonly commits: readonly { readonly sha: string; readonly subject: string }[];
+  readonly files: readonly MissionDiffFile[];
+  readonly truncated: boolean;
+};
+
 export type MissionDetail = {
   readonly status: MissionStatus;
   readonly log: readonly { readonly seq: number; readonly at: string; readonly kind: string; readonly summary: string }[];
   readonly docs: readonly MissionDoc[];
+  readonly attempts: readonly Pick<GateAttempt, "gate" | "verdict" | "at" | "head" | "reasons" | "steps" | "charged">[];
+  readonly progress?: GateProgress;
+  readonly diff?: MissionDiff;
   readonly logProblem?: string;
 };
 
@@ -141,7 +163,9 @@ function missionDocs(context: Context, missionId: string): MissionDoc[] {
     }
   }
   try {
-    const verdicts = readdirSync(recordDir).filter((f) => /^review-verdict-\d+\.json$/.test(f)).sort().reverse();
+    const verdicts = readdirSync(recordDir)
+      .filter((f) => /^review-verdict-\d+\.json$/.test(f))
+      .sort((a, b) => Number(/\d+/.exec(b)?.[0] ?? 0) - Number(/\d+/.exec(a)?.[0] ?? 0));
     if (verdicts.length > 0) {
       const content = readCapped(join(recordDir, verdicts[0]!));
       if (content !== undefined) {
@@ -153,16 +177,72 @@ function missionDocs(context: Context, missionId: string): MissionDoc[] {
   return docs;
 }
 
+function missionDiff(recordDir: string, headSha: string | undefined): MissionDiff | undefined {
+  if (!headSha) return undefined;
+  try {
+    const state = JSON.parse(readFileSync(join(recordDir, "state.json"), "utf8")) as {
+      dock?: { path?: string; stationPath?: string; baseSha?: string };
+      pinnedStation?: { repository?: string };
+    };
+    const baseSha = currentScopeLock(recordDir)?.baseSha ?? state.dock?.baseSha;
+    if (!baseSha || baseSha === headSha) return undefined;
+    const cwd = state.dock?.path && existsSync(state.dock.path) ? state.dock.path : state.dock?.stationPath;
+    if (!cwd || !existsSync(cwd)) return undefined;
+    const logRaw = git(cwd, ["log", "--format=%H%x09%s", `${baseSha}..${headSha}`]);
+    const commits = logRaw
+      ? logRaw.split(/\r?\n/).filter(Boolean).map((line) => {
+          const [sha = "", ...rest] = line.split("\t");
+          return { sha, subject: rest.join("\t") };
+        })
+      : [];
+    const statRaw = git(cwd, ["diff", "--numstat", baseSha, headSha]);
+    const stats = new Map<string, { additions: number; deletions: number }>();
+    for (const line of statRaw.split(/\r?\n/).filter(Boolean)) {
+      const [add = "0", del = "0", ...pathParts] = line.split("\t");
+      const path = pathParts.join("\t");
+      if (path) stats.set(path, { additions: Number(add) || 0, deletions: Number(del) || 0 });
+    }
+    const rawPatch = git(cwd, ["diff", "--no-color", "--unified=3", baseSha, headSha]);
+    const truncated = rawPatch.length > MAX_DOC_CHARS;
+    const patchSlice = truncated ? rawPatch.slice(0, MAX_DOC_CHARS) : rawPatch;
+    const sections = patchSlice.split(/^diff --git /m).filter(Boolean);
+    const patches = new Map<string, string>();
+    for (const section of sections) {
+      const firstLine = section.split(/\r?\n/, 1)[0] ?? "";
+      const match = / b\/(.+)$/.exec(firstLine);
+      const path = match?.[1] ?? "";
+      const hunkStart = section.indexOf("\n@@");
+      if (path) patches.set(path, hunkStart === -1 ? section.trim() : section.slice(hunkStart + 1).trimEnd());
+    }
+    const paths = [...new Set([...stats.keys(), ...patches.keys()])];
+    const files: MissionDiffFile[] = paths.map((path) => ({
+      path,
+      additions: stats.get(path)?.additions ?? 0,
+      deletions: stats.get(path)?.deletions ?? 0,
+      patch: patches.get(path) ?? "",
+    }));
+    if (commits.length === 0 && files.length === 0) return undefined;
+    const repository = typeof state.pinnedStation?.repository === "string" ? state.pinnedStation.repository : undefined;
+    return { baseSha, headSha, ...(repository ? { repository } : {}), commits, files, truncated };
+  } catch {
+    return undefined;
+  }
+}
+
 export function missionDetail(context: Context, missionId: string): MissionDetail | undefined {
   if (!MISSION_ID.test(missionId) || !existsSync(join(context.flightRecordsRoot, missionId, "state.json"))) return undefined;
   const [status] = collectStatuses(context, missionId);
   if (status === undefined) return undefined;
+  const recordDir = join(context.flightRecordsRoot, missionId);
   const docs = missionDocs(context, missionId);
+  const progress = readGateProgress(recordDir);
+  const attempts = gateAttempts(recordDir).map(({ gate, verdict, at, head, reasons, steps, charged }) => ({ gate, verdict, at, head, reasons, steps, charged }));
+  const diff = missionDiff(recordDir, status.head);
   try {
     const log = readMissionLog(context, missionId).map((entry) => ({ seq: entry.seq, at: entry.at, kind: entry.kind, summary: summarize(entry.data) }));
-    return { status, log, docs };
+    return { status, log, docs, attempts, ...(progress === undefined ? {} : { progress }), ...(diff === undefined ? {} : { diff }) };
   } catch (error) {
-    return { status, log: [], docs, logProblem: (error as Error).message };
+    return { status, log: [], docs, attempts, ...(progress === undefined ? {} : { progress }), ...(diff === undefined ? {} : { diff }), logProblem: (error as Error).message };
   }
 }
 

@@ -68,14 +68,16 @@ test("CAPCOM's message is the request, then the Station when the request doesn't
   assert.equal(capcomMessage("Bug on sim+station", "sim.station"), "Bug on sim+station\nStation: sim.station");
 });
 
-test("the Crew Roster's capcom harness maps to T3's provider instance id, and the model passes through", () => {
+test("the Crew Roster's capcom harness maps to T3's provider instance id, and the model and options pass through", () => {
   const root = fixtureRepo();
   const roster = join(root, "ground-support", "crew-roster.json");
-  const cases: [string, string][] = [["claude-code", "claudeAgent"], ["codex", "codex"], ["antigravity", "antigravity"], ["grok-build", "grok"], ["cursor", "cursor"]];
+  const cases: [string, string][] = [["claude-code", "claudeAgent"], ["codex", "codex"], ["antigravity", "antigravity"], ["grok-build", "cursor"], ["cursor", "cursor"]];
   for (const [harness, provider] of cases) {
     writeFileSync(roster, JSON.stringify({ capcom: { provider: "p", harness, model: "m-1" } }));
     assert.deepEqual(capcomFlags(root), ["--provider", provider, "--model", "m-1"], harness);
   }
+  writeFileSync(roster, JSON.stringify({ capcom: { provider: "p", harness: "codex", model: "m-1", options: { reasoningEffort: "high" } } }));
+  assert.deepEqual(capcomFlags(root), ["--provider", "codex", "--model", "m-1", "--option", "reasoningEffort=high"]);
   writeFileSync(roster, JSON.stringify({ capcom: { harness: "vim", model: "m" } }));
   assert.throws(() => capcomFlags(root), /harness T3 doesn't know: vim/);
   writeFileSync(roster, JSON.stringify({ capcom: { harness: "codex" } }));

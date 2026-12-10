@@ -39,6 +39,57 @@ export type VerifyRecord = {
 
 export type GateStep = { readonly name: string; readonly outcome: string; readonly expected: string };
 
+export type LiveCheckStep = { readonly name: string; readonly status: "running" | "passed" | "failed"; readonly startedAt: string; readonly endedAt?: string };
+
+export type GateProgress = { readonly gate: GateKind; readonly startedAt: string; readonly steps: readonly LiveCheckStep[] };
+
+export type StepObserver = { readonly begin: (name: string) => void; readonly end: (name: string, ok: boolean) => void };
+
+export function trackProgress(recordsDir: string, gate: GateKind): StepObserver & { readonly clear: () => void } {
+  const path = join(recordsDir, "progress.json");
+  const startedAt = new Date().toISOString();
+  const steps: LiveCheckStep[] = [];
+  const flush = (): void => {
+    try {
+      mkdirSync(recordsDir, { recursive: true });
+      const data: GateProgress = { gate, startedAt, steps };
+      writeFileSync(`${path}.tmp`, `${JSON.stringify(data, null, 2)}\n`);
+      renameSync(`${path}.tmp`, path);
+    } catch {
+    }
+  };
+  flush();
+  return {
+    begin(name: string): void {
+      steps.push({ name, status: "running", startedAt: new Date().toISOString() });
+      flush();
+    },
+    end(name: string, ok: boolean): void {
+      const idx = steps.findLastIndex((s) => s.name === name && s.status === "running");
+      if (idx !== -1) {
+        steps[idx] = { ...steps[idx]!, status: ok ? "passed" : "failed", endedAt: new Date().toISOString() };
+        flush();
+      }
+    },
+    clear(): void {
+      try {
+        rmSync(path, { force: true });
+      } catch {
+      }
+    },
+  };
+}
+
+export function readGateProgress(recordsDir: string): GateProgress | undefined {
+  const path = join(recordsDir, "progress.json");
+  if (!existsSync(path)) return undefined;
+  try {
+    return JSON.parse(readFileSync(path, "utf8")) as GateProgress;
+  } catch {
+    return undefined;
+  }
+}
+
 export type Verdict = "accepted" | "refused" | "hold" | "infrastructure" | "safe-mode";
 
 type AttemptBase = {
@@ -252,7 +303,7 @@ export function buildTree(
 
 export type Probe = ReturnType<typeof probe>;
 
-export function probe(env: Readonly<Record<string, string>>) {
+export function probe(env: Readonly<Record<string, string>>, observer?: StepObserver) {
   const steps: GateStep[] = [];
   const refusals: string[] = [];
   const holds: string[] = [];
@@ -279,7 +330,9 @@ export function probe(env: Readonly<Record<string, string>>) {
     suspects,
     async setup(tree: Tree, setup: readonly Step[]): Promise<boolean> {
       for (const step of setup) {
+        observer?.begin(step.name);
         const result = await runCheck({ ...step, cwd: tree.checkout, env });
+        observer?.end(step.name, result.outcome === "passed");
         steps.push({ name: step.name, outcome: result.outcome, expected: "passed" });
         if (!untouched(tree, step.name)) {
           return false;
@@ -303,8 +356,11 @@ export function probe(env: Readonly<Record<string, string>>) {
       const label = mode === "only" ? `${target.name} (only)` : `${check.name} without ${target.name}`;
       let outcome: CaseOutcome = "setup-error";
       for (const pass of [1, 2]) {
+        const stepName = pass === 1 ? label : `${label} (rerun)`;
+        observer?.begin(stepName);
         outcome = (await runCase({ check, mode, file: target.file, name: target.name, cwd: tree.checkout, env })).outcome;
-        steps.push({ name: pass === 1 ? label : `${label} (rerun)`, outcome, expected });
+        observer?.end(stepName, outcome === expected);
+        steps.push({ name: stepName, outcome, expected });
         if (!untouched(tree, label)) {
           return false;
         }
@@ -325,8 +381,11 @@ export function probe(env: Readonly<Record<string, string>>) {
     async check(tree: Tree, check: CatalogCheck): Promise<boolean> {
       let outcome = "not-started";
       for (const pass of [1, 2]) {
+        const stepName = pass === 1 ? check.name : `${check.name} (rerun)`;
+        observer?.begin(stepName);
         outcome = (await runCheck({ ...check, cwd: tree.checkout, env })).outcome;
-        steps.push({ name: pass === 1 ? check.name : `${check.name} (rerun)`, outcome, expected: "passed" });
+        observer?.end(stepName, outcome === "passed");
+        steps.push({ name: stepName, outcome, expected: "passed" });
         if (!untouched(tree, check.name)) {
           return false;
         }

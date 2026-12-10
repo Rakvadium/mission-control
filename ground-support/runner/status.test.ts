@@ -121,3 +121,19 @@ test("the Kit manifest is reported when Dock recorded one", () => {
   writeFileSync(join(r.dir, "kit.json"), JSON.stringify({ harness: "claude-code", flightRules: ["no-secrets"] }));
   assert.deepEqual(missionStatus(r.input()).kit?.flightRules, ["no-secrets"]);
 });
+
+test("archived mission-report marks a mission recovered even if the Dock folder lingered, and Sim copy skips PR wording", () => {
+  const r = records();
+  r.lock();
+  r.attempt("reproduce", "accepted");
+  r.attempt("fix", "accepted");
+  const simAfterFix = missionStatus(r.input({ sim: true }));
+  assert.equal(simAfterFix.stage, "push");
+  assert.match(simAfterFix.detail, /recovering Sim/);
+  assert.doesNotMatch(simAfterFix.detail, /opens the PR/);
+
+  mkdirSync(join(r.dir, "mission"), { recursive: true });
+  writeFileSync(join(r.dir, "mission", "mission-report.md"), "# Mission Report\n");
+  const archived = missionStatus(r.input({ docked: true, sim: true }));
+  assert.equal(archived.stage, "recovered");
+});

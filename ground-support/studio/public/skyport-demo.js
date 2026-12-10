@@ -439,7 +439,7 @@ const sec = (cls, title, body) => `<section class="${cls}"><h3>${title}</h3>${bo
 const H = {
 	code: (c) => `<figure class="code"><figcaption>${esc(c.file)}</figcaption><pre>${c.lines.map((l, i) => `<span class="cl${c.mark.includes(c.start + i) ? " hit" : ""}"><i>${c.start + i}</i>${esc(l)}</span>`).join("")}</pre><p>${esc(c.note)}</p></figure>`,
 	packet: (m) => { const p = m.packet; return `<div class="packet${p.code ? "" : " nocode"}"><p class="lead">${esc(p.readback)}</p><div class="col-a">${sec("p-term", "The bug, happening", `<div class="term"><div class="cmd">$ ${esc(p.cmd)}</div><pre>${p.out.map(([c, t]) => `<span class="${c}">${esc(t)}</span>`).join("\n")}</pre></div>`)}${p.code ? sec("p-code", "Where it goes wrong", H.code(p.code)) : ""}</div><div class="col-b">${sec("p-plan", "Flight Plan", `<ol class="plan">${p.plan.map(([a, b]) => `<li><b>${esc(a)}</b><span>${esc(b)}</span></li>`).join("")}</ol>`)}${sec("p-files", "Files it may change", pairs("files", p.files, "code"))}</div><div class="col-c">${sec("p-done", "Done when", `<p>${esc(m.brief.done)}</p>`)}${p.decisions.length ? sec("p-calls", "Calls the Crew made", pairs("files", p.decisions)) : ""}</div></div>`; },
-	review: (m) => `<div class="review"><div class="verdict"><svg viewBox="0 0 62 62" aria-hidden="true"><circle cx="31" cy="31" r="31"/><path d="M18 32l9 9 18-20"/></svg><div><h2>Codex approves</h2><p>${esc(m.review.summary)}</p></div></div><div class="col-a">${sec("r-diff", `PR #${m.pr.num} <em class="plus">+${m.pr.add}</em> <em class="minus">−${m.pr.del}</em> <small>${m.pr.files.length} file${m.pr.files.length > 1 ? "s" : ""}</small>`, m.pr.files.map((f) => `<figure class="code diff"><figcaption>${esc(f.path)}<span><em class="plus">+${f.add}</em> <em class="minus">−${f.del}</em></span></figcaption><pre>${f.lines.map(([t, x]) => `<span class="cl ${t === "+" ? "add" : t === "-" ? "del" : ""}"><i>${t === "-" ? "−" : t}</i>${esc(x) || " "}</span>`).join("")}</pre></figure>`).join(""))}</div><div class="col-b">${sec("r-checks", "Checks", pairs("checks", m.pr.checks, "code"))}${sec("r-done", "Done when", `<p>${esc(m.brief.done)}</p>`)}</div><div class="col-c">${sec("r-find", "Findings, none blocking", m.review.findings.length ? pairs("files", m.review.findings, "code") : "<p>None.</p>")}</div></div>`,
+	review: (m) => `<div class="review"><div class="vb"><b>Approved</b><span>${esc(m.review.summary)}</span></div><div class="col-a">${sec("r-diff", `Changes <em class="plus">+${m.pr.add}</em> <em class="minus">−${m.pr.del}</em> <small>${m.pr.files.length} file${m.pr.files.length > 1 ? "s" : ""}</small>`, m.pr.files.map((f) => `<figure class="code diff"><figcaption>${esc(f.path)}<span><em class="plus">+${f.add}</em> <em class="minus">−${f.del}</em></span></figcaption><pre>${f.lines.map(([t, x]) => `<span class="cl ${t === "+" ? "add" : t === "-" ? "del" : ""}"><i>${t === "-" ? "−" : t}</i>${esc(x) || " "}</span>`).join("")}</pre></figure>`).join(""))}</div><div class="col-b">${sec("r-checks", "Checks", pairs("checks", m.pr.checks, "code"))}${sec("r-done", "Done when", `<p>${esc(m.brief.done)}</p>`)}</div><div class="col-c">${sec("r-find", "Findings, none blocking", m.review.findings.length ? pairs("files", m.review.findings, "code") : "<p>None.</p>")}</div></div>`,
 	steps: (m) => { const f = FLOWS[m.profile], i = f.indexOf(m.stage); return `<ol class="steps">${f.map((s, n) => `<li class="${n < i || m.stage === "landed" ? "done" : n === i ? (STAGE[s].hold ? "now hold" : "now") : "todo"}"><b>${STAGE[s].label}</b><span>${n === i ? STAGE[s].doing : STAGE[s].owner}</span></li>`).join("")}</ol>`; },
 	log: (m) => `<ul class="log">${[...m.logs].reverse().map((l) => `<li><time>${ago(l.t)}</time><b>${esc(l.who)}</b><span>${esc(l.text)}</span></li>`).join("")}</ul>`,
 	missionRow: (m) => `<button class="m-row${isHold(m) ? " hold" : ""}" data-act="mission" data-id="${esc(m.id)}">${shipIcon(hueOf(m))}<b>${esc(m.id)}</b><span>${isHold(m) ? ask(m) : STAGE[m.stage].label}</span></button>`,
@@ -448,25 +448,26 @@ const H = {
 	rules: () => `<ul class="triples">${RULES.map(([a, b]) => `<li><b>${a}</b><span>${b}</span></li>`).join("")}</ul>`,
 	principles: () => `<ul class="principles">${PRINCIPLES.map((r) => `<li>${r}</li>`).join("")}</ul>`,
 };
-const rail = (m) => { const f = FLOWS[m.profile], i = f.indexOf(m.stage); return `<ol class="rail" aria-label="Progress">${f.map((s, n) => `<li class="${n < i || m.stage === "landed" ? "done" : n === i ? (STAGE[s].hold ? "hold" : "now") : ""}" title="${STAGE[s].label}"${n === i ? ` aria-current="step"` : ""}></li>`).join("")}</ol><p class="railtext"><b>${STAGE[m.stage].label}</b> <span>${i + 1} of ${f.length}</span></p>`; };
+const rail = (m) => { const f = FLOWS[m.profile], i = f.indexOf(m.stage); return `<ol class="rail" aria-label="Progress">${f.map((s, n) => `<li class="${n < i || m.stage === "landed" ? "done" : n === i ? (STAGE[s].hold ? "hold" : "now") : ""}" title="${STAGE[s].label}"${n === i ? ` aria-current="step"` : ""}>${STAGE[s].label}</li>`).join("")}</ol>`; };
+const status = (m) => `<span class="pill ${isHold(m) ? "hold" : m.stage === "landed" ? "ok" : "now"}"><i></i>${STAGE[m.stage].label}</span><span class="note">${STAGE[m.stage].doing}</span>`;
 function stepper(m) {
 	const h = holds(), i = h.indexOf(m);
 	return i >= 0 && h.length > 1 ? `<span class="step"><button type="button" data-act="hold-step" data-id="-1" aria-label="Previous Hold">‹</button>Hold ${i + 1} of ${h.length}<button type="button" data-act="hold-step" data-id="1" aria-label="Next Hold">›</button></span>` : "";
 }
+const HOME_TABS = [["roster", "Crew Roster"], ["profiles", "Profiles"], ["rules", "Flight Rules"], ["principles", "Principles"]];
+const tabsHtml = (tabs, on) => `<div class="tabs" role="tablist">${tabs.map(([k, l]) => `<button type="button" role="tab" aria-selected="${on === k}" data-act="tab" data-id="${k}">${l}</button>`).join("")}</div>`;
+
 const PART = {
 	mission(v) {
-		const m = M(v.id), p = m.packet, hold = isHold(m), land = m.stage === "land" || m.stage === "landed";
-		const a = head(esc(m.title), `<span class="dot" style="background:${hueOf(m)}"></span><b>${esc(m.id)}</b><button type="button" class="link" data-act="station" data-id="${m.station}">${m.station}</button>`, stepper(m)) +
-			(land && m.review ? `<p class="say ok">${CHECK}<b>Codex approves</b></p><p class="txt">${esc(m.review.summary)}</p>` : m.stage === "planning" ? `<p class="txt">${STAGE.planning.doing}.</p>` : m.stage === "prelaunch" ? `<p class="txt">${esc(p.readback)}</p>` : `<p class="txt">${STAGE[m.stage].doing}.</p>${rail(m)}`);
-		let b = "";
-		if (land && m.pr) {
-			const f = m.pr.files[0], ch = f.lines.findIndex(([t]) => t !== " ");
-			b = `<button type="button" class="peek" data-act="read" data-id="review"><span class="ph"><b>PR #${m.pr.num}</b><em class="plus">+${m.pr.add}</em><em class="minus">−${m.pr.del}</em><i>Read the diff</i></span><span class="mini">${f.lines.slice(ch, ch + 5).map(([t, x]) => `<span class="${t === "+" ? "add" : t === "-" ? "del" : ""}">${t === "-" ? "−" : t}${esc(x)}</span>`).join("")}</span></button><p class="facts2">${CHECK}<span>All ${m.pr.checks.length} checks passed</span><span>${m.review.findings.length ? `${m.review.findings.length} finding${m.review.findings.length > 1 ? "s" : ""}, none blocking` : "No findings"}</span></p>`;
-		} else if (m.stage === "prelaunch") {
-			b = `<button type="button" class="peek dark" data-act="read" data-id="packet"><span class="ph"><b>The bug, happening</b><i>Read the packet</i></span><span class="mini">${p.out.filter(([c]) => c === "fail").slice(0, 3).map(([, t]) => `<span class="fail">${esc(t)}</span>`).join("")}</span></button><p class="facts2"><b>Plan</b><span>${p.plan.map(([x]) => x).join(", then ")}</span></p><p class="facts2"><b>Scope</b><span>${p.files.map(([x]) => `<code>${esc(x)}</code>`).join(" ")}</span></p>`;
-		} else b = `<ul class="feed">${m.logs.slice(-3).reverse().map((l) => `<li><b>${esc(l.who)}</b><span>${esc(l.text)}</span><time>${ago(l.t)}</time></li>`).join("")}</ul>`;
-		const full = `<button type="button" class="btn ghost" data-act="read">${m.stage === "prelaunch" ? "Full packet" : land ? "Full review" : "Details"}</button>`;
-		const c = !hold ? full : v.note ? `<input data-note aria-label="What should change" placeholder="What should change?"><button type="button" class="btn no" data-act="nogo" data-id="${esc(m.id)}">${m.stage === "land" ? "Request changes" : "Send back"}</button><button type="button" class="btn ghost" data-act="note">Cancel</button>` : `<button type="button" class="btn go" data-act="go" data-id="${esc(m.id)}">${m.stage === "land" ? "Go to land" : "Go for launch"}</button><button type="button" class="btn no" data-act="note">${m.stage === "land" ? "Request changes" : "Send back"}</button>${full}`;
+		const m = M(v.id), hold = isHold(m), land = m.stage === "land" || m.stage === "landed", tabs = [];
+		if (m.review && ["land", "landed"].includes(m.stage)) tabs.push(["review", "Review Verdict"]);
+		if (m.stage !== "planning") tabs.push(["packet", "Pre-launch Packet"]);
+		tabs.push(["steps", "Progress"], ["log", "Mission Log"]);
+		if (!tabs.some((t) => t[0] === v.tab)) v.tab = !hold && m.stage !== "landed" ? "steps" : tabs[0][0];
+		const a = head(`<span class="ttl">${esc(m.title)}</span>${status(m)}`, `<span class="dot" style="background:${hueOf(m)}"></span><b>${esc(m.id)}</b><button type="button" class="link" data-act="station" data-id="${m.station}">${m.station}</button>${m.pr ? `<span>PR #${m.pr.num}</span>` : ""}`, stepper(m)) +
+			`${rail(m)}${tabsHtml(tabs, v.tab)}`;
+		const b = H[v.tab](m);
+		const c = !hold ? "" : v.note ? `<input data-note aria-label="What should change" placeholder="What should change?"><button type="button" class="btn no" data-act="nogo" data-id="${esc(m.id)}">${m.stage === "land" ? "Request changes" : "Send back"}</button><button type="button" class="btn ghost" data-act="note">Cancel</button>` : `<button type="button" class="btn go" data-act="go" data-id="${esc(m.id)}">${m.stage === "land" ? "Go to land" : "Go for launch"}</button><button type="button" class="btn no" data-act="note">${m.stage === "land" ? "Request changes" : "Send back"}</button>`;
 		return cards(a, b, c);
 	},
 	station(v) {
@@ -476,10 +477,10 @@ const PART = {
 		const c = !s.list ? `<button type="button" class="btn primary" data-act="open-launch" data-id="${s.id}">Launch a Mission here</button>` : done === s.list.length ? `<button type="button" class="btn go" data-act="commission" data-id="${s.id}">Commission ${s.id}</button>` : `<button type="button" class="btn primary" data-act="upkeep" data-id="${s.id}" ${s.busy ? "disabled" : ""}>${s.busy ? `Upkeep running, ${done} of ${s.list.length}` : "Start Station Upkeep"}</button>`;
 		return cards(a, b, c);
 	},
-	home() {
-		const a = head("Mission Control", "<b>Earth</b>") + `<ul class="feed">${ROSTER.map(([n, e]) => `<li><b>${n}</b><span>${e}</span></li>`).join("")}</ul>`;
-		const b = [["roster", "Crew Roster", ROSTER.length], ["profiles", "Profiles", PROFILES.length], ["rules", "Flight Rules", RULES.length], ["principles", "Principles", PRINCIPLES.length]].map(([k, l, n]) => `<button type="button" class="m-row" data-act="read" data-id="${k}"><b>${l}</b><span>${n}</span></button>`).join("");
-		return cards(a, b, `<button type="button" class="btn primary" data-act="open-launch">Launch a Mission</button><button type="button" class="btn ghost" data-act="index">All Stations</button>`);
+	home(v) {
+		if (!HOME_TABS.some((t) => t[0] === v.tab)) v.tab = "roster";
+		const a = head("Mission Control", "<b>Earth</b>") + tabsHtml(HOME_TABS, v.tab);
+		return cards(a, H[v.tab](), `<button type="button" class="btn primary" data-act="open-launch">Launch a Mission</button><button type="button" class="btn ghost" data-act="index">All Stations</button>`);
 	},
 	launch(v) {
 		const a = head("Where are we going?", "<b>New Mission</b>") + `<textarea name="text" rows="3" required aria-label="Request" placeholder="What should be true when it lands?"></textarea><button type="button" class="link hint" data-act="ask">Try an example</button>`;
@@ -487,18 +488,6 @@ const PART = {
 		return `<form data-launch>${cards(a, b, `<button class="btn go" type="submit">Send to CAPCOM</button>`)}</form>`;
 	},
 };
-const HOME_TABS = [["roster", "Crew Roster"], ["profiles", "Profiles"], ["rules", "Flight Rules"], ["principles", "Principles"]];
-function readerHTML(view) {
-	const m = view.type === "mission" ? M(view.id) : null, tabs = [];
-	if (m) {
-		if (m.review && ["land", "landed"].includes(m.stage)) tabs.push(["review", "Review Verdict"]);
-		if (m.stage !== "planning") tabs.push(["packet", "Pre-launch Packet"]);
-		tabs.push(["steps", "Progress"], ["log", "Mission Log"]);
-	} else tabs.push(...HOME_TABS);
-	if (!tabs.some((t) => t[0] === view.tab)) view.tab = m && !isHold(m) && m.stage !== "landed" ? "steps" : tabs[0][0];
-	const foot = m && isHold(m) ? `<div class="sh-foot"><input data-note aria-label="What should change" placeholder="What should change, if anything"><button class="btn no" data-act="nogo" data-id="${esc(m.id)}">${m.stage === "land" ? "Request changes" : "Send back"}</button><button class="btn go" data-act="go" data-id="${esc(m.id)}">${m.stage === "land" ? "Go to land" : "Go for launch"}</button></div>` : "";
-	return `<div class="sh-head"><h1 tabindex="-1">${m ? esc(m.title) : "Mission Control"}</h1><button class="btn ghost" data-act="unread">Shrink to card</button></div><div class="tabs" role="tablist">${tabs.map(([k, l]) => `<button role="tab" aria-selected="${view.tab === k}" data-act="tab" data-id="${k}">${l}</button>`).join("")}</div><div class="sh-body">${H[view.tab](m)}</div>${foot}`;
-}
 function emit(e) {
 	const view = shell.view;
 	if (e.type === "stage" && e.m.id === view?.id) {
@@ -520,7 +509,7 @@ function emit(e) {
 }
 
 let asked = 0;
-const noteText = () => document.querySelector(shell.reading ? "#sky-reader [data-note]" : "#sky-sheet [data-note]")?.value.trim();
+const noteText = () => document.querySelector("#sky-sheet [data-note]")?.value.trim();
 
 export function createDemo(sh) {
 	shell = sh;
@@ -533,7 +522,6 @@ export function createDemo(sh) {
 		extras: () => [],
 		about: (s) => s.about,
 		parts: PART,
-		reader: readerHTML,
 		controls: () => `<button data-act="next">Next phase</button><button data-act="replay-launch">Replay liftoff</button><button data-act="replay-land">Replay landing</button><button data-act="reset">Reset</button>`,
 		start() { timer = setInterval(tick, 100); },
 		stop() { clearInterval(timer); },

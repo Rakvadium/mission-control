@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 const LONG_PATHS = ["-c", "core.longpaths=true"];
@@ -28,6 +28,13 @@ export function changedPaths(cwd: string): string[] {
 }
 
 export function removeWorktree(stationPath: string, path: string): void {
+  const skillsLink = join(path, ".claude", "skills");
+  try {
+    if (lstatSync(skillsLink).isSymbolicLink()) {
+      rmSync(skillsLink, { force: true });
+    }
+  } catch {
+  }
   let gitFailure = "";
   try {
     git(stationPath, ["worktree", "remove", "--force", path]);
@@ -38,10 +45,22 @@ export function removeWorktree(stationPath: string, path: string): void {
     return;
   }
   try {
-    rmSync(path, { recursive: true, force: true, maxRetries: 3 });
+    if (existsSync(path)) {
+      rmSync(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 250 });
+    }
     git(stationPath, ["worktree", "prune"]);
   } catch (error) {
     throw new Error(`could not remove ${path}: ${gitFailure}${(error as Error).message}`);
+  }
+  if (existsSync(path) && process.platform === "win32") {
+    try {
+      execFileSync(process.env.ComSpec ?? "cmd.exe", ["/d", "/c", "rd", "/s", "/q", path], { stdio: "ignore", windowsHide: true });
+      git(stationPath, ["worktree", "prune"]);
+    } catch {
+    }
+  }
+  if (existsSync(path)) {
+    throw new Error(`could not remove ${path}: directory still exists after cleanup`);
   }
 }
 

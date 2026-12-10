@@ -1,4 +1,6 @@
 export const CONFLICT = "This file changed on disk since you opened it";
+export const events = new EventSource("/api/events");
+window.addEventListener("pagehide", () => events.close());
 
 export const KIND_NAMES = {
 	rule: "Flight Rule",
