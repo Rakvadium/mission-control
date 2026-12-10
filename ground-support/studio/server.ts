@@ -13,7 +13,7 @@ import { launchCommissioning, launchMission, type Launcher, launchUpkeep, messag
 import { readPrefs, ROCKET_COLORS, setProposalState, setRocketColor } from "./prefs.ts";
 import { proposalBacklog } from "./proposals.ts";
 import { commissioningStates, homeInventory, missionDetail, stationCatalog } from "./skyport.ts";
-import { createVoiceSession, executeVoiceTool, voiceStatus } from "./voice.ts";
+import { createVoiceSession, executeVoiceTool, generateVoiceSample, voiceStatus } from "./voice.ts";
 import { answerWorkflowHold, listWorkflowQuestions, showWorkflowRun } from "./workflows.ts";
 
 const root = resolve(import.meta.dirname, "..", "..");
@@ -176,6 +176,7 @@ async function route(req: IncomingMessage, res: ServerResponse, url: URL): Promi
 
   if (req.method === "GET" && url.pathname === "/api/voice/status") return send(res, 200, voiceStatus(commandEnv()));
   if (req.method === "POST" && url.pathname === "/api/voice/session") return send(res, 200, await createVoiceSession(root, commandEnv(), await readJson(req)));
+  if (req.method === "POST" && url.pathname === "/api/voice/sample") return send(res, 200, await generateVoiceSample(commandEnv(), await readJson(req)));
   if (req.method === "POST" && url.pathname === "/api/voice/tool") {
     const body = await readJson(req);
     const name = String(body.name ?? "").trim();

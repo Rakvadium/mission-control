@@ -287,9 +287,29 @@ header .tabs button[aria-selected="true"] { background: var(--line); color: #fff
 	@media (max-width: 1350px) { .tag.dist > span { font-size: 11.5px !important; } }
 	.tabs [aria-selected=true] { border-color: var(--hold); } .checklist .ok::before { background-color: #14906e !important; border-color: #14906e; } select, textarea, input { color-scheme: dark; }
 	#sky-top { grid-template-columns: auto 1fr auto auto; gap: 12px; } #sky-nav { justify-self: center; }
-	#sky-radio { pointer-events: auto; font: 700 13.5px/1 var(--body); padding: 7px 12px; border-radius: 4px; background: var(--hud); color: var(--hudink); border: 2px solid var(--hudline); box-shadow: 3px 3px 0 var(--hudsh); white-space: nowrap; }
-	#sky-radio:hover { border-color: var(--hold); }
+	#sky-radio-wrap { pointer-events: auto; display: inline-flex; gap: 4px; align-items: center; }
+	#sky-radio, #sky-radio-cfg { font: 700 13.5px/1 var(--body); padding: 7px 11px; border-radius: 4px; background: var(--hud); color: var(--hudink); border: 2px solid var(--hudline); box-shadow: 3px 3px 0 var(--hudsh); white-space: nowrap; }
+	#sky-radio-cfg { padding: 7px 9px; font-size: 14px; }
+	#sky-radio:hover, #sky-radio-cfg:hover { border-color: var(--hold); }
 	#sky-radio.on { background: var(--go); border-color: var(--nite); color: #fff; box-shadow: 0 0 0 2px var(--go), 3px 3px 0 var(--hudsh); }
+	#sky-radio-cfg[aria-pressed="true"] { background: var(--hold); color: var(--nite); border-color: var(--nite); }
+	#sky-voice-panel { position: absolute; top: 58px; right: 16px; bottom: 84px; z-index: 10; width: min(500px, calc(100% - 32px)); display: flex; flex-direction: column; background: var(--card); color: var(--ink); border: 2px solid var(--hudline); border-radius: 6px; box-shadow: 6px 6px 0 var(--hudsh); pointer-events: auto; overflow: hidden; }
+	.vp-hd { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 14px 16px 12px; border-bottom: 1px solid var(--line); }
+	.vp-hd h2 { margin: 0; font: 800 18px/1.15 var(--disp); }
+	.vp-x { background: transparent; border: 0; color: var(--soft); font-size: 17px; padding: 2px 6px; } .vp-x:hover { color: var(--ink); }
+	.vp-body { flex: 1; min-height: 0; overflow: auto; padding: 14px 16px; display: grid; gap: 18px; align-content: start; }
+	.vp-body h3 { margin: 0 0 8px; font: 800 13px/1 var(--body); text-transform: uppercase; letter-spacing: .05em; color: var(--soft); }
+	.vp-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+	.vp-voice { display: flex; align-items: stretch; border: 1.5px solid var(--line); border-radius: 4px; background: var(--code); overflow: hidden; }
+	.vp-voice.on { border-color: var(--hold); box-shadow: inset 3px 0 var(--hold); }
+	.vp-pick { flex: 1; min-width: 0; text-align: left; background: transparent; border: 0; padding: 7px 9px; display: flex; flex-direction: column; gap: 2px; color: var(--ink); }
+	.vp-pick b { font: 700 13.5px/1.1 var(--body); } .vp-pick span { font-size: 11.5px; color: var(--soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.vp-play { flex: none; width: 34px; border: 0; border-left: 1px solid var(--line); background: var(--wash); color: var(--ink); font-size: 12px; }
+	.vp-play:hover:not(:disabled) { background: var(--hold); color: var(--nite); }
+	.vp-ticks { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-top: 10px; font-size: 13.5px; font-weight: 600; }
+	.vp-ticks input { accent-color: var(--hold); }
+	.vp-body input[type="range"] { width: 100%; accent-color: var(--hold); margin-top: 4px; }
+	.vp-ft { display: flex; justify-content: space-between; gap: 10px; padding: 12px 16px; border-top: 1px solid var(--line); background: var(--hud); }
 	#sky-voice { position: absolute; left: 50%; bottom: 84px; transform: translateX(-50%); z-index: 9; width: min(640px, calc(100% - 32px)); background: var(--hud); color: var(--hudink); border: 2px solid var(--hudline); border-radius: 6px; padding: 9px 12px; box-shadow: 5px 5px 0 var(--hudsh); pointer-events: auto; }
 	#sky-voice.live { border-color: var(--act); } #sky-voice.ok { border-color: var(--ok); } #sky-voice.hold { border-color: var(--hold); } #sky-voice.bad { border-color: var(--bad); }
 	.v-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }

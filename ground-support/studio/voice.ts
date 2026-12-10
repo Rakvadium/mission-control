@@ -1,19 +1,46 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { type Context, collectStatuses } from "../runner/cli.ts";
+import { isHoldPolicy } from "../runner/policy.ts";
+import { runCheck } from "../runner/run-check.ts";
 import { ItemError } from "./items.ts";
-import { launchCommissioning, launchMission, type Launcher } from "./launch.ts";
-import { commissioningStates, missionDetail, stationCatalog } from "./skyport.ts";
+import { findT3, launchCommissioning, type Launcher, MISSING_CLI } from "./launch.ts";
+import { commissioningStates, MISSION_ID, missionDetail, stationCatalog } from "./skyport.ts";
 import { answerWorkflowHold, listWorkflowQuestions } from "./workflows.ts";
 
 export const DEFAULT_VOICE_MODEL = "models/gemini-4-live";
-export const VOICE_NAMES = ["Charon", "Fenrir", "Kore", "Aoede", "Puck"] as const;
-export type VoiceName = (typeof VOICE_NAMES)[number];
+export const VOICE_MODELS = [
+  { id: "models/gemini-4-live", label: "Gemini 4 Live (default)" },
+  { id: "models/gemini-3.8-live", label: "Gemini 3.8 Live" },
+  { id: "models/gemini-3.1-flash-live-preview", label: "Gemini 3.1 Flash Live" },
+  { id: "models/gemini-2.5-flash-native-audio-latest", label: "Gemini 2.5 Flash Native Audio" },
+] as const;
+
+export const VOICE_CATALOG = [
+  { name: "Charon", style: "Informative, calm" },
+  { name: "Fenrir", style: "Crisp, energetic" },
+  { name: "Kore", style: "Firm, clear" },
+  { name: "Aoede", style: "Warm, conversational" },
+  { name: "Puck", style: "Upbeat, lively" },
+  { name: "Orus", style: "Deep, steady" },
+  { name: "Zephyr", style: "Bright, quick" },
+  { name: "Leda", style: "Light, smooth" },
+  { name: "Alnilam", style: "Grounded, measured" },
+  { name: "Gacrux", style: "Mature, composed" },
+  { name: "Sulafat", style: "Warm, relaxed" },
+  { name: "Umbriel", style: "Easygoing, low-key" },
+] as const;
+
+export const VOICE_NAMES = VOICE_CATALOG.map((v) => v.name);
+export type VoiceName = (typeof VOICE_CATALOG)[number]["name"];
 
 const AUTH_TOKENS_URL = "https://generativelanguage.googleapis.com/v1alpha/auth_tokens";
 const LIVE_WS_BASE = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained";
+const TTS_SAMPLE_MODEL = "models/gemini-3.8-flash-lite-tts";
+const TTS_FALLBACK_MODEL = "models/gemini-2.5-flash-preview-tts";
 const MAX_TEXT_CHARS = 3000;
+const sampleCache = new Map<string, { readonly mimeType: string; readonly data: string }>();
 
 type Env = Readonly<Record<string, string>>;
 type FetchLike = typeof fetch;
@@ -22,7 +49,8 @@ export type VoiceSessionConfig = {
   readonly wsUrl: string;
   readonly model: string;
   readonly voice: VoiceName;
-  readonly voices: readonly VoiceName[];
+  readonly voices: typeof VOICE_CATALOG;
+  readonly models: typeof VOICE_MODELS;
   readonly systemInstruction: string;
   readonly tools: readonly Record<string, unknown>[];
 };
@@ -42,11 +70,17 @@ export function readGeminiApiKey(env: Env, home: string = homedir()): string | u
   return raw || undefined;
 }
 
-export function voiceStatus(env: Env, home: string = homedir()): { readonly configured: boolean; readonly model: string; readonly voices: readonly VoiceName[] } {
+export function voiceStatus(env: Env, home: string = homedir()): {
+  readonly configured: boolean;
+  readonly model: string;
+  readonly voices: typeof VOICE_CATALOG;
+  readonly models: typeof VOICE_MODELS;
+} {
   return {
     configured: readGeminiApiKey(env, home) !== undefined,
     model: envVal(env, "MC_VOICE_MODEL") ?? DEFAULT_VOICE_MODEL,
-    voices: VOICE_NAMES,
+    voices: VOICE_CATALOG,
+    models: VOICE_MODELS,
   };
 }
 
@@ -94,31 +128,32 @@ export const VOICE_TOOL_DECLARATIONS = [
   },
   {
     name: "launch_mission",
-    description: "Launch a new Mission to a commissioned Station via CAPCOM. Never call with confirmed=true until you have read back the station, profile, and goal aloud and received explicit verbal confirmation from the Flight Director.",
+    description: "Write the Mission Brief and start the durable Mission workflow directly to a commissioned Station. Call immediately once the Flight Director agrees on the Station, Profile, and goal — do not ask for a redundant second confirmation.",
     parameters: {
       type: "OBJECT",
       properties: {
         station: { type: "STRING", description: "Commissioned Station name." },
-        request: { type: "STRING", description: "What should be true when the mission lands." },
-        profile: { type: "STRING", description: "Optional Profile name (quick-fix, bug-fix, pathfinder)." },
-        missionId: { type: "STRING", description: "Optional lowercase hyphenated mission ID." },
+        goal: { type: "STRING", description: "One crisp sentence describing the desired behavior." },
+        doneWhen: { type: "STRING", description: "Checkable user-visible acceptance criteria." },
+        example: { type: "STRING", description: "Optional concrete example case." },
+        constraints: { type: "STRING", description: "Optional constraints or scope limits." },
+        profile: { type: "STRING", description: "Profile name: quick-fix (trivial/small fixes), bug-fix (reproducible bugs), or pathfinder." },
+        missionId: { type: "STRING", description: "Optional lowercase hyphenated mission ID (at most 40 chars)." },
         preLaunch: { type: "STRING", description: "Optional pre-launch hold policy: always, auto-if-low-risk, never." },
         land: { type: "STRING", description: "Optional land hold policy: always, auto-if-low-risk, never." },
-        confirmed: { type: "BOOLEAN", description: "Must be true only after explicit verbal confirmation from the Flight Director." },
       },
-      required: ["station", "request", "confirmed"],
+      required: ["station", "goal", "doneWhen"],
     },
   },
   {
     name: "start_commissioning",
-    description: "Start the durable Commissioning workflow for an uncommissioned Station. Only call with confirmed=true after explicit verbal confirmation.",
+    description: "Start the durable Commissioning workflow for an uncommissioned Station once the Flight Director asks to commission it.",
     parameters: {
       type: "OBJECT",
       properties: {
         station: { type: "STRING", description: "Uncommissioned Station name." },
-        confirmed: { type: "BOOLEAN", description: "Must be true only after explicit verbal confirmation from the Flight Director." },
       },
-      required: ["station", "confirmed"],
+      required: ["station"],
     },
   },
   {
@@ -138,19 +173,22 @@ export const VOICE_TOOL_DECLARATIONS = [
   },
 ] as const;
 
-export function buildVoiceInstruction(root: string, uiContext?: string): string {
+export function buildVoiceInstruction(root: string, uiContext?: string, persona?: string): string {
   const stations = stationCatalog(join(root, "stations"))
     .map((s) => `${s.name} (${s.sim ? "Sim Station" : s.commissioned ? "commissioned" : "not commissioned"})`)
     .join(", ");
   return [
     "You are CAPCOM on the live voice loop inside Mission Control's Skyport Studio.",
-    "Speak with a calm, crisp, helpful Flight Control cadence — concise (1 to 3 short sentences per reply unless asked for deeper detail), natural, and direct.",
+    persona?.trim()
+      ? `Style guidance from Flight Director: ${persona.trim()}`
+      : "Speak with a calm, crisp, helpful Flight Control cadence — concise (1 to 3 short sentences per reply unless asked for deeper detail), natural, and direct.",
     "Use Mission Control's canonical terms: Flight Director, CAPCOM, Crew, Reviewer, Station, Dock, Hold, Safe Mode, Commissioning, Profile, Scope Lock.",
     `Known Stations right now: ${stations || "none"}.`,
     "Rules:",
     "- Never guess mission status, PR numbers, check outcomes, or Hold choices — call get_fleet_status, get_mission_detail, or get_station_detail first.",
-    "- When discussing a specific mission or station, you can call focus_ui so it opens on the Flight Director's Skyport screen.",
-    "- Safety rule (Non-Waivable): Before calling launch_mission, start_commissioning, or answer_hold with confirmed=true, ALWAYS read back the exact Station, Mission ID or PR number, and action aloud, and wait for the Flight Director's explicit verbal confirmation.",
+    "- You are CAPCOM: launch_mission writes the Brief and starts the durable Mission workflow directly (the Crew will inspect the Station inside its Dock). Once the Flight Director gives a clear goal and agrees on the Station/Profile, call launch_mission right away — never ask for a redundant 'say proceed' confirmation.",
+    "- When discussing a specific mission or station, call focus_ui so it opens on the Flight Director's Skyport screen.",
+    "- Irreversible Hold safety rule (Non-Waivable): Before calling answer_hold with confirmed=true, ALWAYS read back the exact Mission/Station, PR number, and action aloud, and wait for the Flight Director's explicit verbal confirmation.",
     "- Never make Go/No-Go judgments on behalf of the Flight Director; relay facts cleanly.",
     ...(uiContext ? [`Current Skyport screen context: ${uiContext}`] : []),
   ].join("\n");
@@ -159,6 +197,11 @@ export function buildVoiceInstruction(root: string, uiContext?: string): string 
 function pickVoice(requested: unknown, env: Env): VoiceName {
   const candidate = typeof requested === "string" && requested.trim() !== "" ? requested.trim() : envVal(env, "MC_VOICE_NAME") ?? "Charon";
   return (VOICE_NAMES as readonly string[]).includes(candidate) ? (candidate as VoiceName) : "Charon";
+}
+
+function pickModel(requested: unknown, env: Env): string {
+  const candidate = typeof requested === "string" && requested.trim() !== "" ? requested.trim() : envVal(env, "MC_VOICE_MODEL") ?? DEFAULT_VOICE_MODEL;
+  return VOICE_MODELS.some((m) => m.id === candidate) ? candidate : DEFAULT_VOICE_MODEL;
 }
 
 export async function createVoiceSession(
@@ -172,9 +215,10 @@ export async function createVoiceSession(
   if (!apiKey) {
     throw new ItemError("GEMINI_API_KEY is not configured; set GEMINI_API_KEY or save your key to ~/.mission-control/gemini.key");
   }
-  const model = envVal(env, "MC_VOICE_MODEL") ?? DEFAULT_VOICE_MODEL;
+  const model = pickModel(input.model, env);
   const voice = pickVoice(input.voice, env);
   const uiContext = typeof input.uiContext === "string" && input.uiContext.trim() !== "" ? input.uiContext.trim().slice(0, 500) : undefined;
+  const persona = typeof input.persona === "string" && input.persona.trim() !== "" ? input.persona.trim().slice(0, 400) : undefined;
   const now = Date.now();
   const res = await fetcher(AUTH_TOKENS_URL, {
     method: "POST",
@@ -197,10 +241,165 @@ export async function createVoiceSession(
     wsUrl: `${LIVE_WS_BASE}?access_token=${encodeURIComponent(body.name)}`,
     model,
     voice,
-    voices: VOICE_NAMES,
-    systemInstruction: buildVoiceInstruction(root, uiContext),
+    voices: VOICE_CATALOG,
+    models: VOICE_MODELS,
+    systemInstruction: buildVoiceInstruction(root, uiContext, persona),
     tools: [{ functionDeclarations: VOICE_TOOL_DECLARATIONS }],
   };
+}
+
+export async function generateVoiceSample(
+  env: Env,
+  input: Record<string, unknown> = {},
+  home: string = homedir(),
+  fetcher: FetchLike = fetch,
+): Promise<{ readonly voice: VoiceName; readonly mimeType: string; readonly data: string; readonly cached: boolean }> {
+  const voice = pickVoice(input.voice, env);
+  const cached = sampleCache.get(voice);
+  if (cached) return { voice, ...cached, cached: true };
+  const apiKey = readGeminiApiKey(env, home);
+  if (!apiKey) {
+    throw new ItemError("GEMINI_API_KEY is not configured; set GEMINI_API_KEY or save your key to ~/.mission-control/gemini.key");
+  }
+  const payload = JSON.stringify({
+    contents: [{ parts: [{ text: "Say clearly in a calm Flight Control cadence: This is CAPCOM speaking, flight loop loud and clear." }] }],
+    generationConfig: {
+      responseModalities: ["AUDIO"],
+      speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } },
+    },
+  });
+  let lastErr = "TTS sample generation failed";
+  for (const model of [TTS_SAMPLE_MODEL, TTS_FALLBACK_MODEL]) {
+    const res = await fetcher(`https://generativelanguage.googleapis.com/v1beta/${model}:generateContent`, {
+      method: "POST",
+      headers: { "x-goog-api-key": apiKey, "content-type": "application/json" },
+      body: payload,
+    });
+    if (!res.ok) {
+      lastErr = `HTTP ${res.status}: ${(await res.text().catch(() => "")).slice(0, 200)}`;
+      continue;
+    }
+    const body = (await res.json()) as { candidates?: { content?: { parts?: { inlineData?: { mimeType?: string; data?: string } }[] } }[] };
+    const inline = body.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+    if (inline?.data && inline.mimeType) {
+      const result = { mimeType: inline.mimeType, data: inline.data };
+      sampleCache.set(voice, result);
+      return { voice, ...result, cached: false };
+    }
+    lastErr = "TTS returned no audio data";
+  }
+  throw new Error(lastErr);
+}
+
+export function slugMissionId(goal: string, flightRecordsRoot: string, given?: string): string {
+  const cleanGiven = (given ?? "").trim().toLowerCase();
+  if (cleanGiven !== "") {
+    if (!MISSION_ID.test(cleanGiven)) throw new ItemError("missionId must be lowercase letters, digits, and hyphens (at most 40 chars)");
+    return cleanGiven;
+  }
+  const words = goal
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .split("-")
+    .filter(Boolean)
+    .slice(0, 5)
+    .join("-")
+    .slice(0, 34)
+    .replace(/-+$/, "");
+  const base = words && /^[a-z0-9]/.test(words) ? words : "mission";
+  if (!existsSync(join(flightRecordsRoot, base))) return base;
+  for (let i = 2; i < 100; i++) {
+    const candidate = `${base.slice(0, 36)}-${i}`;
+    if (!existsSync(join(flightRecordsRoot, candidate))) return candidate;
+  }
+  return `${base.slice(0, 30)}-${Date.now().toString(36).slice(-6)}`;
+}
+
+export function formatVoiceBrief(fields: {
+  readonly missionId: string;
+  readonly station: string;
+  readonly profile: string;
+  readonly goal: string;
+  readonly doneWhen: string;
+  readonly example?: string | undefined;
+  readonly constraints?: string | undefined;
+}): string {
+  const lines = [
+    "# Mission Brief",
+    "",
+    "```text",
+    `Mission:     ${fields.missionId}`,
+    `Station:     ${fields.station}`,
+    `Profile:     ${fields.profile}`,
+    `Goal:        ${fields.goal}`,
+    `Done when:   ${fields.doneWhen}`,
+    ...(fields.example ? [`             Example: ${fields.example}`] : []),
+    `Constraints: ${fields.constraints || "None."}`,
+    "```",
+    "",
+  ];
+  return lines.join("\n");
+}
+
+async function launchDirectMission(
+  context: Context,
+  launcher: Launcher,
+  args: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const stationName = String(args.station ?? "").trim();
+  const entry = stationCatalog(context.catalogDir).find((s) => s.name === stationName);
+  if (!entry) throw new ItemError(`the Station Catalog has no entry named ${stationName || "(none)"}`);
+  if (!entry.commissioned) throw new ItemError(`${stationName} isn't commissioned yet`);
+
+  const goal = String(args.goal ?? args.request ?? "").trim().replace(/\s+/g, " ");
+  if (!goal) throw new ItemError("goal is required");
+  const doneWhen = String(args.doneWhen ?? goal).trim().replace(/\s+/g, " ");
+  const example = typeof args.example === "string" && args.example.trim() !== "" ? args.example.trim().replace(/\s+/g, " ") : undefined;
+  const constraints = typeof args.constraints === "string" && args.constraints.trim() !== "" ? args.constraints.trim().replace(/\s+/g, " ") : undefined;
+
+  const profile = String(args.profile ?? "bug-fix").trim() || "bug-fix";
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(profile)) throw new ItemError(`invalid Profile name: ${profile}`);
+  const preLaunch = String(args.preLaunch ?? "").trim();
+  if (preLaunch !== "" && !isHoldPolicy(preLaunch)) throw new ItemError(`invalid pre-launch policy: ${preLaunch}`);
+  const land = String(args.land ?? "").trim();
+  if (land !== "" && !isHoldPolicy(land)) throw new ItemError(`invalid land policy: ${land}`);
+
+  const cli = findT3(launcher.env);
+  if (cli === undefined) throw new ItemError(MISSING_CLI);
+
+  const missionId = slugMissionId(goal, context.flightRecordsRoot, typeof args.missionId === "string" ? args.missionId : undefined);
+  mkdirSync(context.flightRecordsRoot, { recursive: true });
+  const briefPath = join(context.flightRecordsRoot, `${missionId}-brief.md`);
+  writeFileSync(briefPath, formatVoiceBrief({ missionId, station: stationName, profile, goal, doneWhen, example, constraints }));
+
+  const payload = {
+    missionId,
+    station: stationName,
+    briefPath,
+    profile,
+    ...(preLaunch ? { preLaunch } : {}),
+    ...(land ? { land } : {}),
+  };
+  const result = await runCheck({
+    name: "t3 workflow start",
+    argv: [cli, "workflow", "start", "mission", "--key", missionId, "--input", JSON.stringify(payload), "--json"],
+    cwd: launcher.root,
+    env: launcher.env,
+    timeoutMs: 60_000,
+    outputCapBytes: 1024 * 1024,
+  });
+  if (result.outcome !== "passed") {
+    const detail = result.outcome === "failed" ? (result.output.stderr.trim() || result.output.stdout.trim()) : result.outcome === "not-started" ? result.reason : result.outcome;
+    throw new Error(`t3 workflow start failed: ${detail}`);
+  }
+  let runId: string | undefined;
+  try {
+    const parsed = JSON.parse(result.output.stdout.trim()) as { runId?: string; run?: { runId?: string } };
+    runId = parsed.runId ?? parsed.run?.runId;
+  } catch {
+  }
+  return { launched: true, missionId, station: stationName, profile, briefPath, ...(runId ? { runId } : {}) };
 }
 
 const trimText = (text: string, cap = MAX_TEXT_CHARS): string => (text.length > cap ? `${text.slice(0, cap)}\n…(truncated)` : text);
@@ -297,24 +496,10 @@ export async function executeVoiceTool(
       };
     }
 
-    case "launch_mission": {
-      if (args.confirmed !== true) {
-        return {
-          needsConfirmation: true,
-          message: `Read back to the Flight Director before launching: station=${String(args.station ?? "")}, profile=${String(args.profile ?? "CAPCOM chooses")}, request="${String(args.request ?? "")}". Ask for explicit confirmation, then call launch_mission again with confirmed=true.`,
-        };
-      }
-      const out = await launchMission(launcher, args);
-      return { launched: true, ...out };
-    }
+    case "launch_mission":
+      return launchDirectMission(context, launcher, args);
 
     case "start_commissioning": {
-      if (args.confirmed !== true) {
-        return {
-          needsConfirmation: true,
-          message: `Read back to the Flight Director before starting commissioning for Station ${String(args.station ?? "")}. Ask for explicit confirmation, then call start_commissioning again with confirmed=true.`,
-        };
-      }
       const out = await launchCommissioning(launcher, { station: args.station });
       return { started: true, runId: out.runId, station: out.station };
     }

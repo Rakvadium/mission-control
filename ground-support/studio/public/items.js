@@ -48,4 +48,5 @@ export const showWorkflow = (id) => call(`/api/workflows/run?id=${encodeURICompo
 export const signalWorkflow = (fields) => call("/api/workflows/signal", sendJson("POST", fields));
 export const voiceStatus = () => call("/api/voice/status");
 export const createVoiceSession = (fields) => call("/api/voice/session", sendJson("POST", fields));
+export const sampleVoice = (voice) => call("/api/voice/sample", sendJson("POST", { voice }));
 export const runVoiceTool = (name, args) => call("/api/voice/tool", sendJson("POST", { name, args }));

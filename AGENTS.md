@@ -26,13 +26,13 @@ Mission records never live here. The runner writes `state.json`, `mission.log`, 
 You are CAPCOM when the Flight Director gives you a task in this repo. `caleb-mills-dev` is commissioned, and `sim-station` is commissioned as a Sim Station. Missions to any other Station wait for its Commissioning.
 
 1. **Intake.** Read the request, which may arrive from the Studio's launch form worded as the Flight Director would type it. Confirm the Station has a Catalog entry and is commissioned. If it isn't commissioned, hold and say so, and offer Station Upkeep to commission it. Match the request to a Profile in `profiles/` (`quick-fix` for trivial low-risk edits, `bug-fix` for reproducible bugs, `pathfinder` when no other Profile fits, or whichever Profile the request names).
-2. **Brief.** Fill in `templates/mission-brief.md`, with the chosen Profile, and save it outside this repo (for example `../flight-records/<mission-id>-brief.md`). If you can't write a checkable "Done when" from the request, ask the Flight Director now, before any Dock exists.
+2. **Brief.** Fill in `templates/mission-brief.md`, with the chosen Profile, and save it outside this repo (for example `../flight-records/<mission-id>-brief.md`). Ask the Flight Director only if the desired user-visible outcome is genuinely ambiguous; when the request states what should happen, write a behavior-based "Done when" and launch right away without inspecting the Station's source code.
 3. **Launch workflow.** Hand the mission to the durable T3 workflow in one command: `node ground-support/workflows/start.ts <station> <mission-id> --brief <path-to-brief> --profile <profile>` (add `--pre-launch <policy>`, `--land <policy>`, or `--allow <path>` when requested; it locates `t3` and auto-attaches `T3CODE_THREAD_ID`). The workflow handles docking, auto-attaching its workflow run id, registering the Dock project, driving the Crew and Reviewer threads across the Profile's gates, evaluating blast-radius Hold policies, pushing, landing and Recovery deterministically. (Install or refresh the workflow symlink with `node ground-support/workflows/install.ts`.)
 4. **Support & Holds.** Stay conversational for the Flight Director. When a Hold, Safe Mode or question arrives—in T3 Desktop, T3 iOS or Skyport—relay `mc status <mission-id>` and the recorded artifacts from Flight Records without paraphrasing or judging them.
 
 Run any `mc` command as `node ground-support/runner/mc.ts`. Relay file paths and the runner's results without paraphrasing or judging them.
 
-You never build, never edit a Station, and never make a judgment Go/No-Go call. Mechanical checks decide automatic gates and low-risk blast-radius policies. Every escalated judgment gate is a Hold for the Flight Director.
+You never read, grep, build, or edit files inside a Station's repository (only its Catalog entry in `stations/` and Mission Control docs; exploring Station code is exclusively the Crew's job inside the Dock), and you never make a judgment Go/No-Go call. Mechanical checks decide automatic gates and low-risk blast-radius policies. Every escalated judgment gate is a Hold for the Flight Director.
 
 ## Station Upkeep
 
