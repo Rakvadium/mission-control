@@ -4,7 +4,9 @@
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1">
 	<title>Mission Control Studio</title>
+	<link rel="icon" href="data:,">
 	<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@400;600;700;800&display=swap">
+	<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&family=IBM+Plex+Mono:wght@400;500&display=swap">
 	<link rel="stylesheet" href="/style.css">
 	<link rel="stylesheet" href="/skyport.css">
 	<link rel="stylesheet" href="/flight.css">
@@ -14,6 +16,7 @@
 		<strong class="brand">Mission Control <span>Studio</span></strong>
 		<nav class="tabs" role="tablist" aria-label="View">
 			<button role="tab" data-tab="skyport" aria-selected="true">Skyport</button>
+			<button role="tab" data-tab="prototypes" aria-selected="false" hidden>Prototypes</button>
 			<button role="tab" data-tab="flight-plan" aria-selected="false">Flight Plan</button>
 			<button role="tab" data-tab="flight-log" aria-selected="false">Flight Log</button>
 			<button role="tab" data-tab="docs" aria-selected="false">Docs</button>
@@ -28,13 +31,21 @@
 		<span id="live" title="Watching Mission Control for changes">● live</span>
 	</header>
 	<section id="skyport">
-		<div class="controls">
-			<h1>Mission Control <span>Skyport</span></h1>
-			<div class="seg" aria-label="Filter"><button data-filter="all" aria-pressed="true">All</button><button data-filter="active" aria-pressed="false">Active</button><button data-filter="needs" aria-pressed="false">Needs you</button></div>
-		</div>
-		<div class="stage">
-			<div class="scene" id="sky-scene"></div>
-			<aside class="card" id="sky-card" aria-live="polite"></aside>
+		<canvas id="sky-gl"></canvas>
+		<div id="sky-tags"></div>
+		<p id="sky-fault" hidden></p>
+		<div id="sky-top"><button id="sky-brand" data-act="home">Mission Control</button><nav id="sky-nav" aria-label="Places"></nav><div id="sky-demo"></div></div>
+		<nav id="sky-fleet" aria-label="Missions"></nav>
+		<aside id="sky-compass" aria-label="Compass"></aside>
+		<section id="sky-sheet" aria-label="Details"></section>
+		<section id="sky-reader" aria-label="Full details"></section>
+		<div id="sky-toast" role="status"></div>
+	</section>
+	<section id="prototypes" hidden>
+		<div class="proto-bar" id="proto-bar"></div>
+		<div class="proto-stage" id="proto-stage">
+			<div class="proto-empty" id="proto-empty">Waiting for prototypes to arrive…</div>
+			<iframe id="proto-frame" title="Skyport UI Prototype" hidden></iframe>
 		</div>
 	</section>
 	<section id="flight-plan" class="flight" hidden>
@@ -159,6 +170,7 @@
 	<div id="toast" hidden></div>
 	<script src="/app.js" type="module"></script>
 	<script src="/skyport.js" type="module"></script>
+	<script src="/prototypes.js" type="module"></script>
 	<script src="/flight.js" type="module"></script>
 </body>
 </html>
