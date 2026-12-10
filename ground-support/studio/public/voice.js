@@ -247,10 +247,13 @@ async function handleToolCalls(calls) {
 			} else {
 				const out = await runVoiceTool(fc.name, fc.args ?? {});
 				const result = out.ok ? out.result : { error: out.error || "Tool failed" };
-				if (out.ok && ["launch_mission", "start_commissioning", "answer_hold"].includes(fc.name) && !result?.needsConfirmation) {
+				if (out.ok && ["launch_mission", "start_commissioning", "answer_hold", "start_refit", "iterate_refit", "undo_refit", "verify_and_pr_refit", "finish_refit"].includes(fc.name) && !result?.needsConfirmation) {
 					window.dispatchEvent(new Event("skyport:voice-refresh"));
 					if (fc.name === "launch_mission" && result?.missionId && state.prefs.autoFocus) {
 						setTimeout(() => window.dispatchEvent(new CustomEvent("skyport:voice-ui", { detail: { type: "mission", id: result.missionId } })), 900);
+					}
+					if (["start_refit", "iterate_refit", "verify_and_pr_refit"].includes(fc.name) && state.prefs.autoFocus) {
+						setTimeout(() => window.dispatchEvent(new CustomEvent("skyport:voice-ui", { detail: { type: "refit" } })), 300);
 					}
 				}
 				responses.push({ id: fc.id, name: fc.name, response: { result } });

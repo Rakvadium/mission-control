@@ -326,6 +326,8 @@ header .tabs button[aria-selected="true"] { background: var(--line); color: #fff
 	.v-line { margin: 0; overflow-wrap: anywhere; } .v-line b { font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em; margin-right: 6px; color: var(--soft); }
 	.v-line.cap b { color: var(--hold); }
 	#sky-nav button, #sky-demo button { font-size: 14px; } #sky-nav em { background: var(--hold); }
+	#sky-nav button.refit-live { background: var(--hold); color: var(--nite); font-weight: 800; }
+	.f-refit .pulse { background: var(--hold); }
 	#sky-demo { align-items: center; } #sky-demo .mode { display: flex; gap: 2px; } #sky-demo button + .mode { margin-left: 4px; padding-left: 6px; border-left: 2px solid var(--hudline); } #sky-demo button { color: var(--hudsoft); } #sky-demo [aria-pressed=true], #sky-demo [aria-pressed=true]:hover { background: var(--hudon); color: var(--hudonink); }
 	#sky-brand { border-width: 2px; } #sky-toast { font-weight: 600; } #sky-toast.stop { border-color: var(--bad); }
 	#sky-fault { position: absolute; inset: 40% 20% auto; text-align: center; }

@@ -12,11 +12,15 @@ import { ConflictError, createItem, deleteItem, ItemError, readItemFile, saveIte
 import { launchCommissioning, launchMission, type Launcher, launchUpkeep, messageCapcom, readLaunches, showThread } from "./launch.ts";
 import { readPrefs, ROCKET_COLORS, setProposalState, setRocketColor } from "./prefs.ts";
 import { proposalBacklog } from "./proposals.ts";
+import { discardRefit, iterateRefit, landRefit, openRefitPr, readRefitSession, type RefitContext, refitDiff, startRefit, undoRefit, verifyRefit } from "./refit.ts";
 import { commissioningStates, homeInventory, missionDetail, stationCatalog } from "./skyport.ts";
 import { createVoiceSession, executeVoiceTool, generateVoiceSample, voiceStatus } from "./voice.ts";
 import { answerWorkflowHold, listWorkflowQuestions, showWorkflowRun } from "./workflows.ts";
 
 const root = resolve(import.meta.dirname, "..", "..");
+const mainRoot = process.env.MC_MAIN_ROOT ? resolve(process.env.MC_MAIN_ROOT) : root;
+const refitPreview = process.env.MC_REFIT_PREVIEW === "1";
+const refitPreviewId = process.env.MC_REFIT_ID ?? null;
 const trashDir = join(import.meta.dirname, ".trash");
 const backupDir = join(import.meta.dirname, "backups");
 const launchesFile = join(import.meta.dirname, "launches.json");
@@ -94,6 +98,7 @@ const watched: [string, boolean, (file: string) => boolean, string][] = [
   [join(root, "ground-support"), false, (file) => file === "crew-roster.json", "change"],
   [join(root, "ground-support", "runner"), false, (file) => file.endsWith(".ts") && !file.endsWith(".test.ts"), "change"],
   [homeContext().flightRecordsRoot, true, () => true, "status"],
+  ...(refitPreview ? [[join(import.meta.dirname, "public"), false, (file: string) => /\.(html|css|js)$/i.test(file), "reload"] as [string, boolean, (file: string) => boolean, string]] : []),
 ];
 for (const [dir, recursive, wanted, event] of watched) {
   if (!existsSync(dir)) continue;
@@ -137,7 +142,11 @@ const listBackups = (): { name: string; bytes: number }[] =>
 
 const commandEnv = (): Record<string, string> => Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined));
 
-const launcher = (): Launcher => ({ root, env: commandEnv(), file: launchesFile });
+const launcher = (): Launcher => ({ root: mainRoot, env: commandEnv(), file: launchesFile });
+const refitContext = (): RefitContext => {
+  const ctx = homeContext();
+  return { root: mainRoot, docksRoot: ctx.docksRoot, flightRecordsRoot: ctx.flightRecordsRoot, env: commandEnv() };
+};
 
 const describeStaged = (staged: Staged): Record<string, unknown> => ({ token: stash(staged), source: staged.source, scope: staged.scope, plan: planImport(root, staged) });
 
@@ -175,14 +184,26 @@ async function route(req: IncomingMessage, res: ServerResponse, url: URL): Promi
   if (req.method === "POST" && url.pathname === "/api/workflows/signal") return send(res, 200, await answerWorkflowHold(root, commandEnv(), await readJson(req)));
 
   if (req.method === "GET" && url.pathname === "/api/voice/status") return send(res, 200, voiceStatus(commandEnv()));
-  if (req.method === "POST" && url.pathname === "/api/voice/session") return send(res, 200, await createVoiceSession(root, commandEnv(), await readJson(req)));
+  if (req.method === "POST" && url.pathname === "/api/voice/session") return send(res, 200, await createVoiceSession(mainRoot, commandEnv(), await readJson(req)));
   if (req.method === "POST" && url.pathname === "/api/voice/sample") return send(res, 200, await generateVoiceSample(commandEnv(), await readJson(req)));
   if (req.method === "POST" && url.pathname === "/api/voice/tool") {
     const body = await readJson(req);
     const name = String(body.name ?? "").trim();
     const args = body.args && typeof body.args === "object" ? (body.args as Record<string, unknown>) : {};
-    return send(res, 200, { result: await executeVoiceTool(homeContext(), launcher(), name, args) });
+    return send(res, 200, { result: await executeVoiceTool(homeContext(), launcher(), refitContext(), name, args) });
   }
+
+  if (req.method === "GET" && url.pathname === "/api/refit") {
+    const records = homeContext().flightRecordsRoot;
+    return send(res, 200, { preview: refitPreview, previewId: refitPreviewId, session: readRefitSession(records), diff: refitDiff(records) });
+  }
+  if (req.method === "POST" && url.pathname === "/api/refit/start") return send(res, 201, { session: await startRefit(refitContext(), await readJson(req)) });
+  if (req.method === "POST" && url.pathname === "/api/refit/iterate") return send(res, 200, { session: iterateRefit(refitContext(), await readJson(req)) });
+  if (req.method === "POST" && url.pathname === "/api/refit/undo") return send(res, 200, { session: undoRefit(refitContext()) });
+  if (req.method === "POST" && url.pathname === "/api/refit/verify") return send(res, 200, await verifyRefit(refitContext()));
+  if (req.method === "POST" && url.pathname === "/api/refit/pr") return send(res, 200, { session: await openRefitPr(refitContext()) });
+  if (req.method === "POST" && url.pathname === "/api/refit/land") return send(res, 200, await landRefit(refitContext()));
+  if (req.method === "POST" && url.pathname === "/api/refit/discard") return send(res, 200, await discardRefit(refitContext()));
 
   if (req.method === "GET" && url.pathname === "/api/events") {
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });

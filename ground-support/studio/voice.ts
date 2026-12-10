@@ -6,6 +6,7 @@ import { isHoldPolicy } from "../runner/policy.ts";
 import { runCheck } from "../runner/run-check.ts";
 import { ItemError } from "./items.ts";
 import { findT3, launchCommissioning, type Launcher, MISSING_CLI } from "./launch.ts";
+import { discardRefit, iterateRefit, landRefit, openRefitPr, readRefitSession, type RefitContext, refitDiff, startRefit, undoRefit, verifyRefit } from "./refit.ts";
 import { commissioningStates, MISSION_ID, missionDetail, stationCatalog } from "./skyport.ts";
 import { answerWorkflowHold, listWorkflowQuestions } from "./workflows.ts";
 
@@ -118,7 +119,7 @@ export const VOICE_TOOL_DECLARATIONS = [
     parameters: {
       type: "OBJECT",
       properties: {
-        type: { type: "STRING", description: "One of: mission, station, home, capcom, close." },
+        type: { type: "STRING", description: "One of: mission, station, home, capcom, refit, close." },
         id: { type: "STRING", description: "Mission ID when type is mission, or Station name when type is station." },
         pane: { type: "STRING", description: "Optional Station pane: overview, commissioning, design, proposals." },
         tab: { type: "STRING", description: "Optional Mission tab: steps, log, kit, diff, doc:review-verdict, doc:pre-launch-packet, doc:brief." },
@@ -171,6 +172,62 @@ export const VOICE_TOOL_DECLARATIONS = [
       required: ["runId", "wait", "choice", "confirmed"],
     },
   },
+  {
+    name: "get_refit_status",
+    description: "Read the active Mission Control Live Refit Workshop session (status, preview URL, Crew's last reply, changed files, check results, PR link).",
+    parameters: { type: "OBJECT", properties: {} },
+  },
+  {
+    name: "start_refit",
+    description: "Start a Live Refit Workshop to improve Mission Control itself in an isolated worktree with a live auto-reloading preview server on port 4479 and a warm Refit Crew thread. Call immediately when the Flight Director asks to improve or tweak Mission Control.",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        goal: { type: "STRING", description: "What to improve or change in Mission Control." },
+        slug: { type: "STRING", description: "Optional short lowercase hyphenated slug." },
+      },
+      required: ["goal"],
+    },
+  },
+  {
+    name: "iterate_refit",
+    description: "Send a follow-up tweak or fix to the warm Refit Crew in the active Live Refit Workshop so the live preview reloads with the change.",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        instruction: { type: "STRING", description: "Exact tweak or feedback from the Flight Director." },
+        uiContext: { type: "STRING", description: "Optional description of what screen/card the Flight Director is looking at." },
+      },
+      required: ["instruction"],
+    },
+  },
+  {
+    name: "undo_refit",
+    description: "Undo the last uncommitted edit (or last commit) inside the active Refit Workshop worktree.",
+    parameters: { type: "OBJECT", properties: {} },
+  },
+  {
+    name: "verify_and_pr_refit",
+    description: "Run Mission Control's checks (no-comments, JS syntax, tsc --noEmit, studio & workflow tests) in the Refit worktree, and if openPr=true commit, push, and open a PR into main.",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        openPr: { type: "BOOLEAN", description: "True to open/update the PR after checks pass; false to only run checks." },
+      },
+    },
+  },
+  {
+    name: "finish_refit",
+    description: "Either squash-merge the Refit PR into main and clean up (action='land') or scrap the Refit worktree with zero changes to main (action='discard'). Always read back the action and require explicit verbal confirmation before setting confirmed=true.",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        action: { type: "STRING", description: "One of: land, discard." },
+        confirmed: { type: "BOOLEAN", description: "Must be true only after explicit verbal confirmation from the Flight Director." },
+      },
+      required: ["action", "confirmed"],
+    },
+  },
 ] as const;
 
 export function buildVoiceInstruction(root: string, uiContext?: string, persona?: string): string {
@@ -187,8 +244,9 @@ export function buildVoiceInstruction(root: string, uiContext?: string, persona?
     "Rules:",
     "- Never guess mission status, PR numbers, check outcomes, or Hold choices — call get_fleet_status, get_mission_detail, or get_station_detail first.",
     "- You are CAPCOM: launch_mission writes the Brief and starts the durable Mission workflow directly (the Crew will inspect the Station inside its Dock). Once the Flight Director gives a clear goal and agrees on the Station/Profile, call launch_mission right away — never ask for a redundant 'say proceed' confirmation.",
-    "- When discussing a specific mission or station, call focus_ui so it opens on the Flight Director's Skyport screen.",
-    "- Irreversible Hold safety rule (Non-Waivable): Before calling answer_hold with confirmed=true, ALWAYS read back the exact Mission/Station, PR number, and action aloud, and wait for the Flight Director's explicit verbal confirmation.",
+    "- When the Flight Director wants to improve Mission Control itself (Skyport UI, Studio, workflows, runner), use the Live Refit Workshop tools (start_refit, iterate_refit, undo_refit, verify_and_pr_refit, finish_refit). Never wait on slow gates while iterating; let the Flight Director preview live on :4479 and iterate rapidly until they say to verify and land.",
+    "- When discussing a specific mission, station, or Refit session, call focus_ui so it opens on the Flight Director's Skyport screen.",
+    "- Irreversible safety rule (Non-Waivable): Before calling answer_hold or finish_refit with confirmed=true, ALWAYS read back the exact Mission/Station/Refit, PR number, and action aloud, and wait for the Flight Director's explicit verbal confirmation.",
     "- Never make Go/No-Go judgments on behalf of the Flight Director; relay facts cleanly.",
     ...(uiContext ? [`Current Skyport screen context: ${uiContext}`] : []),
   ].join("\n");
@@ -413,6 +471,7 @@ const trimText = (text: string, cap = MAX_TEXT_CHARS): string => (text.length > 
 export async function executeVoiceTool(
   context: Context,
   launcher: Launcher,
+  refitCtx: RefitContext,
   name: string,
   args: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
@@ -519,6 +578,53 @@ export async function executeVoiceTool(
       }
       const out = await answerWorkflowHold(launcher.root, launcher.env, args);
       return out;
+    }
+
+    case "get_refit_status": {
+      const session = readRefitSession(refitCtx.flightRecordsRoot);
+      const diff = refitDiff(refitCtx.flightRecordsRoot);
+      return {
+        active: session !== null,
+        session,
+        diff: diff ? { dirty: diff.dirty, commits: diff.commits, files: diff.files.map((f) => ({ path: f.path, additions: f.additions, deletions: f.deletions })) } : null,
+      };
+    }
+
+    case "start_refit": {
+      const session = await startRefit(refitCtx, args);
+      return { started: true, session };
+    }
+
+    case "iterate_refit": {
+      const session = iterateRefit(refitCtx, args);
+      return { iterating: true, session };
+    }
+
+    case "undo_refit": {
+      const session = undoRefit(refitCtx);
+      return { undone: true, session };
+    }
+
+    case "verify_and_pr_refit": {
+      if (args.openPr === true) {
+        const session = await openRefitPr(refitCtx);
+        return { ok: true, prNumber: session.prNumber, prUrl: session.prUrl, session };
+      }
+      const { session, check } = await verifyRefit(refitCtx);
+      return { ok: check.ok, check, session };
+    }
+
+    case "finish_refit": {
+      const action = String(args.action ?? "").trim();
+      if (action !== "land" && action !== "discard") throw new ItemError("finish_refit action must be 'land' or 'discard'");
+      if (args.confirmed !== true) {
+        const session = readRefitSession(refitCtx.flightRecordsRoot);
+        return {
+          needsConfirmation: true,
+          message: `Read back to the Flight Director before ${action === "land" ? "squash-merging and landing" : "discarding"} Refit ${session?.id ?? "(active)"}${session?.prNumber ? ` (PR #${session.prNumber})` : ""}. Ask for explicit confirmation, then call finish_refit again with confirmed=true.`,
+        };
+      }
+      return action === "land" ? await landRefit(refitCtx) : await discardRefit(refitCtx);
     }
 
     default:

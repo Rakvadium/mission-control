@@ -121,8 +121,9 @@ describe("studio voice", () => {
     const t3 = fakeT3(`process.stdout.write(JSON.stringify({runId:"wf-run-99"}));`);
     const context = { catalogDir: join(root, "stations"), flightRecordsRoot: records } as Context;
     const launcher: Launcher = { root, env: { T3CODE_CLI_PATH: t3.cli }, file: join(root, "launches.json") };
+    const refitCtx = { root, docksRoot: records, flightRecordsRoot: records, env: { T3CODE_CLI_PATH: t3.cli } };
 
-    const out = await executeVoiceTool(context, launcher, "launch_mission", {
+    const out = await executeVoiceTool(context, launcher, refitCtx, "launch_mission", {
       station: "sim-station",
       profile: "quick-fix",
       goal: "Allow filter tokens beneath the search bar to scroll horizontally.",
@@ -144,9 +145,16 @@ describe("studio voice", () => {
     const records = mkdtempSync(join(tmpdir(), "mc-voice-rec-"));
     const context = { catalogDir: join(root, "stations"), flightRecordsRoot: records } as Context;
     const launcher: Launcher = { root, env: { PATH: "" }, file: join(root, "launches.json") };
+    const refitCtx = { root, docksRoot: records, flightRecordsRoot: records, env: { PATH: "" } };
 
-    const holdRes = await executeVoiceTool(context, launcher, "answer_hold", { runId: "r1", wait: "land-hold", choice: "GO", confirmed: false });
+    const holdRes = await executeVoiceTool(context, launcher, refitCtx, "answer_hold", { runId: "r1", wait: "land-hold", choice: "GO", confirmed: false });
     assert.equal(holdRes.needsConfirmation, true);
+
+    const refitFinish = await executeVoiceTool(context, launcher, refitCtx, "finish_refit", { action: "land", confirmed: false });
+    assert.equal(refitFinish.needsConfirmation, true);
+
+    const refitStatus = await executeVoiceTool(context, launcher, refitCtx, "get_refit_status", {});
+    assert.equal(refitStatus.active, false);
 
     const slug1 = slugMissionId("Fix filter token overflow beneath search bar", records);
     assert.equal(slug1, "fix-filter-token-overflow-beneath");
