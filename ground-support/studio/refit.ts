@@ -25,6 +25,7 @@ export type RefitSession = {
   readonly startedAt: string;
   readonly updatedAt: string;
   readonly turns: number;
+  readonly tweaks?: readonly string[] | undefined;
   readonly lastReply?: string | undefined;
   readonly lastError?: string | undefined;
   readonly lastCheck?: RefitCheckSummary | undefined;
@@ -203,7 +204,7 @@ function parseThreadReply(raw: string): { threadId?: string | undefined; text: s
   }
 }
 
-function initialCrewPrompt(session: RefitSession): string {
+function initialCrewPrompt(session: RefitSession, instruction: string): string {
   return [
     `You are the Refit Crew working inside a live Mission Control Drydock worktree: ${session.worktreePath} (branch ${session.branch}).`,
     "",
@@ -218,7 +219,8 @@ function initialCrewPrompt(session: RefitSession): string {
     "- Do NOT push, open PRs, or run slow full-repo tests on small UI iterations (quick `node --check` on edited `.js` files is great).",
     "- Keep replies brief (1-3 sentences): state what you changed so CAPCOM can read it back to the Flight Director.",
     "",
-    `Initial goal: ${session.goal}`,
+    `Session: ${session.goal}`,
+    `First tweak: ${instruction}`,
   ].join("\n");
 }
 
@@ -311,11 +313,13 @@ export async function startRefit(
   if (existing && existsSync(existing.worktreePath)) {
     throw new ItemError(`a Refit session (${existing.id}) is already active; iterate on it, ship it, or discard it first`);
   }
+  const title = String(input.title ?? "").trim();
   const goal = String(input.goal ?? "").trim();
+  const label = title || goal || "Live Refit Workshop";
   const cli = findT3(ctx.env);
   if (!cli) throw new ItemError(MISSING_CLI);
 
-  const id = refitSlug(goal, typeof input.slug === "string" ? input.slug : undefined);
+  const id = refitSlug(title || goal, typeof input.slug === "string" ? input.slug : undefined);
   const branch = `refit/${id}`;
   const worktreePath = join(ctx.docksRoot, `mc-refit-${id}`);
   const baseSha = git(ctx.root, ["rev-parse", "HEAD"]);
@@ -335,7 +339,7 @@ export async function startRefit(
   const now = new Date().toISOString();
   const session = writeRefitSession(ctx.flightRecordsRoot, {
     id,
-    goal: goal || "Live Refit Workshop",
+    goal: label,
     branch,
     baseSha,
     worktreePath,
@@ -347,9 +351,10 @@ export async function startRefit(
     startedAt: now,
     updatedAt: now,
     turns: 0,
+    tweaks: goal ? [goal] : [],
   });
 
-  if (goal) runCrewTurnBackground(ctx, id, "start", initialCrewPrompt(session));
+  if (goal) runCrewTurnBackground(ctx, id, "start", initialCrewPrompt(session, goal));
   return session;
 }
 
@@ -367,19 +372,20 @@ export function iterateRefit(
   const uiContext = typeof input.uiContext === "string" && input.uiContext.trim() ? input.uiContext.trim() : undefined;
 
   const isFirst = !session.crewThreadId;
-  const nextGoal = isFirst && session.goal === "Live Refit Workshop" ? instruction : session.goal;
+  const tweaks = [...(session.tweaks ?? []), instruction];
   const updated = writeRefitSession(ctx.flightRecordsRoot, {
     ...session,
-    goal: nextGoal,
+    tweaks,
     status: "working",
     detail: "Crew applying tweak",
     lastError: undefined,
   });
+  const firstPromptText = uiContext ? `${instruction}\n(Current Skyport view: ${uiContext})` : instruction;
   runCrewTurnBackground(
     ctx,
     session.id,
     isFirst ? "start" : "send",
-    isFirst ? initialCrewPrompt({ ...updated, goal: uiContext ? `${instruction}\n(Current Skyport view: ${uiContext})` : instruction }) : followUpPrompt(instruction, uiContext),
+    isFirst ? initialCrewPrompt(updated, firstPromptText) : followUpPrompt(instruction, uiContext),
   );
   return updated;
 }
@@ -524,15 +530,31 @@ export async function verifyRefit(ctx: RefitContext): Promise<{ session: RefitSe
   return { session: next, check };
 }
 
-export async function openRefitPr(ctx: RefitContext): Promise<RefitSession> {
-  const { session, check } = await verifyRefit(ctx);
+export function formatRefitPr(session: RefitSession, titleOverride?: string): { title: string; body: string } {
+  const raw = (titleOverride ?? "").trim() || session.goal;
+  const title = /^refit:/i.test(raw) ? raw.slice(0, 72) : `Refit: ${raw.slice(0, 65)}`;
+  const tweaks = (session.tweaks ?? []).filter((t) => t.trim() !== "");
+  const sections = [`## Refit`, "", raw];
+  if (tweaks.length > 0) {
+    sections.push("", "### Tweaks", ...tweaks.map((t) => `- ${t.replace(/\r?\n+/g, " ")}`));
+  }
+  sections.push("", "Verified in Live Refit Workshop (`no-comments`, `js-syntax`, `typecheck`, `studio & workflow tests`).");
+  return { title, body: sections.join("\n") };
+}
+
+export async function openRefitPr(ctx: RefitContext, input: Record<string, unknown> = {}): Promise<RefitSession> {
+  const { session: verified, check } = await verifyRefit(ctx);
   if (!check.ok) throw new ItemError(`Refit checks failed (${check.summary}); fix before opening PR`);
+
+  const titleOverride = typeof input.title === "string" ? input.title.trim() : "";
+  const session = titleOverride ? writeRefitSession(ctx.flightRecordsRoot, { ...verified, goal: titleOverride }) : verified;
+  const pr = formatRefitPr(session, titleOverride);
 
   const dirty = git(session.worktreePath, ["status", "--porcelain"]);
   if (dirty !== "") {
     const add = await runCmd(["git", "add", "-A"], session.worktreePath, ctx.env);
     if (!add.ok) throw new Error(`git add failed: ${add.stderr}`);
-    const commit = await runCmd(["git", "commit", "-m", `Refit: ${session.goal.slice(0, 64)}`], session.worktreePath, ctx.env);
+    const commit = await runCmd(["git", "commit", "-m", pr.title], session.worktreePath, ctx.env);
     if (!commit.ok) throw new Error(`git commit failed: ${commit.stderr || commit.stdout}`);
   }
   const ahead = git(session.worktreePath, ["log", "--oneline", `${session.baseSha}..HEAD`]);
@@ -544,9 +566,8 @@ export async function openRefitPr(ctx: RefitContext): Promise<RefitSession> {
   let prNumber = session.prNumber;
   let prUrl = session.prUrl;
   if (!prNumber) {
-    const body = `## Refit\n\n${session.goal}\n\nVerified in Live Refit Workshop (\`no-comments\`, \`js-syntax\`, \`typecheck\`, \`studio & workflow tests\`).`;
     const created = await runCmd(
-      ["gh", "pr", "create", "--base", "main", "--head", session.branch, "--title", `Refit: ${session.goal.slice(0, 68)}`, "--body", body],
+      ["gh", "pr", "create", "--base", "main", "--head", session.branch, "--title", pr.title, "--body", pr.body],
       session.worktreePath,
       ctx.env,
     );

@@ -623,7 +623,7 @@ const live = {
 			const s = data.refit.session, diff = data.refit.diff, busy = ui.refitBusy || s?.status === "working" || s?.status === "verifying";
 			if (!s) {
 				const a = head("Live Refit Workshop", "<b>Mission Control Drydock</b>") + `<p class="txt">Iterate rapidly on Mission Control itself in an isolated worktree with an auto-reloading preview on <code>:4479</code> and a warm Crew thread. Run checks and land when you're happy.</p>`;
-				const b = `<label class="fld"><b>Initial goal (optional)</b><textarea name="goal" rows="3" placeholder="Leave blank to open a live preview Drydock and talk through tweaks on CAPCOM Radio…"></textarea></label><p class="problem" data-error>${esc(ui.refitErr)}</p>`;
+				const b = `<label class="fld"><b>Session name (optional)</b><input name="title" placeholder="e.g. Skyport UI polish" autocomplete="off"></label><label class="fld"><b>First tweak (optional)</b><textarea name="goal" rows="3" placeholder="Leave blank to open the live :4479 preview right away and talk through tweaks on CAPCOM Radio…"></textarea></label><p class="problem" data-error>${esc(ui.refitErr)}</p>`;
 				return `<form data-form="refit-start">${cards(a, b, `<button class="btn go"${busy ? " disabled" : ""}>Start Refit Drydock</button>`)}</form>`;
 			}
 			const tone = s.status === "failed" ? "bad" : s.status === "working" || s.status === "verifying" ? "now" : s.status === "pr-open" || s.status === "verified" ? "ok" : "hold";
@@ -635,10 +635,16 @@ const live = {
 			const checks = s.lastCheck
 				? `<section><h3>Checks · ${esc(s.lastCheck.summary)}</h3><ul class="wf-mini">${s.lastCheck.steps.map((st) => `<li class="${st.ok ? "done" : "bad"}"><b>${esc(st.name)}</b><span>${esc(st.detail)}</span></li>`).join("")}</ul></section>`
 				: "";
+			const tweaks = s.tweaks?.length
+				? `<section><h3>Tweaks (${esc(String(s.tweaks.length))})</h3><ul class="wf-mini">${s.tweaks.map((t, i) => `<li class="done"><b>#${i + 1}</b><span>${esc(t)}</span></li>`).join("")}</ul></section>`
+				: "";
 			const reply = s.lastReply ? `<section><h3>Crew latest</h3><p class="said">${esc(s.lastReply)}</p></section>` : "";
 			const tweakForm = `<form class="msg" data-form="refit-iterate"><input name="instruction" value="${esc(ui.drafts.refit ?? "")}" data-draft="refit" aria-label="Next tweak" placeholder="Describe your next tweak (or talk on CAPCOM Radio)…" autocomplete="off"${busy ? " disabled" : ""}><button class="btn primary"${busy ? " disabled" : ""}>Send</button><button type="button" class="btn ghost" data-act="refit-undo"${busy ? " disabled" : ""}>Undo</button></form>`;
+			const prTitleField = !s.prNumber
+				? `<label class="fld"><b>PR title (optional)</b><input name="prTitle" value="${esc(ui.drafts.refitTitle ?? "")}" data-draft="refitTitle" placeholder="${esc(s.goal)}" autocomplete="off"${busy ? " disabled" : ""}></label>`
+				: "";
 			const err = s.lastError || ui.refitErr ? `<p class="problem">${esc(s.lastError || ui.refitErr)}</p>` : "";
-			const b = `<div class="stack">${tweakForm}${err}${reply}${checks}${diff && (diff.commits.length || diff.files.length) ? diffHtml(diff) : `<p class="hint2">${busy ? "Crew is editing the Refit worktree…" : "No file changes yet."}</p>`}</div>`;
+			const b = `<div class="stack">${tweakForm}${err}${reply}${tweaks}${checks}${diff && (diff.commits.length || diff.files.length) ? diffHtml(diff) : `<p class="hint2">${busy ? "Crew is editing the Refit worktree…" : "No file changes yet."}</p>`}${prTitleField}</div>`;
 			const foot = `<button type="button" class="btn ghost" data-act="refit-verify"${busy ? " disabled" : ""}>Run checks</button>${s.prNumber ? `<button type="button" class="btn go" data-act="refit-land"${busy ? " disabled" : ""}>Land Refit (PR #${esc(s.prNumber)})</button>` : `<button type="button" class="btn primary" data-act="refit-pr"${busy ? " disabled" : ""}>Verify &amp; open PR</button>`}<button type="button" class="btn no" data-act="refit-discard"${busy ? " disabled" : ""}>Discard</button>`;
 			return cards(a, b, foot);
 		},
@@ -651,7 +657,12 @@ const live = {
 		refit: () => open({ type: "refit" }),
 		"refit-undo": () => runRefitAction(() => undoRefit(), "Undid last Refit change"),
 		"refit-verify": () => runRefitAction(() => verifyRefit(), "Refit checks finished"),
-		"refit-pr": () => runRefitAction(() => openRefitPr(), "Opened Refit PR"),
+		"refit-pr": () => runRefitAction(async () => {
+			const title = (ui.drafts.refitTitle ?? "").trim();
+			const out = await openRefitPr(title ? { title } : {});
+			if (out.ok) ui.drafts.refitTitle = "";
+			return out;
+		}, "Opened Refit PR"),
 		"refit-land": () => runRefitAction(() => landRefit(), "Refit landed on main"),
 		"refit-discard": () => runRefitAction(() => discardRefit(), "Discarded Refit Drydock"),
 		attach: () => { if (open({ type: "attach" })) fillRepos(sheet.querySelector("form")); },
@@ -1001,9 +1012,10 @@ async function submitLaunch(form) {
 }
 
 async function submitRefitStart(form) {
+	const title = form.elements.title.value.trim();
 	const goal = form.elements.goal.value.trim();
 	ui.refitErr = "";
-	const out = await sending(form, "Starting Drydock…", startRefit({ goal }));
+	const out = await sending(form, "Starting Drydock…", startRefit({ title, goal }));
 	if (!out) return;
 	await load(["refit"]);
 	toast(`Refit ready — live preview on ${out.session.previewUrl}`);

@@ -179,11 +179,12 @@ export const VOICE_TOOL_DECLARATIONS = [
   },
   {
     name: "start_refit",
-    description: "Start a Live Refit Workshop to improve Mission Control itself in an isolated worktree with a live auto-reloading preview server on port 4479. Goal is optional — omit it to open an empty Drydock ready for live voice tweaks.",
+    description: "Start a Live Refit Workshop to improve Mission Control itself in an isolated worktree with a live auto-reloading preview server on port 4479. Both title and goal are optional — pass title alone (or omit both) to open an empty Drydock ready for live voice tweaks without running a Crew turn yet.",
     parameters: {
       type: "OBJECT",
       properties: {
-        goal: { type: "STRING", description: "Optional initial tweak or goal for Mission Control." },
+        title: { type: "STRING", description: "Optional session name/theme (e.g. 'Skyport UI polish') used for the branch and default PR title without running a Crew turn." },
+        goal: { type: "STRING", description: "Optional first tweak to run immediately in the Drydock." },
         slug: { type: "STRING", description: "Optional short lowercase hyphenated slug." },
       },
     },
@@ -212,6 +213,7 @@ export const VOICE_TOOL_DECLARATIONS = [
       type: "OBJECT",
       properties: {
         openPr: { type: "BOOLEAN", description: "True to open/update the PR after checks pass; false to only run checks." },
+        title: { type: "STRING", description: "Optional PR title summarizing all tweaks made during this Refit session." },
       },
     },
   },
@@ -606,7 +608,7 @@ export async function executeVoiceTool(
 
     case "verify_and_pr_refit": {
       if (args.openPr === true) {
-        const session = await openRefitPr(refitCtx);
+        const session = await openRefitPr(refitCtx, args);
         return { ok: true, prNumber: session.prNumber, prUrl: session.prUrl, session };
       }
       const { session, check } = await verifyRefit(refitCtx);

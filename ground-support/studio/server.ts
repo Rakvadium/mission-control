@@ -201,7 +201,7 @@ async function route(req: IncomingMessage, res: ServerResponse, url: URL): Promi
   if (req.method === "POST" && url.pathname === "/api/refit/iterate") return send(res, 200, { session: iterateRefit(refitContext(), await readJson(req)) });
   if (req.method === "POST" && url.pathname === "/api/refit/undo") return send(res, 200, { session: undoRefit(refitContext()) });
   if (req.method === "POST" && url.pathname === "/api/refit/verify") return send(res, 200, await verifyRefit(refitContext()));
-  if (req.method === "POST" && url.pathname === "/api/refit/pr") return send(res, 200, { session: await openRefitPr(refitContext()) });
+  if (req.method === "POST" && url.pathname === "/api/refit/pr") return send(res, 200, { session: await openRefitPr(refitContext(), await readJson(req)) });
   if (req.method === "POST" && url.pathname === "/api/refit/land") return send(res, 200, await landRefit(refitContext()));
   if (req.method === "POST" && url.pathname === "/api/refit/discard") return send(res, 200, await discardRefit(refitContext()));
 

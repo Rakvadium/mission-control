@@ -55,6 +55,6 @@ export const startRefit = (fields) => call("/api/refit/start", sendJson("POST", 
 export const iterateRefit = (fields) => call("/api/refit/iterate", sendJson("POST", fields));
 export const undoRefit = () => call("/api/refit/undo", sendJson("POST", {}));
 export const verifyRefit = () => call("/api/refit/verify", sendJson("POST", {}));
-export const openRefitPr = () => call("/api/refit/pr", sendJson("POST", {}));
+export const openRefitPr = (fields = {}) => call("/api/refit/pr", sendJson("POST", fields));
 export const landRefit = () => call("/api/refit/land", sendJson("POST", {}));
 export const discardRefit = () => call("/api/refit/discard", sendJson("POST", {}));
