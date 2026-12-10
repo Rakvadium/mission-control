@@ -95,11 +95,10 @@ function planetBag(look, r, { flats = [], ts = 1, detail = 18, off = 0, trees = 
 	}
 	return b;
 }
-function tone(m, { rim = 0.5, rimColor = "#cfc4ff", sat } = {}) {
+function tone(m, { rim = 0.5, rimColor = "#cfc4ff" } = {}) {
 	m.onBeforeCompile = (s) => {
 		s.uniforms.uRim = { value: new T.Color(rimColor).multiplyScalar(rim) };
-		s.uniforms.uSat = sat ?? { value: 1 };
-		s.fragmentShader = "uniform vec3 uRim; uniform float uSat;\n" + s.fragmentShader.replace("#include <opaque_fragment>", "outgoingLight += pow(1. - max(dot(normal, normalize(vViewPosition)), 0.), 3.) * uRim; outgoingLight = mix(vec3(dot(outgoingLight, vec3(.3, .55, .15))), outgoingLight, uSat) * mix(.5, 1., uSat);\n#include <opaque_fragment>");
+		s.fragmentShader = "uniform vec3 uRim;\n" + s.fragmentShader.replace("#include <opaque_fragment>", "outgoingLight += pow(1. - max(dot(normal, normalize(vViewPosition)), 0.), 3.) * uRim;\n#include <opaque_fragment>");
 	};
 	return m;
 }
@@ -369,7 +368,7 @@ const TOON = new T.DataTexture(new Uint8Array(LOOK.ramp.flatMap((v) => [v, v, v,
 TOON.minFilter = TOON.magFilter = T.NearestFilter; TOON.needsUpdate = true;
 const planetMat = (o) => tone(new T.MeshToonMaterial({ vertexColors: true, gradientMap: TOON }), o);
 const pad = (b, d, col, s) => b.at(seat(d, b.rad(d) - 0.04, 0, s), () => { b.add(gCyl(0.46, 0.5, 0.09, 24), "#fffaf2"); b.add(gTor(0.31, 0.04, 6, 28), col, [0, 0.09, 0], [1.5708, 0, 0]); });
-const landSat = { value: 1 }, mat = planetMat({ rim: LOOK.rim, rimColor: LOOK.rimColor }), dull = planetMat({ rim: LOOK.rim, rimColor: LOOK.rimColor, sat: landSat });
+const mat = planetMat({ rim: LOOK.rim, rimColor: LOOK.rimColor });
 function flatRing(r0, r1, color, opacity) {
 	const g = new T.Group(), mesh = (a, b, c, o) => g.add(new T.Mesh(new T.RingGeometry(a, b, 110), new T.MeshBasicMaterial({ color: c, transparent: true, opacity: o, side: T.DoubleSide, depthWrite: false })));
 	mesh(r0, r1, color, opacity);
@@ -387,12 +386,12 @@ function razePlanet(id) {
 function buildPlanet(s, w) {
 	const old = worlds[s.id];
 	razePlanet(s.id);
-	const { r, art, prog, seed } = w, i = seed, sat = { value: 1 }, g = new T.Group(), { x, z } = L.spots.get(s.id), color = sectorOf(s.id).color;
+	const { r, art, prog, seed } = w, i = seed, g = new T.Group(), { x, z } = L.spots.get(s.id), color = sectorOf(s.id).color;
 	const gap = v3(0.05, 0.25, 1).normalize();
 	const blend = (a, b) => new T.Color(a).lerp(new T.Color(b), prog * 0.75);
 	const look = w.site ? [blend("#c9c3d6", w.look[0]), blend("#a49cbb", w.look[1]), blend("#e6e2ef", w.look[2]), "crystal"] : w.look;
 	const b = planetBag([look[0], look[1], look[2], look[3], w.look[4] * 0.95], r, { flats: [TOP, SITES[0], SITES[1]], detail: 15, off: i * 3.7, trees: w.site ? Math.round(prog * 8) : 22, ts: 1.4, band: art.band, caps: art.caps, hole: w.site && prog < 1 ? (d) => d.dot(gap) > mix(0.25, 0.8, prog) && hash3(Math.round(d.x * 5), Math.round(d.y * 5), Math.round(d.z * 5)) > 0.22 : null });
-	const own = planetMat({ rim: LOOK.rim, rimColor: LOOK.rimColor, sat }), orbit = [], deco = [];
+	const own = planetMat({ rim: LOOK.rim, rimColor: LOOK.rimColor }), orbit = [];
 	if (w.site) {
 		b.add(gBall(r * 0.78, 3), "#ff9d2e");
 		for (let k = 0; k < 4; k++) { const d = v3(-0.8 + k * 0.28, 0.45 + (k % 2) * 0.15, 0.62).normalize(); b.at(seat(d, r * 1.03, 0, 1), () => { b.add(gBox(0.22, 0.04, 0.22), "#2a2348"); b.add(gCone(0.1, 0.34, 10), "#f0602f", [0, 0.04, 0]); b.add(gCyl(0.052, 0.07, 0.07, 10), "#fff", [0, 0.15, 0]); }); }
@@ -423,7 +422,6 @@ function buildPlanet(s, w) {
 	}
 	for (let k = 0; k < (art.moons ?? 0); k++) { const mb = new Bag(); mb.add(gBall(r * (0.17 - k * 0.035), 2), shade(w.look[2], -0.05 * k)); const c = new T.Group(), mg = mb.geo(); c.add(new T.Mesh(mg, own)); inked(c, mg, 1); g.add(c); orbit.push({ c, r: r * (1.5 + k * 0.2), v: 0.34 - k * 0.07, a: i * 1.3 + k * 2.4, e: 0.25 - k * 0.3 }); }
 	for (let n = 0; n < w.flags; n++) { const a = [2.65, 5.5, 4.2][n], d = v3(Math.cos(a) * 0.95, 0.8, Math.sin(a) * 0.6 + 0.1).normalize(), f = flagMesh(HUES[(n * 2 + i) % 6], own); f.applyMatrix4(seat(d, b.rad(d) - 0.04, 0, 0.95)); g.add(f); }
-	g.traverse((o) => { if (o.material?.isMeshBasicMaterial || o.material?.isLineBasicMaterial) deco.push([o.material, o.material.color.clone()]); });
 	const alarm = new T.Group(), a1 = new T.Mesh(new T.TorusGeometry(r * 1.5, 0.12, 10, 96), new T.MeshBasicMaterial({ color: LOOK.hold })), a2 = new T.Mesh(new T.TorusGeometry(r * 1.5, 0.06, 8, 96), new T.MeshBasicMaterial({ color: LOOK.hold, transparent: true, depthWrite: false }));
 	a1.rotation.x = a2.rotation.x = Math.PI / 2;
 	alarm.add(a1, a2, glow(r * 5.4, LOOK.hold, LOOK.glow)); alarm.position.y = -r * 0.8; alarm.visible = false; g.add(alarm);
@@ -431,14 +429,14 @@ function buildPlanet(s, w) {
 	g.add(hb);
 	g.position.set(x, 0, z);
 	scene.add(g);
-	worlds[s.id] = { g, hit: hb, body, sat, alarm, a2, deco, orbit, pos: g.position, r, rad: b.rad, seed: i * 1.7, pop: old?.pop ?? 1, site: w.site, prog };
+	worlds[s.id] = { g, hit: hb, body, alarm, a2, orbit, pos: g.position, r, rad: b.rad, seed: i * 1.7, pop: old?.pop ?? 1, site: w.site, prog };
 }
 const earth = new T.Group(), earthOrbit = [];
 {
 	const b = planetBag(EARTH_LOOK, ER, { flats: [...PADS, HQ], detail: 28, trees: 64, ts: 1.5, off: 2.2 });
 	PADS.forEach((d) => { b.at(seat(d, b.rad(d) - 0.05, 0, 2), () => { b.add(gCyl(0.38, 0.42, 0.09, 24), LOOK.ink); b.add(gTor(0.27, 0.035, 6, 28), "#ffa800", [0, 0.09, 0], [1.57, 0, 0]); b.add(gBox(0.06, 0.75, 0.06), "#f0602f", [-0.38, 0.05, -0.1]); }); });
 	b.at(seat(HQ, b.rad(HQ.clone()) - 0.08, 0, 2), () => LANDMARK.earth(b));
-	const body = new T.Mesh(b.geo(), dull);
+	const body = new T.Mesh(b.geo(), mat);
 	earth.add(body); inked(earth, body.geometry, 9);
 	const deck = new Bag(), R = ER * 1.27, dy = -0.7;
 	deck.add(new T.CylinderGeometry(R + 0.5, R + 0.36, 0.34, 96, 1, true), "#ff5a36", [0, dy - 0.17, 0]);
@@ -446,7 +444,7 @@ const earth = new T.Group(), earthOrbit = [];
 	deck.add(new T.RingGeometry(R - 0.5, R + 0.5, 96).rotateX(-Math.PI / 2), "#fff8e8", [0, dy, 0]);
 	for (let k = 0; k < 4; k++) { const a = k * 1.5708 + 0.78; deck.add(gBox(R - ER + 0.2, 0.12, 0.22), "#ff5a36", [Math.cos(a) * (ER + R) * 0.49, dy - 0.22, Math.sin(a) * (ER + R) * 0.49], [0, -a, 0]); }
 	for (let k = 0; k < 8; k++) { const a = k * 0.7854; deck.add(gCyl(0.36, 0.39, 0.1, 24), LOOK.ink, [Math.sin(a) * R, dy, Math.cos(a) * R]); deck.add(gTor(0.24, 0.035, 6, 26), "#ffa800", [Math.sin(a) * R, dy + 0.1, Math.cos(a) * R], [1.5708, 0, 0]); }
-	const dm = planetMat({ rim: 0, sat: landSat }), ring = new T.Group();
+	const dm = planetMat({ rim: 0 }), ring = new T.Group();
 	dm.side = T.DoubleSide;
 	ring.add(new T.Mesh(deck.geo(), dm));
 	for (const q of [R - 0.5, R + 0.5]) { const e = new T.Mesh(new T.TorusGeometry(q, 0.035, 6, 120), new T.MeshBasicMaterial({ color: LOOK.ink })); e.rotation.x = Math.PI / 2; e.position.y = dy; ring.add(e); }
@@ -454,7 +452,7 @@ const earth = new T.Group(), earthOrbit = [];
 	const cb = new Bag();
 	for (let k = 0; k < 7; k++) { const a = k * 0.9, e = [0.1, -0.45, 0.2, -0.3, 0.15, -0.5, -0.1][k], d = v3(Math.cos(a) * Math.cos(e), Math.sin(e), Math.sin(a) * Math.cos(e)); cb.at(seat(d, ER * 1.13, a, 1), () => [[0, 0.34], [0.36, 0.23], [-0.34, 0.25]].forEach(([q, w]) => cb.add(gBall(w, 2), "#ffffff", [q, 0, 0], [0, 0, 0], [1, 0.55, 0.75]))); }
 	const cg = cb.geo(), clouds = new T.Group();
-	clouds.add(new T.Mesh(cg, dull)); inked(clouds, cg, 0, true);
+	clouds.add(new T.Mesh(cg, mat)); inked(clouds, cg, 0, true);
 	earth.add(clouds); earthOrbit.push(clouds);
 	earth.add(hit(new T.Mesh(new T.SphereGeometry(ER, 20, 14), new T.MeshBasicMaterial({ visible: false })), "home", ""));
 	scene.add(earth);
@@ -488,31 +486,20 @@ function frame(boxes) {
 	return { x: L0 + (VW / 2 - left) * u, z: (T0 + (VH / 2 - top) * u) / SINP, h: (u * VH) / 2 };
 }
 const all = () => frame([...D().stations.map((s) => around(s.id)), around("earth"), ...sectors.filter((y) => !y.solo).map((y) => { const p = L.labels.get(y.id); return [p.x - 3, p.x + 3, p.z * SINP - 1.5, p.z * SINP]; })]);
-let home = { x: 0, z: 0, h: 20 }, lens = false, sector = null, nudge = { x: 0, z: 0, k: 1 }, touched = false;
+let home = { x: 0, z: 0, h: 20 }, sector = null, nudge = { x: 0, z: 0, k: 1 }, touched = false;
 const rig = { t: v3(0, 0, home.z), h: home.h * 1.5, dx: 0, dy: 0 }, want = { t: v3(), h: home.h, dx: 0, dy: 0 };
-function overview() { home = all(); lens = false; sector = null; touched = false; nav(); }
-function fitHome() { if (touched) return; if (sector) home = frame(members(sector)); else if (!lens) home = all(); }
-function nav() {
-	$("#sky-nav").innerHTML = `<button data-act="map" aria-current="${!lens && !sector && !touched}">Whole map</button><button data-act="lens" aria-current="${lens}">Needs you <em>${host.needs()}</em></button>${host.navExtra()}`;
-	$("#skyport").classList.toggle("lens", lens);
-	paintDial();
-}
+function overview() { home = all(); sector = null; touched = false; paintDial(); }
+function fitHome() { if (touched) return; if (sector) home = frame(members(sector)); else home = all(); }
 const acts = {};
 acts.map = () => { host.close(); overview(); };
-acts.lens = () => {
-	host.close();
-	const bx = holds().filter((m) => worlds[m.station]).flatMap((m) => [around(m.station), ...(m.p ? [] : [around("earth")])]);
-	if (!bx.length) return host.toast(host.needs() ? "Nothing on the map needs you. Check the bar below" : "Nothing needs you");
-	lens = true; sector = null; home = frame(bx); nav();
-};
-acts.sector = (id) => { host.close(); if (!id) return overview(); lens = false; sector = id; touched = false; home = frame(members(id)); nav(); };
+acts.sector = (id) => { host.close(); if (!id) return overview(); sector = id; touched = false; home = frame(members(id)); paintDial(); };
 const members = (id) => sectors.find((y) => y.id === id)?.list.map((s) => around(s.id)) ?? [];
 acts["sector-step"] = (d) => { const o = wedges.map(([id]) => id), i = o.indexOf(sector); acts.sector(o[i < 0 ? (+d > 0 ? 0 : o.length - 1) : (i + +d + o.length) % o.length]); };
 const clampHome = () => { home.x = clamp(home.x, -L.reach - 4, L.reach + 4); home.z = clamp(home.z, -L.reach - 4, L.reach + 4); };
 function zoomBy(f, px = 0, py = 0) {
 	if (focal()) { nudge.k = clamp(nudge.k * f, 0.5, 2.4); return; }
 	const a = home.h, b = clamp(a * f, 4.5, all().h * 1.15), d = a - b;
-	home.x += px * d * (VW / VH); home.z -= (py * d) / SINP; home.h = b; touched = true; sector = null; lens = false; clampHome(); nav();
+	home.x += px * d * (VW / VH); home.z -= (py * d) / SINP; home.h = b; touched = true; sector = null; clampHome(); paintDial();
 }
 acts["zoom-in"] = () => zoomBy(0.75);
 acts["zoom-out"] = () => zoomBy(1.34);
@@ -520,7 +507,7 @@ function panBy(x, z, hard) {
 	if (focal()) { nudge.x += x; nudge.z += z; if (hard) { rig.t.x += x; rig.t.z += z; } return; }
 	home.x += x; home.z += z; clampHome();
 	if (hard) { rig.t.x = home.x; rig.t.z = home.z; }
-	if (!touched || sector || lens) { touched = true; sector = null; lens = false; nav(); }
+	if (!touched || sector) { touched = true; sector = null; paintDial(); }
 }
 addEventListener("keydown", (e) => {
 	if ($("#skyport").hidden || document.querySelector("dialog[open]") || e.target.matches?.("input, textarea, select") || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -556,8 +543,7 @@ export function sync() {
 		}
 	}
 	if (moved) { readDial(); VW = $("#skyport").clientWidth; VH = $("#skyport").clientHeight; if (VW) overview(); }
-	if (lens && !holds().length) overview();
-	nav();
+	paintDial();
 }
 export const overviewMap = () => overview();
 export const calm = () => { nudge = { x: 0, z: 0, k: 1 }; };
@@ -609,7 +595,6 @@ const status = (s) => (holds().some((m) => m.station === s.id) ? "hold" : worlds
 const bearing = (x, z) => Math.atan2(x, -z);
 const spring = { a: 0, v: 0 };
 function swing(target, dt) { const d = Math.atan2(Math.sin(target - spring.a), Math.cos(target - spring.a)); spring.v += (d * 90 - spring.v * 11) * dt; spring.a += spring.v * dt; return (spring.a * 180) / Math.PI; }
-const GREY = new T.Color("#4a4658");
 const domBox = (q) => { const r = $(q)?.getBoundingClientRect(); const o = $("#skyport").getBoundingClientRect(); return r?.width ? { l: r.left - o.left, t: r.top - o.top, w: r.width, h: r.height } : null; };
 let blocks = [], blockAt = 0;
 function start(step) {
@@ -622,26 +607,22 @@ function start(step) {
 		cam.position.copy(rig.t).addScaledVector(DIR, 150); cam.lookAt(rig.t);
 		cam.setViewOffset(w, h, -rig.dx, -rig.dy, w, h);
 		cam.updateMatrixWorld();
-		const dim = lens && !host.view ? 0.12 : 1, need = new Set(holds().map((m) => m.station)), e5 = ease(dt, 6);
-		landSat.value += (dim - landSat.value) * e5;
+		const need = new Set(holds().map((m) => m.station));
 		for (const s of D().stations) {
 			const x = worlds[s.id];
 			if (!x) continue;
 			const j = x.jump ? (now - x.jump) / 1000 : 9, nh = need.has(s.id);
-			x.sat.value += ((nh ? 1 : dim) - x.sat.value) * e5;
 			x.pop += (1 + (hover?.id === s.id ? 0.07 : 0) - x.pop) * ease(dt, 8);
 			x.g.scale.setScalar(x.pop);
 			x.g.position.y = (REDUCED ? 0 : Math.sin(now / 1500 + x.seed) * 0.08) - (j < 2 ? Math.sin(j * 10) * Math.exp(-j * 3) * 0.5 : 0);
 			x.alarm.visible = nh;
-			for (const [dm, base] of x.deco) dm.color.copy(GREY).lerp(base, x.sat.value);
 			if (nh) { const p = REDUCED ? 0.3 : (now / 1500) % 1; x.a2.scale.setScalar(1 + p * 0.4); x.a2.material.opacity = 1 - p; }
 			for (const o of x.orbit) { const a = o.a + (REDUCED ? 0 : now * 0.001 * o.v); o.c.position.set(Math.cos(a) * o.r, Math.sin(a) * o.r * o.e, Math.sin(a) * o.r); o.c.rotation.y = -a; }
 		}
 		if (!REDUCED) earthOrbit.forEach((o, i) => { o.rotation.y += dt * (i ? 0.05 : 0.09); });
 		for (const m of flying()) if (m.flight && now - m.flight.t0 >= m.flight.dur) { const kind = m.flight.kind; m.flight = null; m.at = now; if (kind === "land") worlds[m.station].jump = now; host.arrived(m, kind); }
 		fleet.update(now, dt, cam);
-		for (const m of flying()) fleet.ships.get(m.id).body.material = dim < 1 && !isHold(m) ? dull : mat;
-		if (now > blockAt) { blockAt = now + 120; blocks = ["#sky-fleet", "#sky-compass", "#sky-nav", "#sky-demo", "#sky-brand", ...(host.view ? ["#sky-sheet"] : [])].map(domBox).filter(Boolean); }
+		if (now > blockAt) { blockAt = now + 120; blocks = ["#sky-fleet", "#sky-compass", "#sky-chat", ...(host.view ? ["#sky-sheet"] : [])].map(domBox).filter(Boolean); }
 		Tags.block = blocks;
 		const p = HUD(), below = (o, r) => o.clone().addScaledVector(UPV, -r);
 		const ppu = VH / (cam.top - cam.bottom);
@@ -670,10 +651,10 @@ function readDial() {
 		return [id, (p + a) / 2 + 0.02, (a + q) / 2 - 0.02];
 	});
 }
-const SKY = { uRes: { value: new T.Vector2() }, uC: { value: new T.Vector2() }, uH: { value: 16 }, uDpr: { value: 1 }, uT: { value: 0 }, uDim: { value: 1 } };
+const SKY = { uRes: { value: new T.Vector2() }, uC: { value: new T.Vector2() }, uH: { value: 16 }, uDpr: { value: 1 }, uT: { value: 0 } };
 {
 	const sky = new T.Mesh(new T.PlaneGeometry(2, 2), new T.ShaderMaterial({ uniforms: SKY, depthTest: false, depthWrite: false, vertexShader: "void main(){gl_Position=vec4(position.xy,1.,1.);}", fragmentShader: `
-uniform vec2 uRes,uC;uniform float uH,uDpr,uT,uDim;
+uniform vec2 uRes,uC;uniform float uH,uDpr,uT;
 const float SP=${SINP.toFixed(5)};
 float h21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
 float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x),f.y);}
@@ -689,11 +670,11 @@ float band=exp(-pow((s.y+s.x*.32+2.)/15.,2.));n*=.55+.55*band;
 float v=clamp((n-.17)*11.,0.,4.99),id=floor(v),fr=v-id,pw=px(v);float lev=clamp(id-1.+clamp(fr/pw,0.,1.),0.,4.);
 vec3 c0=vec3(.033,.041,.145),c1=vec3(.043,.053,.185),c2=vec3(.060,.066,.232),c3=vec3(.100,.076,.275),c4=vec3(.148,.092,.315);
 col=lev<1.?mix(c0,c1,lev):lev<2.?mix(c1,c2,lev-1.):lev<3.?mix(c2,c3,lev-2.):mix(c3,c4,lev-3.);
-col+=vec3(.55,.6,1.)*ln(min(fr,1.-fr)/pw,1.)*.075*step(.5,v)*uDim;
+col+=vec3(.55,.6,1.)*ln(min(fr,1.-fr)/pw,1.)*.075*step(.5,v);
 col+=star(q1,26.,.7,.35+.4*band,0.,vec3(.75,.8,1.),vec3(.95,.9,1.))*.5;col+=star(q2,110.,1.1,.5,0.,vec3(.85,.9,1.),vec3(1.,.9,.8))*.8;col+=star(q3+77.,210.,7.5,.45,1.,vec3(.85,.88,1.),vec3(1.,.93,.8))*.85;
 float r=length(w),p=px(r),a=atan(w.x,-w.y),g=0.;
 for(int i=0;i<6;i++){float R=9.+float(i)*8.;g=max(g,ln((r-R)/p,1.2)*step(.5,fract(a/6.28318*R*8.))*.3);}
-col=mix(col,vec3(.72,.77,1.),g*uDim);
+col=mix(col,vec3(.72,.77,1.),g);
 gl_FragColor=vec4(col+(h21(gl_FragCoord.xy)-.5)/255.,1.);}` }));
 	sky.frustumCulled = false; sky.renderOrder = -10;
 	scene.add(sky);
@@ -703,7 +684,7 @@ $("#sky-compass").innerHTML = `<output id="sky-where"></output><svg width="196" 
 function paintDial() {
 	$("#sky-wedges").innerHTML = wedges.map(([id, a, b]) => { const y = sectors.find((q) => q.id === id); return `<path d="${arc(a, b, 15, 71)}" fill="${y.color}" fill-opacity="${sector === id ? 0.95 : 0.5}" data-act="sector" data-id="${esc(id)}" role="button" aria-label="${esc(y.name)}"><title>${esc(y.name)}</title></path>`; }).join("");
 	$("#sky-dots").innerHTML = D().stations.map((s) => { const k = status(s), { x, z } = L.spots.get(s.id); return `<circle class="${k}" cx="${x * MAP}" cy="${z * MAP}" r="${k === "hold" ? 6.5 : 4}"/>`; }).join("");
-	$("#sky-where").textContent = sector ? sectors.find((y) => y.id === sector)?.name ?? "" : lens ? "Needs you" : touched ? "Free view" : "Whole map";
+	$("#sky-where").textContent = sector ? sectors.find((y) => y.id === sector)?.name ?? "" : touched ? "Free view" : "Whole map";
 }
 dragMap($("#sky-compass svg"), () => 1 / MAP / 0.98, () => 1 / MAP / 0.98);
 export function startMap(h) {
@@ -714,7 +695,7 @@ export function startMap(h) {
 function frameStep(now, dt) {
 	const g = ground(), fat = clamp(Math.pow(17 / rig.h, 0.7), 1, 2);
 	HULL.res.value.set(VW, VH); HULL.ink.value = LOOK.inkPx * fat; HULL.key.value = LOOK.inkPx * fat + LOOK.keyPx;
-	SKY.uRes.value.set(VW, VH); SKY.uC.value.set(g.x, g.z); SKY.uH.value = rig.h; SKY.uDpr.value = renderer.getPixelRatio(); SKY.uT.value = REDUCED ? 0 : now / 1000; SKY.uDim.value += ((lens && !host.view ? 0.35 : 1) - SKY.uDim.value) * ease(dt, 6);
+	SKY.uRes.value.set(VW, VH); SKY.uC.value.set(g.x, g.z); SKY.uH.value = rig.h; SKY.uDpr.value = renderer.getPixelRatio(); SKY.uT.value = REDUCED ? 0 : now / 1000;
 	const w = Math.min(g.w * 2, 80) * MAP, d = Math.min(g.d * 2, 80) * MAP, far = Math.hypot(g.x, g.z) > 5;
 	const r = $("#sky-lensbox");
 	r.style.opacity = w > 125 ? 0 : 1;

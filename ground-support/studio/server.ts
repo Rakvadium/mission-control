@@ -36,7 +36,6 @@ const staticFiles: Record<string, [string, string]> = {
   "/skyport.js": ["skyport.js", "text/javascript"],
   "/skyport-core.js": ["skyport-core.js", "text/javascript"],
   "/skyport-map.js": ["skyport-map.js", "text/javascript"],
-  "/skyport-demo.js": ["skyport-demo.js", "text/javascript"],
   "/skyport.css": ["skyport.css", "text/css"],
   "/flight.js": ["flight.js", "text/javascript"],
   "/flight.css": ["flight.css", "text/css"],

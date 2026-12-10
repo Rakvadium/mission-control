@@ -8,7 +8,7 @@ You bring the work and make every judgment call. CAPCOM runs the mission, a Crew
 node ground-support/studio/server.ts
 ```
 
-Open http://127.0.0.1:4478. The Skyport is home: Mission Control in the middle, each Station a planet, each mission a rocket. Anything that needs you glows, and the **Needs you** filter shows only that.
+Open http://127.0.0.1:4478. The Skyport is home: Mission Control in the middle, each Station a planet, each mission a rocket. Anything that needs you glows, and the bar at the top left lists it.
 
 ## Attach and commission a Station
 
