@@ -566,17 +566,29 @@ export async function discardRefit(ctx: RefitContext): Promise<{ discarded: true
 
 export async function landRefit(ctx: RefitContext): Promise<{ landed: true; id: string; prNumber?: number | undefined; prUrl?: string | undefined }> {
   let session = readRefitSession(ctx.flightRecordsRoot);
-  if (!session || !existsSync(session.worktreePath)) throw new ItemError("no active Refit session");
-  if (!session.prNumber) session = await openRefitPr(ctx);
+  if (!session) throw new ItemError("no active Refit session");
+  if (!session.prNumber) {
+    if (!existsSync(session.worktreePath)) throw new ItemError("no active Refit worktree");
+    session = await openRefitPr(ctx);
+  }
   if (!session.prNumber) throw new Error("could not determine Refit PR number");
 
-  const merged = await runCmd(["gh", "pr", "merge", String(session.prNumber), "--squash", "--delete-branch"], ctx.root, ctx.env);
-  if (!merged.ok) throw new Error(`gh pr merge failed: ${merged.stderr || merged.stdout}`);
+  const view = await runCmd(["gh", "pr", "view", String(session.prNumber), "--json", "state", "--jq", ".state"], ctx.root, ctx.env);
+  if (view.stdout.trim() !== "MERGED") {
+    const merged = await runCmd(["gh", "pr", "merge", String(session.prNumber), "--squash"], ctx.root, ctx.env);
+    if (!merged.ok) throw new Error(`gh pr merge failed: ${merged.stderr || merged.stdout}`);
+  }
+  await runCmd(["git", "push", "origin", "--delete", session.branch], ctx.root, ctx.env);
+  await teardownWorktree(ctx, session);
 
-  const pull = await runCmd(["git", "pull", "--ff-only"], ctx.root, ctx.env);
-  if (!pull.ok) throw new Error(`git pull --ff-only failed: ${pull.stderr || pull.stdout}`);
+  const fetch = await runCmd(["git", "fetch", "origin", "main"], ctx.root, ctx.env);
+  if (!fetch.ok) throw new Error(`git fetch origin main failed: ${fetch.stderr || fetch.stdout}`);
+  const currentBranch = git(ctx.root, ["rev-parse", "--abbrev-ref", "HEAD"]);
+  const sync = currentBranch === "main"
+    ? await runCmd(["git", "merge", "--ff-only", "origin/main"], ctx.root, ctx.env)
+    : await runCmd(["git", "branch", "-f", "main", "origin/main"], ctx.root, ctx.env);
+  if (!sync.ok) throw new Error(`updating main failed: ${sync.stderr || sync.stdout}`);
 
   await runCmd([process.execPath, join(ctx.root, "ground-support", "workflows", "install.ts")], ctx.root, ctx.env);
-  await teardownWorktree(ctx, session);
   return { landed: true, id: session.id, prNumber: session.prNumber, prUrl: session.prUrl };
 }
